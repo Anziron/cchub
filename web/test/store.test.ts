@@ -4,6 +4,7 @@ import { event, fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, mock, test } from "node:test";
+import { cacheImages, cachedImage } from "../src/imageCache.ts";
 import { ackReason, firstAsk, userState } from "../src/model.ts";
 import { Store, type Session } from "../src/store.ts";
 
@@ -640,6 +641,16 @@ test("本机缓存面板：打开时查位置和占用，清空后更新", async
   assert.deepEqual(hub.cacheCalls.map((c) => c.op), ["info", "clear"]);
 });
 
+test("清空本机缓存时，发出去的截图也一起删掉", async () => {
+  const { store, hub } = setup();
+  hub.onCache(async (op) => ({ path: "D:\\cache", bytes: op === "clear" ? 0 : 2048, limit: 2 ** 31, movable: true }));
+  await cacheImages("clear-m1", [{ mediaType: "image/png", data: "iVBORw0KGgo" }]);
+  assert.ok(await cachedImage("clear-m1", 0), "前提：截图已经存进本机");
+  store.clearCache();
+  await settle();
+  assert.equal(await cachedImage("clear-m1", 0), null);
+});
+
 test("改缓存位置失败：位置不变，显示原因；成功后显示新位置", async () => {
   const { store, hub } = setup();
   let moves = 0;
@@ -669,4 +680,29 @@ test("改缓存上限：把新上限交给本机，显示删完后的占用", as
   assert.deepEqual(hub.cacheCalls.at(-1), { op: "limit", limit: 500 * 2 ** 20 });
   assert.equal(store.cache.info?.limit, 500 * 2 ** 20);
   assert.equal(store.cache.info?.bytes, 400);
+});
+
+// ---- 带截图的消息 ----
+
+test("带截图的消息：图片随这条消息发出；紧接着发的文字排在它后面", async () => {
+  const { store, hub, session } = setup();
+  store.sendText(session, "看图", [{ mediaType: "image/png", data: "iVBORw0KGgo" }]);
+  store.sendText(session, "再说一句");
+  await settle();
+  const users = hub.users();
+  assert.equal(users.length, 2);
+  assert.deepEqual(users[0].body.message.content, [
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo" } },
+    { type: "text", text: "看图" },
+  ]);
+  assert.equal(users[1].body.message.content, "再说一句");
+});
+
+test("截图压不进一条消息（文字已经把一条消息占满）：这条标失败，不发出", async () => {
+  const { store, hub, session } = setup();
+  store.sendText(session, "字".repeat(400_000), [{ mediaType: "image/png", data: "iVBORw0KGgo" }]);
+  await settle();
+  assert.equal(hub.users().length, 0);
+  const item = session.thread.items.find((i) => i.kind === "user");
+  assert.equal(item?.kind === "user" && item.state, "failed");
 });
