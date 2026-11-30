@@ -10,7 +10,6 @@ export function ImagesPane({ store, session }: { store: Store; session: Session 
   const images = sessionImages(session.thread.items, session.id);
   const [open, setOpen] = useState<number | null>(null);
   if (!images.length) return <p className="empty">这次会话还没有图片。Claude 读取图片、你粘贴截图发出后，会排在这里。</p>;
-  const mine = images.filter((image) => image.who === "你发的").length;
   const locate = (i: number) => {
     const image = images[i];
     // 窄屏上窗格盖着消息流，先关掉才看得到。
@@ -19,9 +18,6 @@ export function ImagesPane({ store, session }: { store: Store; session: Session 
   };
   return (
     <>
-      <p className="pane-sum">
-        {images.length} 张{mine ? ` · 你发的 ${mine} 张，Claude 读取 ${images.length - mine} 张` : " · 都是 Claude 读取的"}
-      </p>
       <div className="image-grid">
         {images.map((image, i) => (
           <div key={`${image.selector}-${image.name}-${i}`} className="image-card">
