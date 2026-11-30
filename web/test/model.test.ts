@@ -849,6 +849,21 @@ test("本地命令回显之前：状态行说正在执行这个命令，还没�
   assert.equal(commandStatus(plain), null);
 });
 
+test("CLI 不回传的 / 命令（/permissions 在无界面模式不可用）：命令结束后状态行不再说正在执行", () => {
+  const thread = newThread();
+  apply(thread, JSON.stringify({ type: "system", subtype: "init", session_id: "s", model: "claude-opus-5-5", cwd: "/work" }));
+  addSending(thread, "c1", "/permissions");
+  markDelivered(thread, "c1");
+  // 实录（2026-11-30）：没有带同一 uuid 的回传，只有 command_lifecycle、合成回复和 result。
+  const lifecycle = (state: string) => JSON.stringify({ type: "command_lifecycle", command_uuid: "c1", state, uuid: `l-${state}`, session_id: "s" });
+  apply(thread, lifecycle("queued"));
+  apply(thread, lifecycle("started"));
+  apply(thread, JSON.stringify({ type: "assistant", message: { id: "m1", model: "<synthetic>", content: [{ type: "text", text: "/permissions isn't available in this environment." }] } }));
+  apply(thread, JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "/permissions isn't available in this environment." }));
+  apply(thread, lifecycle("completed"));
+  assert.equal(commandStatus(thread), null);
+});
+
 test("本地命令的合成回复（model 是 <synthetic>）不改当前模型", () => {
   const thread = newThread();
   apply(thread, JSON.stringify({ type: "system", subtype: "init", session_id: "s", model: "claude-opus-5-5", cwd: "/work" }));
