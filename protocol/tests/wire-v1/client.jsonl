@@ -13,3 +13,4 @@
 {"type":"usage"}
 {"type":"devices"}
 {"type":"host_load"}
+{"type":"images","session":"s1","seq":1024}

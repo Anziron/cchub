@@ -180,11 +180,56 @@ const rich = [
   assistant("m1", [{ type: "tool_use", id: "t5", name: "Bash", input: { command: "pytest tests/auth_test.py -q" } }]),
 ];
 
+/** 演示用的图：一张竖版“照片”（SVG），只用 ASCII，btoa 能直接编码。 */
+function demoPhoto(label: string, hue: number, tilt: number): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="540" height="960" viewBox="0 0 540 960">` +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue},70%,45%)"/><stop offset="1" stop-color="hsl(${hue + 30},60%,80%)"/></linearGradient></defs>` +
+    `<rect width="540" height="960" fill="url(#g)"/><g transform="rotate(${tilt} 270 480)">` +
+    `<rect x="60" y="560" width="420" height="420" fill="hsl(42,80%,52%)"/><circle cx="330" cy="420" r="60" fill="#2b2140"/>` +
+    `<rect x="275" y="480" width="110" height="260" rx="30" fill="#3b2a5c"/></g>` +
+    `<text x="24" y="60" font-family="sans-serif" font-size="40" fill="#fff">${label}</text></svg>`;
+  return btoa(svg);
+}
+
+/**
+ * `?s=photos`：Claude 用 Read 看图片、用户粘贴一张截图。图片数据按 hubd 实际发来的样子省掉（envelope.rs 的 elide_base64），
+ * 界面按日志位置发 `images` 请求，下面的假后端按行号回图。`?scene=images-old`：旧 hubd 不认识这个请求。
+ */
+const PHOTOS: [string, number, number, [number, number, number]][] = [
+  ["test.jpg", 215, 0, [1080, 1920, 96066]],
+  ["dutch_1.png", 200, -18, [941, 1672, 2851721]],
+  ["dutch_2.png", 225, 20, [941, 1672, 2456470]],
+];
+const DEMO_IMAGES = new Map<number, { media_type: string; data: string }[]>();
+const photoLines = (() => {
+  const elided = (size: number) => ({ type: "base64", media_type: "image/svg+xml", data: "", cchub_omitted: size });
+  const lines = [
+    JSON.stringify({ type: "user", uuid: "photo-ask", timestamp: new Date(Date.now() - 60000).toISOString(), message: { role: "user", content: [
+      { type: "image", source: elided(80000) },
+      { type: "text", text: "这是原图，把 codex 生成的两张荷兰角构图给我看看，和原图比一下" },
+    ] } }),
+    assistant("p1", [{ type: "text", text: "我先看原图和两张生成图。" }]),
+  ];
+  DEMO_IMAGES.set(0, [{ media_type: "image/svg+xml", data: demoPhoto("pasted", 30, 0) }]);
+  PHOTOS.forEach(([file, hue, tilt, [w, h, bytes]], i) => {
+    lines.push(assistant("p1", [{ type: "tool_use", id: `p${i}`, name: "Read", input: { file_path: `/mnt/pc/d/photos/${file}` } }]));
+    DEMO_IMAGES.set(lines.length, [{ media_type: "image/svg+xml", data: demoPhoto(file, hue, tilt) }]);
+    lines.push(JSON.stringify({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: `p${i}`, content: [{ type: "image", source: elided(bytes) }] }] },
+      tool_use_result: { type: "image", file: { base64: "", type: "image/jpeg", originalSize: bytes, dimensions: { originalWidth: w, originalHeight: h } } },
+    }));
+  });
+  lines.push(assistant("p1", [{ type: "text", text: "两张都合格：画面斜了约 20°，蹲低仰拍、全身入画；人物、衣服和场景都保持住了。" }]));
+  return lines;
+})();
+
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
   { id: "plan", title: "拆分账单模块", running: true, lines: [user("先出方案，确认后再写 hello.txt。"), ...until(plan, '"can_use_tool"')] },
   { id: "question", title: "选择登录入口", running: true, lines: [user("问我选哪个颜色。"), ...until(question, '"can_use_tool"')] },
   { id: "rich", title: "整理认证测试", running: true, lines: scene === "effort" ? [...rich, JSON.stringify({ type: "assistant", effort: "high", message: { id: "m9", model: "claude-sonnet-5-5", content: [] } })] : rich },
+  { id: "photos", title: "看生成的构图照片", running: false, lines: photoLines },
   { id: "interrupt", title: "跑一个长任务", running: false, lines: [user("运行 long.py"), ...interrupt.split("\n").filter(Boolean)] },
   // 多轮对话：检查左侧的轮次导航。
   { id: "turns", title: "多轮讨论", running: false, lines: Array.from({ length: 14 }, (_, i) => [
@@ -323,6 +368,14 @@ export const demoHub: Hub = {
       // `?scene=load-old`：旧 hubd 不认识这个请求（会话栏照旧只显示可用内存，窗格提示升级）。
       if (scene === "load-old") emit({ type: "error", session: null, message: "无法解析消息：unknown variant `host_load`, expected one of `start`, `list`" });
       else emit({ type: "host_load", load: demoHostLoad(), error: null });
+    } else if (msg.type === "images") {
+      // 行号就是演示里的 seq。稍等一下再回，看得到加载中的占位。
+      if (scene === "images-old") emit({ type: "error", session: null, message: "无法解析消息：unknown variant `images`, expected one of `start`, `list`" });
+      else {
+        const images = msg.session === "photos" ? DEMO_IMAGES.get(msg.seq) : undefined;
+        const reply = { type: "images" as const, session: msg.session, seq: msg.seq };
+        setTimeout(() => emit(images ? { ...reply, images, error: null } : { ...reply, images: [], error: "这一行里没有图片" }), 400);
+      }
     } else if (msg.type === "mount") {
       emit({ type: "mounted", device: msg.device, path: msg.path, cwd: `/mnt/${msg.device}/${msg.path[0].toLowerCase()}/${msg.path.slice(3).replaceAll("\\", "/")}`, error: null });
     } else if (msg.type === "input") {

@@ -1523,3 +1523,53 @@ async fn stalled_input_times_out_without_half_lines() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn images_reads_pictures_from_one_log_line() {
+    let temp = Temp::new("images");
+    let dir = temp.0.join("s1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = r#"{"type":"user","message":{"content":"看图"}}"#;
+    let image = serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result",
+        "tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64",
+        "media_type":"image/png","data":"iVBORw0KGgo="}}]}]}});
+    std::fs::write(dir.join("out"), format!("{first}\n{image}\n")).unwrap();
+    let (mut hubd, addr) = spawn_hubd(&temp.0).await;
+    let mut socket = connect(&addr).await;
+    let at = first.len() as u64 + 1;
+    for seq in [at, 0, at + 1] {
+        let session = "s1".to_string();
+        send(&mut socket, ClientMsg::Images { session, seq }).await;
+    }
+
+    let mut replies = tokio::time::timeout(TIMEOUT, async {
+        let mut replies = Vec::new();
+        while replies.len() < 3 {
+            let message = socket.next().await.expect("连接断开").unwrap();
+            let Message::Text(text) = message else {
+                continue;
+            };
+            if let Ok(Frame {
+                session,
+                msg: ServerMsg::Images { seq, images, error },
+            }) = serde_json::from_str(text.as_str())
+            {
+                assert_eq!(session.as_deref(), Some("s1"));
+                replies.push((seq, images, error));
+            }
+        }
+        replies
+    })
+    .await
+    .unwrap();
+    replies.sort_by_key(|reply| reply.0);
+
+    // 第一行没有图片；第二行有一张；不是行首的偏移报错。
+    assert!(replies[0].1.is_empty() && replies[0].2.is_some());
+    assert_eq!(replies[1].1.len(), 1);
+    assert_eq!(replies[1].1[0].data, "iVBORw0KGgo=");
+    assert_eq!(replies[1].1[0].media_type, "image/png");
+    assert_eq!(replies[1].2, None);
+    assert!(replies[2].1.is_empty() && replies[2].2.is_some());
+    let _ = hubd.kill().await;
+}

@@ -164,9 +164,69 @@ fn elide_value(value: &mut serde_json::Value, total: &mut u64) -> u64 {
     }
 }
 
+/// 一行事件里给模型看的图片：`message.content` 里的图片块，以及其中 `tool_result` 里的图片块，按出现顺序。
+/// 界面（`web/src/model.ts`）按同样的顺序给图片编号。`tool_use_result` 里是同一张图的副本，不算。
+/// 不是 JSON、没有图片或图片数据为空（已被 `elide_base64` 省掉）时不计入。
+pub fn line_images(line: &str) -> Vec<crate::wire::ImageData> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Vec::new();
+    };
+    let mut images = Vec::new();
+    let Some(parts) = value["message"]["content"].as_array() else {
+        return images;
+    };
+    for part in parts {
+        match part["type"].as_str() {
+            Some("image") => push_image(part, &mut images),
+            Some("tool_result") => {
+                for inner in part["content"].as_array().into_iter().flatten() {
+                    if inner["type"] == "image" {
+                        push_image(inner, &mut images);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    images
+}
+
+fn push_image(block: &serde_json::Value, images: &mut Vec<crate::wire::ImageData>) {
+    let source = &block["source"];
+    let data = source["data"].as_str().unwrap_or_default();
+    let media_type = source["media_type"].as_str().unwrap_or("image/png");
+    if !data.is_empty() {
+        images.push(crate::wire::ImageData {
+            media_type: media_type.to_string(),
+            data: data.to_string(),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_images_reads_message_content_in_order() {
+        let image = |data: &str| {
+            serde_json::json!({"type":"image","source":{"media_type":"image/png","data":data}})
+        };
+        let line = serde_json::json!({"type":"user","message":{"content":[
+            image("QQ=="),
+            {"type":"tool_result","content":[{"type":"text","text":"ok"}, image("Qg=="), image("")]},
+            {"type":"text","text":"看图"}
+        ]},"tool_use_result":{"type":"image","file":{"base64":"Qw==","type":"image/png"}}})
+        .to_string();
+        let images = line_images(&line);
+        assert_eq!(
+            images.iter().map(|i| i.data.as_str()).collect::<Vec<_>>(),
+            ["QQ==", "Qg=="]
+        );
+        assert_eq!(images[0].media_type, "image/png");
+        assert!(line_images("not json").is_empty());
+        assert!(line_images(r#"{"type":"user","message":{"content":"文字"}}"#).is_empty());
+    }
 
     fn blob(n: usize) -> String {
         "QUJD".repeat(n / 4)

@@ -618,6 +618,49 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .img-placeholder { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: var(--r-md); background: var(--hover); color: var(--muted); font-size: 12.5px; }
 .image-viewer { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgba(20, 18, 15, .72); cursor: zoom-out; animation: fade .16s var(--ease) both; }
 .image-viewer img { max-width: 100%; max-height: 100%; border-radius: var(--r-md); box-shadow: 0 8px 40px rgba(0, 0, 0, .35); }
+/* Claude 读过的图：收起的工具行下面一排缩略图（高 120，按比例不裁剪），展开后每条读取下面各自一张 */
+.log-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px 21px; }
+.step .body .log-images { margin-left: 0; }
+.log-thumb { position: relative; display: inline-grid; place-items: center; flex: none; height: 120px; min-width: 64px; overflow: hidden; border-radius: var(--r-md); background: var(--raised); box-shadow: 0 0 0 1px var(--line); color: var(--faint); font-size: 12px; transition: box-shadow .12s var(--ease); }
+.log-thumb > button { display: grid; place-items: center; height: 100%; padding: 0; cursor: zoom-in; }
+.log-thumb img { display: block; height: 120px; max-width: 360px; object-fit: contain; }
+.log-thumb:hover { box-shadow: 0 0 0 2px var(--accent); }
+.log-thumb .log-name { position: absolute; right: 0; bottom: 0; left: 0; padding: 12px 6px 3px; overflow: hidden; background: linear-gradient(transparent, rgba(0, 0, 0, .55)); color: #fff; font-size: 11px; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
+.log-thumb.loading::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%); animation: thumb-shine 1.2s linear infinite; }
+.log-thumb.failed { min-width: 96px; padding: 0 8px; }
+.log-thumb.failed > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted); cursor: pointer; }
+.log-images.large .log-thumb, .log-images.large .log-thumb img { height: 160px; }
+@keyframes thumb-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+/* 大图左右翻：顶上一条写名字、尺寸、第几张，两边箭头 */
+.image-viewer.gallery { grid-template-rows: auto minmax(0, 1fr); place-items: stretch; padding: 0; background: rgba(20, 18, 15, .84); }
+.image-viewer.gallery .viewer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 14px 10px 20px; color: #eee; font-size: 13px; cursor: default; }
+.image-viewer.gallery .viewer-bar b { min-width: 0; overflow: hidden; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.image-viewer.gallery .viewer-bar em { flex: none; color: rgba(255, 255, 255, .6); font-style: normal; font-variant-numeric: tabular-nums; }
+.image-viewer.gallery .viewer-bar button { display: grid; place-items: center; width: 32px; height: 32px; margin-left: auto; border-radius: 50%; color: #eee; }
+.image-viewer.gallery .viewer-bar button:hover { background: rgba(255, 255, 255, .14); }
+.image-viewer.gallery .viewer-stage { display: grid; place-items: center; min-height: 0; padding: 0 72px 24px; }
+.image-viewer.gallery .viewer-stage img { max-width: 100%; max-height: 100%; cursor: default; }
+.image-viewer.gallery .viewer-note { display: flex; align-items: center; gap: 10px; color: rgba(255, 255, 255, .75); cursor: default; }
+.image-viewer.gallery .viewer-note button { padding: 3px 10px; border-radius: var(--r-sm); background: rgba(255, 255, 255, .14); color: #fff; }
+.image-viewer.gallery .viewer-nav { position: absolute; top: 50%; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; transform: translateY(-50%); }
+.image-viewer.gallery .viewer-nav:hover { background: rgba(255, 255, 255, .26); }
+.image-viewer.gallery .viewer-nav.prev { left: 16px; }
+.image-viewer.gallery .viewer-nav.next { right: 16px; }
+/* 「图片」窗格：两列卡片，下面写名字、第几轮、谁的、定位 */
+.image-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.image-card { min-width: 0; overflow: hidden; border-radius: var(--r-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.image-card .log-thumb { display: grid; width: 100%; height: 170px; border-radius: 0; box-shadow: none; }
+.image-card .log-thumb > button { width: 100%; }
+.image-card .log-thumb img { width: 100%; height: 170px; max-width: none; }
+.image-card .log-thumb .log-name { display: none; }
+.image-card:hover { box-shadow: 0 0 0 2px var(--accent); }
+.image-card-meta { padding: 5px 8px 7px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.image-card-meta b { display: block; overflow: hidden; color: var(--text-2); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.image-card-meta button { padding: 0; color: var(--accent); }
+.image-card-meta button:hover { text-decoration: underline; }
+/* 「定位」跳到的那一步闪一下 */
+.located { animation: located 1.4s var(--ease); border-radius: var(--r-md); }
+@keyframes located { 0%, 40% { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
 .reply { margin: 14px 0; font: var(--reply-size)/1.8 var(--reply-font); letter-spacing: .01em; color: var(--text); text-wrap: pretty; }
 .reply p { margin: 0 0 12px; }
 .reply p:last-child { margin-bottom: 0; }
@@ -992,6 +1035,11 @@ button.proc-row:hover { background: var(--hover); }
 
 /* 窄屏：会话列表和对话是两个页面；窗格盖满对话区 */
 @media (max-width: 860px) {
+  .log-thumb, .log-thumb img { height: 96px; }
+  .log-thumb img { max-width: 240px; }
+  .log-images.large .log-thumb, .log-images.large .log-thumb img { height: 120px; }
+  .image-viewer.gallery .viewer-stage { padding: 0 8px 16px; }
+  .image-viewer.gallery .viewer-nav { top: auto; bottom: 18px; transform: none; }
   .app { grid-template-columns: 1fr; height: 100dvh; background: var(--bg); }
   .rail, .resizer { display: none; }
   .panel { display: contents; }

@@ -3,12 +3,13 @@ import { canPin, setOnTop } from "./platform.ts";
 import { Dropdown, MenuItem, rowState, sessionStatus, SessionMenu, StateIcon } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
 import { backgroundTasks, collectChanges, latestPlan, runningTasks } from "./model.ts";
+import { sessionImages } from "./logImages.ts";
 import { GLOBAL_PANES, type PaneId } from "./nav.ts";
 import { describeCwd } from "./paths.ts";
 import type { Session, Store } from "./store.ts";
 
-export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", usage: "使用情况", server: "服务器" };
-const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", usage: "chart", server: "server" };
+export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", images: "图片", usage: "使用情况", server: "服务器" };
+const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", images: "image", usage: "chart", server: "server" };
 
 function sessionHints(session: Session): Partial<Record<PaneId, string>> {
   const thread = session.thread;
@@ -18,11 +19,13 @@ function sessionHints(session: Session): Partial<Record<PaneId, string>> {
   const tasks = backgroundTasks(thread).length;
   const running = runningTasks(thread).length;
   const done = thread.todos.filter((t) => t.status === "completed").length;
+  const images = sessionImages(thread.items).length;
   return {
     changes: changes.length ? `+${added} −${removed}` : undefined,
     tasks: tasks ? (running ? `${running} 个运行中` : `${tasks}`) : undefined,
     todos: thread.todos.length ? `${done} / ${thread.todos.length}` : undefined,
     plan: latestPlan(thread) ? "有" : undefined,
+    images: images ? `${images}` : undefined,
   };
 }
 

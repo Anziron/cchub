@@ -8,6 +8,7 @@ import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
 import { cacheImages, clearImages } from "./imageCache.ts";
+import { ImageFetcher, isImagesUnsupported, registerFetcher } from "./logImages.ts";
 import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
@@ -174,9 +175,13 @@ export class Store {
   private limitsSave: ReturnType<typeof setTimeout> | 0 = 0;
 
   private hub: Hub;
+  /** 按需取被 hubd 省掉的图片（Claude 读过的图、粘贴的截图）。 */
+  readonly imageFetcher: ImageFetcher;
 
   constructor(hub: Hub) {
     this.hub = hub;
+    this.imageFetcher = new ImageFetcher((msg) => hub.send(msg));
+    registerFetcher(this.imageFetcher);
     void hub.onEvent((events) => {
       // 整批都是不影响界面的事件（如内容没变的任务输出轮询）时不刷新。
       let dirty = false;
@@ -226,8 +231,9 @@ export class Store {
     if (state === "connected") {
       this.versionProblem = null;
       this.showSettings = false;
-      // 重连的可能是升级过的 hubd：之前不支持负载统计的，再试一次。
+      // 重连的可能是升级过的 hubd：之前不支持负载统计、取图片的，再试一次。
       this.hostLoad = { ...this.hostLoad, unsupported: false };
+      this.imageFetcher.reset();
       this.refresh();
       this.requestDevices();
     }
@@ -339,7 +345,7 @@ export class Store {
           this.takeCancel(event.payload);
           this.takeLimits(session, event.seq, event.payload);
           const interrupting = session.thread.interruptAt != null;
-          apply(session.thread, event.payload, this.models);
+          apply(session.thread, event.payload, this.models, event.seq);
           applyPending(session.thread, this.pending[session.id]);
           this.stampTasks(session, event.payload);
           this.stampContext(session, event.payload);
@@ -423,11 +429,20 @@ export class Store {
       case "host_load":
         this.hostLoad = applyHostLoad(this.hostLoad, event.load, event.error);
         break;
+      case "images":
+        // 等着的缩略图自己刷新，不用重画整个界面。
+        this.imageFetcher.receive(event.session, event.seq, event.images, event.error);
+        return false;
       case "error":
         // 旧 hubd 不认识顺带发的 `host_load`：不弹错误，之后不再问，会话栏照旧显示可用内存。
         if (!event.session && isUnsupported(event.message)) {
           this.hostLoad = { ...this.hostLoad, unsupported: true };
           break;
+        }
+        // 旧 hubd 不认识 `images`：缩略图显示“服务端需要升级”，不弹错误。
+        if (!event.session && isImagesUnsupported(event.message)) {
+          this.imageFetcher.refuse();
+          return false;
         }
         this.error = serverErrorText(event.message);
         if (event.session) {

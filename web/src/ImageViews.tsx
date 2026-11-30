@@ -1,9 +1,9 @@
-/** 截图的显示：输入框里待发的缩略图、消息里的图片、点开看大图。 */
-import { useEffect, useState } from "react";
+/** 图片的显示：输入框里待发的截图、消息里的截图、Claude 读过的图，点开看大图（可以左右翻）。 */
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon.tsx";
-import { cachedImage } from "./imageCache.ts";
 import { imageSrc, type PastedImage } from "./images.ts";
+import { activeFetcher, loadImage, OLD_SERVER, type GalleryItem, type ImageRef, type Loaded } from "./logImages.ts";
 import type { MessageImage } from "./model.ts";
 
 /** 大图盖住整个窗口，点任意处或按 Esc 关掉（Esc 不再往下传，免得同时中断这一轮）。 */
@@ -57,46 +57,179 @@ export function PastedChips({ images, onRemove }: { images: PastedImage[]; onRem
   );
 }
 
-/** 消息里的截图。数据被 hubd 省掉时去本机缓存找，找不到显示占位。 */
-export function MessageImages({ messageId, images }: { messageId: string; images: MessageImage[] }) {
-  const [open, setOpen] = useState<string | null>(null);
-  return (
-    <div className="user-images">
-      {images.map((image, i) => (
-        <MessageImageView key={i} messageId={messageId} index={i} image={image} onOpen={setOpen} />
-      ))}
-      {open ? <Viewer src={open} onClose={() => setOpen(null)} /> : null}
-    </div>
-  );
-}
-
-function MessageImageView({ messageId, index, image, onOpen }: { messageId: string; index: number; image: MessageImage; onOpen: (src: string) => void }) {
-  // undefined：还在找；null：本机没有。
-  const [found, setFound] = useState<MessageImage | null | undefined>(image.data ? image : undefined);
+/** 滚到看得见（前后各留 300px）才算看到；看到过就一直算，免得滚走时把正在取的图丢掉。 */
+function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
+  const box = useRef<T>(null);
+  const [seen, setSeen] = useState(false);
   useEffect(() => {
-    if (image.data) {
-      setFound(image);
+    const el = box.current;
+    if (seen || !el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setSeen(true);
       return;
     }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    }, { rootMargin: "300px" });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [seen]);
+  return [box, seen];
+}
+
+const refKey = (ref: ImageRef): string =>
+  [ref.session, ref.source?.seq, ref.source?.index, ref.cacheId, ref.cacheIndex, ref.image.data.length].join("|");
+
+/** 找图：自带数据就直接用；`wanted` 为真时才去本机缓存和 hubd 找。null 表示还在找。 */
+function useLoaded(ref: ImageRef, wanted: boolean): { state: Loaded | null; retry: () => void } {
+  const [state, setState] = useState<Loaded | null>(ref.image.data ? { image: ref.image } : null);
+  const [attempt, setAttempt] = useState(0);
+  const key = refKey(ref);
+  const latest = useRef(ref);
+  latest.current = ref;
+  useEffect(() => {
+    const now = latest.current;
+    if (now.image.data) {
+      setState({ image: now.image });
+      return;
+    }
+    if (!wanted) return;
     let live = true;
-    void cachedImage(messageId, index).then((hit) => {
-      if (live) setFound(hit);
+    setState(null);
+    void loadImage(now, activeFetcher()).then((result) => {
+      if (live) setState(result);
     });
     return () => {
       live = false;
     };
-  }, [messageId, index, image]);
-  if (!found) {
+  }, [key, wanted, attempt]);
+  return { state, retry: () => setAttempt((n) => n + 1) };
+}
+
+/** 一张缩略图：没滚到时是灰色占位，取不到时说明原因、点一下重试。 */
+export function LogThumb({ item, onOpen }: { item: GalleryItem; onOpen: () => void }) {
+  const [box, seen] = useSeen<HTMLSpanElement>();
+  const { state, retry } = useLoaded(item.ref, seen);
+  const failed = state && "error" in state ? state.error : null;
+  return (
+    <span ref={box} className={`log-thumb${state ? "" : " loading"}${failed ? " failed" : ""}`} title={failed ?? item.name}>
+      {state && "image" in state ? (
+        <button type="button" aria-label={`查看 ${item.name}`} onClick={onOpen}>
+          <img src={imageSrc(state.image)} alt="" />
+          <span className="log-name">{item.name}</span>
+        </button>
+      ) : failed ? (
+        <button type="button" aria-label={`重试：${failed}`} onClick={retry}>
+          <Icon name="image" size={14} />
+          <span>{failed === OLD_SERVER ? "服务端需要升级" : "图片取不到"}</span>
+        </button>
+      ) : (
+        <Icon name="image" size={14} />
+      )}
+    </span>
+  );
+}
+
+/** 一排缩略图（工具结果里的图、「图片」窗格之外的地方），点开看大图，在这一排里左右翻。 */
+export function ImageStrip({ items, className }: { items: GalleryItem[]; className?: string }) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <div className={className ? `log-images ${className}` : "log-images"}>
+      {items.map((item, i) => <LogThumb key={refKey(item.ref) + i} item={item} onOpen={() => setOpen(i)} />)}
+      {open !== null ? <Gallery items={items} start={open} onClose={() => setOpen(null)} /> : null}
+    </div>
+  );
+}
+
+/** 大图，可以左右翻：← → 键、两边的箭头；Esc、✕ 或点空白处关掉（Esc 不再往下传，免得同时中断这一轮）。 */
+export function Gallery({ items, start, onClose }: { items: GalleryItem[]; start: number; onClose: () => void }) {
+  const [at, setAt] = useState(Math.min(start, items.length - 1));
+  const many = items.length > 1;
+  const go = (step: number) => setAt((i) => (i + step + items.length) % items.length);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      else if (many && event.key === "ArrowLeft") go(-1);
+      else if (many && event.key === "ArrowRight") go(1);
+      else return;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    addEventListener("keydown", onKey, true);
+    return () => removeEventListener("keydown", onKey, true);
+  });
+  const item = items[at];
+  const { state, retry } = useLoaded(item.ref, true);
+  // 门户里的点击照样沿 React 树往上冒，不能让它碰到外面（比如窗格里点卡片会再打开一次）。
+  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+  return createPortal(
+    <div className="image-viewer gallery" role="dialog" aria-label="查看图片" onClick={(event) => { stop(event); onClose(); }}>
+      <div className="viewer-bar" onClick={stop}>
+        <b>{item.name}</b>
+        <em>{[item.meta, many ? `${at + 1} / ${items.length}` : ""].filter(Boolean).join(" · ")}</em>
+        <button type="button" aria-label="关闭" onClick={onClose}><Icon name="close" size={16} /></button>
+      </div>
+      <div className="viewer-stage">
+        {state && "image" in state ? (
+          <img src={imageSrc(state.image)} alt={item.name} onClick={stop} />
+        ) : (
+          <span className="viewer-note" onClick={stop}>
+            {state ? state.error : "正在加载…"}
+            {state ? <button type="button" onClick={retry}>重试</button> : null}
+          </span>
+        )}
+      </div>
+      {many ? (
+        <>
+          <button type="button" className="viewer-nav prev" aria-label="上一张" onClick={(event) => { stop(event); go(-1); }}><Icon name="back" size={20} /></button>
+          <button type="button" className="viewer-nav next" aria-label="下一张" onClick={(event) => { stop(event); go(1); }}><Icon name="forward" size={20} /></button>
+        </>
+      ) : null}
+    </div>,
+    document.body,
+  );
+}
+
+/** 「图片」窗格点「定位」：请消息流滚到这一步。`turn` 是所在轮次（还没画出来时先展开），`selector` 找到具体位置。 */
+export interface LocateDetail {
+  session: string;
+  turn: string;
+  selector: string;
+}
+export const LOCATE_EVENT = "cchub-locate";
+export const locateInThread = (detail: LocateDetail): void => {
+  dispatchEvent(new CustomEvent<LocateDetail>(LOCATE_EVENT, { detail }));
+};
+
+/** 用户消息里的截图。数据被 hubd 省掉时先找本机缓存，再按日志位置向 hubd 要；都没有时显示占位。 */
+export function MessageImages({ messageId, images, session, seq }: { messageId: string; images: MessageImage[]; session?: string; seq?: number }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const items: GalleryItem[] = images.map((image, i) => ({
+    ref: { image, cacheId: messageId, cacheIndex: i, session, source: seq === undefined ? undefined : { seq, index: i } },
+    name: images.length > 1 ? `截图（${i + 1}）` : "截图",
+  }));
+  return (
+    <div className="user-images">
+      {items.map((item, i) => <MessageImageView key={i} item={item} onOpen={() => setOpen(i)} />)}
+      {open !== null ? <Gallery items={items} start={open} onClose={() => setOpen(null)} /> : null}
+    </div>
+  );
+}
+
+function MessageImageView({ item, onOpen }: { item: GalleryItem; onOpen: () => void }) {
+  const [box, seen] = useSeen<HTMLSpanElement>();
+  const { state, retry } = useLoaded(item.ref, seen);
+  if (!state || "error" in state) {
     return (
-      <span className="img-placeholder" title={found === null ? "这张截图只存在发送它的设备上，这里看不到" : undefined}>
-        <Icon name="image" size={13} />图片
+      <span ref={box} className="img-placeholder" title={state?.error}>
+        <Icon name="image" size={13} />
+        {state ? <button type="button" onClick={retry}>图片</button> : "图片"}
       </span>
     );
   }
-  const src = imageSrc(found);
   return (
-    <button type="button" className="img-thumb" aria-label="查看截图" onClick={() => onOpen(src)}>
-      <img src={src} alt="截图" />
+    <button type="button" className="img-thumb" aria-label="查看截图" onClick={onOpen}>
+      <img src={imageSrc(state.image)} alt="截图" />
     </button>
   );
 }

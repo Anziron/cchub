@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AskCard } from "./AskCard.tsx";
 import { Icon } from "./Icon.tsx";
-import { MessageImages } from "./ImageViews.tsx";
+import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
+import { baseName, logItems, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
 import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
 import { isTouch } from "./platform.ts";
@@ -22,19 +23,32 @@ export function Diff({ oldText, newText }: { oldText: string; newText: string })
   );
 }
 
-function Step({ icon, label, children, className }: { icon: string; label: ReactNode; children?: ReactNode; className?: string }) {
-  // 展开时才渲染内容，大结果不占 DOM。
+/**
+ * 可展开的一步。展开时才渲染内容，大结果不占 DOM。`peek` 是收起时显示在这一行下面的内容（目前是图片缩略图），
+ * 展开后由内容自己显示。`anchor` 记下这一步包含的工具调用 ID（空格分隔），「图片」窗格按它定位。
+ */
+function Step({ icon, label, children, className, peek, anchor }: { icon: string; label: ReactNode; children?: ReactNode; className?: string; peek?: ReactNode; anchor?: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className={className ? `step ${className}` : "step"} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
-        <Icon name={icon} size={14} />
-        <span className="label">{label}</span>
-        {children ? <Icon name="chev" size={12} className="chev" /> : null}
-      </summary>
-      {open ? children : null}
-    </details>
+    <>
+      <details className={className ? `step ${className}` : "step"} data-anchor={anchor} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>
+          <Icon name={icon} size={14} />
+          <span className="label">{label}</span>
+          {children ? <Icon name="chev" size={12} className="chev" /> : null}
+        </summary>
+        {open ? children : null}
+      </details>
+      {open ? null : peek}
+    </>
   );
+}
+
+/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。 */
+function toolItems(tool: ToolItem, session?: string): GalleryItem[] {
+  if (!tool.images?.length) return [];
+  const path = typeof tool.input.file_path === "string" ? tool.input.file_path : "";
+  return logItems(tool.images, baseName(path), session);
 }
 
 /** 错误默认只显示第一行，长内容点开再看。 */
@@ -82,7 +96,7 @@ function SearchResult({ result }: { result: string }) {
 const notRun = (tool: ToolItem) => /^(The user doesn't want|用户)/.test(tool.result ?? "");
 const failed = (tool: ToolItem) => tool.blocked || (tool.isError && !notRun(tool));
 
-const Tool = memo(function Tool({ tool, cwd }: { tool: ToolItem; cwd?: string }) {
+const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: string; session?: string }) {
   const { verb, target, icon } = describeTool(tool, cwd);
   const skipped = notRun(tool);
   const isEdit = tool.name === "Edit" && typeof tool.input.new_string === "string";
@@ -99,8 +113,16 @@ const Tool = memo(function Tool({ tool, cwd }: { tool: ToolItem; cwd?: string })
       {tool.blocked ? " · 被拦截" : skipped ? " · 未执行" : tool.isError ? " · 失败" : ""}
     </>
   );
+  const images = toolItems(tool, session);
+  // 图片结果的文字只是“[图片]”占位，有缩略图就不再显示。
+  const rest = images.length ? (tool.result ?? "").split("\n").filter((line) => line !== "[图片]").join("\n") : "";
   const body = tool.blocked ? (
     <div className="body"><pre className="output bad">{tool.result}</pre></div>
+  ) : images.length ? (
+    <div className="body">
+      <ImageStrip items={images} className="large" />
+      {rest ? <pre className="output">{linkify(rest)}</pre> : null}
+    </div>
   ) : tool.detail ? (
     <div className="body"><Markdown text={tool.detail} /></div>
   ) : isEdit ? (
@@ -113,11 +135,12 @@ const Tool = memo(function Tool({ tool, cwd }: { tool: ToolItem; cwd?: string })
       {tool.truncated ? <em>内容过长，只显示开头</em> : null}
     </div>
   ) : undefined;
-  return <Step icon={icon} label={label} className={failed(tool) ? "failed" : undefined}>{body}</Step>;
+  const peek = images.length && !tool.blocked ? <ImageStrip items={images} className="peek" /> : undefined;
+  return <Step icon={icon} label={label} className={failed(tool) ? "failed" : undefined} peek={peek} anchor={tool.id}>{body}</Step>;
 });
 
 /** 连续的工具调用合并成一行“用了 N 个工具”，展开后逐条显示。 */
-const ToolGroup = memo(function ToolGroup({ tools, cwd, active }: { tools: ToolItem[]; cwd?: string; active?: ToolItem }) {
+const ToolGroup = memo(function ToolGroup({ tools, cwd, active, session }: { tools: ToolItem[]; cwd?: string; active?: ToolItem; session?: string }) {
   const fails = tools.filter(failed).length;
   const verbs = new Map<string, number>();
   for (const tool of tools) {
@@ -133,12 +156,15 @@ const ToolGroup = memo(function ToolGroup({ tools, cwd, active }: { tools: ToolI
       {fails ? <span className="fails"> · {fails} 个失败</span> : null}
     </>
   );
+  // 收起时把这一组读过的图排在下面，不用展开就能看到。
+  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session)));
+  const peek = images.length ? <ImageStrip items={images} className="peek" /> : undefined;
   return (
-    <Step icon={now ? "term" : "tasks"} label={label} className={`group-step${fails ? " failed" : ""}${now ? " running" : ""}`}>
-      <div className="group-body">{tools.map((tool) => <Tool key={tool.id} tool={tool} cwd={cwd} />)}</div>
+    <Step icon={now ? "term" : "tasks"} label={label} className={`group-step${fails ? " failed" : ""}${now ? " running" : ""}`} peek={peek} anchor={tools.map((tool) => tool.id).join(" ")}>
+      <div className="group-body">{tools.map((tool) => <Tool key={tool.id} tool={tool} cwd={cwd} session={session} />)}</div>
     </Step>
   );
-}, (a, b) => a.cwd === b.cwd && a.active === b.active && a.tools.length === b.tools.length && a.tools.every((t, i) => t === b.tools[i]));
+}, (a, b) => a.cwd === b.cwd && a.session === b.session && a.active === b.active && a.tools.length === b.tools.length && a.tools.every((t, i) => t === b.tools[i]));
 
 /**
  * 条目按引用比较（model 里是替换而不是原地改）。session 和 store 是原地修改的稳定对象，
@@ -151,7 +177,7 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
     case "user":
       return (
         <>
-          <UserBubble item={item} turn />
+          <UserBubble item={item} turn session={session.id} />
           {item.state === "sending" ? <div className="sent">发送中…</div> : null}
           {item.state === "delivered" ? <div className="sent">已送达</div> : null}
           {item.state === "failed" ? (
@@ -167,7 +193,7 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
     case "thinking":
       return <Step icon="think" label="思考过程"><div className="body">{item.text}</div></Step>;
     case "tool":
-      return <Tool tool={item} cwd={session.cwd} />;
+      return <Tool tool={item} cwd={session.cwd} session={session.id} />;
     case "ask": {
       const ask = session.thread.asks.get(item.requestId);
       // askSent 只用来让 memo 在卡片的 `sent` / 失效 / 错误 / 同步中变化时重画。
@@ -185,11 +211,11 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
 });
 
 /** 用户的消息：文字气泡；带截图时图片在上、气泡在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
-function UserBubble({ item, turn }: { item: Extract<Item, { kind: "user" }>; turn?: boolean }) {
+function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user" }>; turn?: boolean; session?: string }) {
   const images = item.images?.length ? item.images : null;
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
-      {images ? <MessageImages messageId={item.id} images={images} /> : null}
+      {images ? <MessageImages messageId={item.id} images={images} session={session} seq={item.seq} /> : null}
       {item.text || !images ? <div className="user-text">{item.text}</div> : null}
     </div>
   );
@@ -367,16 +393,22 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
     lastTop.current = el.scrollTop;
     anchor.current = null;
   }, [shown]);
-  const jump = (id: string) => {
-    const mark = column.current?.querySelector<HTMLElement>(`.user[data-turn="${CSS.escape(id)}"]`);
+  /** 跳到轮次 `id`；给了 `selector` 时跳到这一轮里的那个位置（「图片」窗格的定位），并闪一下。 */
+  const jump = (id: string, selector?: string) => {
+    const mark = column.current?.querySelector<HTMLElement>(selector ?? `.user[data-turn="${CSS.escape(id)}"]`);
     const el = ref.current;
     if (!mark && el && turns.some((t) => t.id === id)) {
       // 跳到还没画出来的轮次：先全部画出来，下一帧再跳。
       setShown(turns.length);
-      requestAnimationFrame(() => requestAnimationFrame(() => jump(id)));
+      requestAnimationFrame(() => requestAnimationFrame(() => jump(id, selector)));
       return;
     }
     if (!mark || !el) return;
+    if (selector) {
+      mark.classList.remove("located");
+      void mark.offsetWidth;
+      mark.classList.add("located");
+    }
     pinned.current = false;
     syncAnchor();
     // scrollend 结束跳转；不支持它或根本没滚动时靠截止时间兜底。
@@ -384,6 +416,15 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
     el.addEventListener("scrollend", () => { jumping.current = 0; }, { once: true });
     el.scrollTo({ top: el.scrollTop + mark.getBoundingClientRect().top - el.getBoundingClientRect().top - 16, behavior: "smooth" });
   };
+  // 「图片」窗格的定位。jump 每次渲染都是新的（要用最新的轮次），所以每次重新挂。
+  useEffect(() => {
+    const onLocate = (event: Event) => {
+      const detail = (event as CustomEvent<LocateDetail>).detail;
+      if (detail.session === session.id) jump(detail.turn, detail.selector);
+    };
+    addEventListener(LOCATE_EVENT, onLocate);
+    return () => removeEventListener(LOCATE_EVENT, onLocate);
+  });
   // 详细档：工具逐条显示，不合并。
   const blocks: RenderBlock[] = store.verbose ? items.map((item) => ({ kind: "item", item })) : groupTools(items);
   const activeIn = (tools: ToolItem[]) => (thread.phase === "tool" && thread.activeTool ? tools.find((t) => t.id === thread.activeTool) : undefined);
@@ -426,7 +467,7 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
         <div className="column" ref={column}>
           {hidden ? <button type="button" className="show-earlier" onClick={showMore}>显示更早的 {hidden} 轮</button> : null}
           {blocks.map((block) => block.kind === "tools" ? (
-            <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} />
+            <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
           ) : (
             <ItemView
               key={block.item.id}
