@@ -16,27 +16,27 @@ export function ServerPane({ store }: { store: Store }) {
   }, [store, store.connection]);
   const { load, error, unsupported, history } = store.hostLoad;
   if (unsupported) return <p className="empty">服务器的 hubd 版本较旧，不支持查看负载，升级服务器后再用。</p>;
-  if (!load) return error ? <p className="usage-error">{error}</p> : <p className="empty">正在读取服务器负载…</p>;
+  if (!load) return error ? <p className="pane-error">{error}</p> : <p className="empty">正在读取服务器负载…</p>;
   const cpu = percent(load.cpu_permille);
   const mem = memoryPercent(load);
   const cpuNote = loadWarning(load);
   const memNote = memoryWarning(load);
   return (
     <>
-      {error ? <p className="usage-error">{error}</p> : null}
+      {error ? <p className="pane-error">{error}</p> : null}
       <h4>现在</h4>
-      <div className="quota-card">
-        <div className={`quota-row ${level(cpu)}`} title="1 / 5 / 15 分钟平均负载：超过核数说明有任务在排队等 CPU">
-          <span className="quota-label">CPU</span>
-          <span className="quota-bar"><i style={{ width: `${cpu}%` }} /></span>
+      <div className="meter-card">
+        <div className={`meter-row ${level(cpu)}`} title="1 / 5 / 15 分钟平均负载：超过核数说明有任务在排队等 CPU">
+          <span className="meter-label">CPU</span>
+          <span className="meter-bar"><i style={{ width: `${cpu}%` }} /></span>
           <b>{cpu}%</b>
-          <span className="quota-reset">{load.cpus} 核 · 负载 {load.load_x100.map(formatLoad).join(" / ")}{cpuNote ? <em> · {cpuNote}</em> : null}</span>
+          <span className="meter-note">{load.cpus} 核 · 负载 {load.load_x100.map(formatLoad).join(" / ")}{cpuNote ? <em> · {cpuNote}</em> : null}</span>
         </div>
-        <div className={`quota-row ${level(mem)}`}>
-          <span className="quota-label">内存</span>
-          <span className="quota-bar"><i style={{ width: `${mem.toFixed(1)}%` }} /></span>
+        <div className={`meter-row ${level(mem)}`}>
+          <span className="meter-label">内存</span>
+          <span className="meter-bar"><i style={{ width: `${mem.toFixed(1)}%` }} /></span>
           <b>{Math.round(mem)}%</b>
-          <span className="quota-reset">已用 {load.mem_total_mb - load.mem_available_mb} / {load.mem_total_mb} MB · 可用 {load.mem_available_mb} MB{memNote ? <em> · {memNote}</em> : null}</span>
+          <span className="meter-note">已用 {load.mem_total_mb - load.mem_available_mb} / {load.mem_total_mb} MB · 可用 {load.mem_available_mb} MB{memNote ? <em> · {memNote}</em> : null}</span>
         </div>
       </div>
       <LoadChart history={history} />
@@ -106,7 +106,7 @@ function LoadChart({ history }: { history: LoadPoint[] }) {
           ) : null}
         </div>
       </div>
-      <div className="bars-axis"><span>10 分钟前</span><span>现在</span></div>
+      <div className="chart-axis"><span>10 分钟前</span><span>现在</span></div>
       <div className="legend"><span><i className="cpu" />CPU</span><span><i className="mem" />内存</span></div>
     </div>
   );

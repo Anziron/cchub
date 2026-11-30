@@ -48,14 +48,14 @@ function QuotaRow({ label, window, length, empty = "下一轮回复后更新" }:
   const pace = window && value != null ? quotaPace(window, length, now) : null;
   const warn = pace?.runsOut == null ? "" : pace.runsOut <= now ? "已用完" : `照这个速度约${runsOutText(pace.runsOut, now)}用完`;
   return (
-    <div className={`quota-row${level}`} title={`${resetText(window, empty)}${pace ? "\n竖线：按时间算现在应该用到的位置" : ""}`}>
-      <span className="quota-label">{label}</span>
-      <span className="quota-bar">
+    <div className={`meter-row${level}`} title={`${resetText(window, empty)}${pace ? "\n竖线：按时间算现在应该用到的位置" : ""}`}>
+      <span className="meter-label">{label}</span>
+      <span className="meter-bar">
         <i style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
         {pace ? <s style={{ left: `${pace.elapsed * 100}%` }} /> : null}
       </span>
       <b>{pct == null ? "—" : `${pct}%`}</b>
-      <span className="quota-reset">
+      <span className="meter-note">
         {window ? resetWhen(window) : empty}
         {warn ? <em> · {warn}</em> : null}
       </span>
@@ -220,8 +220,8 @@ function Bars({ days, range, today, metric }: { days: UsageDay[]; range: UsageRa
         ))}
       </div>
       {hourly
-        ? <div className="bars-axis"><span>0 点</span><span>12 点</span><span>23 点</span></div>
-        : <div className="bars-axis"><span>{shortDate(bars[0].label)}</span><span>{weekly ? "按周" : "今天"}</span></div>}
+        ? <div className="chart-axis"><span>0 点</span><span>12 点</span><span>23 点</span></div>
+        : <div className="chart-axis"><span>{shortDate(bars[0].label)}</span><span>{weekly ? "按周" : "今天"}</span></div>}
       {metric === "tokens" ? <div className="legend">{keys.map((key, i) => <span key={key}><i style={{ background: seriesColor(key, i) }} />{key}</span>)}</div> : null}
       <ChartTip ref={tip} />
     </div>
@@ -370,7 +370,7 @@ export function UsagePane({ store }: { store: Store }) {
   return (
     <>
       <h4>额度</h4>
-      <div className="quota-card">
+      <div className="meter-card">
         <QuotaRow label="5 小时" window={fiveHour} length={5 * 3600} />
         <QuotaRow label="本周" window={sevenDay} length={7 * 86400} />
         <QuotaRow label="Fable" window={fable} length={7 * 86400} empty={FABLE_EMPTY} />
@@ -386,7 +386,7 @@ export function UsagePane({ store }: { store: Store }) {
           <Icon name="reset" size={13} className={loading ? "spin" : undefined} />
         </button>
       </div>
-      {error ? <p className="usage-error">{error}</p> : null}
+      {error ? <p className="pane-error">{error}</p> : null}
       {!stats || !summary ? (
         <p className="empty">{loading ? "正在统计服务器上的会话记录，第一次要几秒…" : error ? "" : "还没有数据"}</p>
       ) : (
