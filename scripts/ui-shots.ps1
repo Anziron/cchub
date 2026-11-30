@@ -29,6 +29,9 @@ $shots = @(
   @("menu-pane", "/?s=rich&theme=light&pane=&click=.pane-menu%20.dd-btn", "1200,700"),
   @("menu-usage", "/?theme=light&pane=&click=.usage%20.dd-btn", "900,460"),
   @("turns", "/?s=turns&theme=light&pane=", "1200,800"),
+  # 带截图的消息：图片在上、文字气泡在下；数据被省掉的显示「图片」占位；输入框里贴了两张
+  @("images-light", "/?s=images&theme=light&pane=", "1200,800"),
+  @("images-dark", "/?s=images&theme=dark&pane=", "1200,800"),
   @("menu-model", "/?s=rich&theme=light&pane=&click=.tools%20.model", "1200,800"),
   @("menu-effort", "/?s=rich&scene=effort&theme=dark&pane=&click=.tools%20.model", "1200,800"),
   @("usage-light", "/?s=rich&theme=light&pane=usage&range=30d", "1440,900"),

@@ -609,11 +609,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .todo .now { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .todo .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .user { display: flex; justify-content: flex-end; margin: 28px 0 18px; }
-.user div { max-width: 80%; padding: 8px 14px; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
-/* 带截图的消息：图片在上、文字气泡在下，都靠右。`.user div` 会套到里面每一层，这里逐层还原。 */
-.user .with-images { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 0; border-radius: 0; background: none; }
-.user .user-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; padding: 0; border-radius: 0; background: none; }
-.user .user-text { max-width: 100%; }
+.user-text { max-width: 80%; padding: 8px 14px; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
+/* 带截图的消息：图片在上、文字气泡在下，都靠右。 */
+.user.with-images { flex-direction: column; align-items: flex-end; gap: 6px; }
+.user-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 80%; }
 .img-thumb { display: block; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); cursor: zoom-in; }
 .img-thumb img { display: block; max-width: 220px; max-height: 150px; }
 .img-placeholder { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: var(--r-md); background: var(--hover); color: var(--muted); font-size: 12.5px; }
@@ -707,7 +706,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 .file-chip button { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--faint); }
 .file-chip button:hover { background: var(--active); color: var(--text); }
 /* 粘贴的截图：高 72、宽按比例（最宽 160），整张放下不裁剪，比框小的图按原尺寸放。
-   鼠标移上去（或键盘聚焦）露出右上角的移除按钮，并在上方弹出大一点的预览；触屏上没有悬停，移除按钮一直显示、点开看大图。 */
+   鼠标移上去（或键盘聚焦）露出右上角的移除按钮，并在上方弹出大一点的预览；触屏上没有悬停，移除按钮一直显示、点开看大图（见下面的 `pointer: coarse`）。 */
 .img-chip { position: relative; flex: none; height: 72px; min-width: 48px; max-width: 160px; border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--line-2); background: var(--code-bg); }
 .img-chip .img-open { display: grid; place-items: center; width: 100%; height: 100%; padding: 3px; cursor: zoom-in; }
 .img-chip .img-open img { display: block; max-width: 154px; max-height: 66px; border-radius: 3px; }
@@ -717,7 +716,6 @@ a.link:hover { text-decoration-thickness: 2px; }
 .img-chip .img-pop img { display: block; max-width: 360px; max-height: 240px; border-radius: var(--r-sm); }
 .img-chip .img-pop em { display: block; margin-top: 4px; color: var(--muted); font: 11px var(--mono); font-style: normal; text-align: right; }
 .img-chip:hover .img-pop { display: block; }
-@media (hover: none) { .img-chip .img-remove { opacity: 1; } .img-chip:hover .img-pop { display: none; } }
 .queue { display: flex; flex-direction: column; gap: 2px; margin: 0 0 6px; padding: 4px; list-style: none; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .queue li { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px 0 8px; border-radius: var(--r-md); font-size: 13px; }
 .queue li:hover { background: var(--hover); }
@@ -805,29 +803,30 @@ a.link:hover { text-decoration-thickness: 2px; }
 /* 使用情况窗格。系列色取自校验过的分类配色（浅色、深色各一套） */
 :root { --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; }
 [data-tone="dark"] { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; }
-/* 使用情况的额度：一个细边框的框（不铺底色），5 小时和本周上下两行。
-   每行：名称 | 进度条 | 百分比（和正文同字号），重置时间在进度条下方（侧栏仍是简单的进度行） */
-.quota-card { padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-lg); }
-.quota-row { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) 3em; align-items: center; gap: 3px 10px; padding: 10px 0 9px; font-size: 12.5px; }
-.quota-row + .quota-row { border-top: 1px solid var(--line); }
-.quota-label { color: var(--text-2); }
-.quota-row b { color: var(--text); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
-.quota-bar { position: relative; height: 6px; border-radius: 3px; background: var(--hover); }
+/* 进度卡片（使用情况的 5 小时和本周额度、服务器的 CPU 和内存共用）：一个细边框的框（不铺底色），上下几行。
+   每行：名称 | 进度条 | 百分比（和正文同字号），说明（重置时间、负载）在进度条下方（侧栏仍是简单的进度行） */
+.meter-card { padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-lg); }
+.meter-row { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) 3em; align-items: center; gap: 3px 10px; padding: 10px 0 9px; font-size: 12.5px; }
+.meter-row + .meter-row { border-top: 1px solid var(--line); }
+.meter-label { color: var(--text-2); }
+.meter-row b { color: var(--text); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.meter-bar { position: relative; height: 6px; border-radius: 3px; background: var(--hover); }
 /* 节奏线：按时间算现在应该用到的位置，比进度条上下各高出 3px */
-.quota-bar s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text-2); }
-.quota-reset em { color: var(--accent); font-style: normal; }
-.quota-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width .3s var(--ease); }
-.quota-row.mid .quota-bar i { background: var(--warn); }
-.quota-row.high .quota-bar i { background: var(--accent); }
-.quota-row.high b { color: var(--accent); }
-.quota-reset { grid-column: 2 / 4; overflow: hidden; color: var(--faint); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }.usage-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 12px; }
+.meter-bar s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text-2); }
+.meter-note em { color: var(--accent); font-style: normal; }
+.meter-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width .3s var(--ease); }
+.meter-row.mid .meter-bar i { background: var(--warn); }
+.meter-row.high .meter-bar i { background: var(--accent); }
+.meter-row.high b { color: var(--accent); }
+.meter-note { grid-column: 2 / 4; overflow: hidden; color: var(--faint); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+.usage-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 12px; }
 .seg { display: inline-flex; padding: 2px; border-radius: var(--r-md); background: var(--hover); }
 .seg button { height: 24px; padding: 0 12px; border-radius: var(--r-sm); color: var(--muted); font-size: 12px; }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
 .usage-head .icon:disabled { opacity: .6; cursor: default; }
 .spin { animation: spin 1s linear infinite; }
-.usage-error { margin: 0 0 8px; color: var(--del); font-size: 12px; }
+.pane-error { margin: 0 0 8px; color: var(--del); font-size: 12px; }
 .usage-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; margin: 2px 0 4px; }
 .usage-sum div { display: flex; flex-direction: column; min-width: 0; }
 .usage-sum b { overflow: hidden; color: var(--text); font: 500 17px/1.3 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
@@ -855,19 +854,19 @@ a.link:hover { text-decoration-thickness: 2px; }
 .tip-row span { flex: 1; color: var(--muted); }
 .tip-row b { margin-left: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .tip-empty { color: var(--faint); }
-.bars-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--faint); font-size: 10.5px; }
+.chart-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--faint); font-size: 10.5px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 8px; height: 8px; border-radius: 2px; }
-/* 服务器负载：会话栏底部「已连接」右边的一行（「已连接」占满剩余宽度，负载按钮只包住文字），和「服务器」窗格（卡片、坐标轴、浮层沿用使用情况窗格的样式） */
+/* 服务器负载：会话栏底部「已连接」右边的一行（「已连接」占满剩余宽度，负载按钮只包住文字），和「服务器」窗格（进度卡片 `.meter-*`、坐标轴、浮层和使用情况窗格共用） */
 .host-load { display: flex; flex: none; align-items: center; gap: 5px; min-width: 0; height: 30px; padding: 0 8px; overflow: hidden; border-radius: var(--r-md); color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .host-load:hover, .host-load.on { background: var(--hover); color: var(--muted); }
 .host-load .mid { color: var(--warn); }
 .host-load .high { color: var(--accent); }
 .host-load .sep { opacity: .55; }
 .pane-server { --mem-line: #3d7fd9; }
-.pane-server .quota-row.mid b { color: var(--warn); }
-.pane-server .quota-reset { white-space: normal; }
+.pane-server .meter-row.mid b { color: var(--warn); }
+.pane-server .meter-note { white-space: normal; }
 .host-chart { position: relative; height: 112px; margin-top: 20px; border-bottom: 1px solid var(--line); }
 .host-chart .ylab { position: absolute; left: 0; width: 28px; color: var(--faint); font-size: 10.5px; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; transform: translateY(-50%); }
 .host-plot { position: absolute; top: 0; right: 0; bottom: 0; left: 34px; }
@@ -879,7 +878,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 .host-plot .cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-2); pointer-events: none; }
 .host-plot .chart-tip { top: 6px; }
 .host-wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 11.5px; }
-.pane-server .bars-axis { margin-left: 34px; }
+.pane-server .chart-axis { margin-left: 34px; }
 .pane-server i.cpu { background: var(--accent); }
 .pane-server i.mem { background: var(--mem-line); }
 .proc-head, .proc-row { display: grid; grid-template-columns: minmax(0, 1fr) 42px 58px; gap: 8px; align-items: center; }
@@ -1049,6 +1048,8 @@ button.proc-row:hover { background: var(--hover); }
   .activity-right button { padding: 6px 0; font-size: 13px; }
   .box textarea { font-size: 16px; }
   .field input, .manual input { height: 44px; font-size: 16px; }
+  .img-chip .img-remove { opacity: 1; }
+  .img-chip:hover .img-pop { display: none; }
 }
 
 /* 协议版本不一致的阻断页 */

@@ -184,18 +184,13 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
   }
 });
 
-/** 用户的消息；带截图时图片在上、文字在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
+/** 用户的消息：文字气泡；带截图时图片在上、气泡在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
 function UserBubble({ item, turn }: { item: Extract<Item, { kind: "user" }>; turn?: boolean }) {
+  const images = item.images?.length ? item.images : null;
   return (
-    <div className="user" data-turn={turn ? item.id : undefined}>
-      {item.images?.length ? (
-        <div className="with-images">
-          <MessageImages messageId={item.id} images={item.images} />
-          {item.text ? <div className="user-text">{item.text}</div> : null}
-        </div>
-      ) : (
-        <div>{item.text}</div>
-      )}
+    <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
+      {images ? <MessageImages messageId={item.id} images={images} /> : null}
+      {item.text || !images ? <div className="user-text">{item.text}</div> : null}
     </div>
   );
 }

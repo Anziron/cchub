@@ -15,8 +15,6 @@ export interface PastedImage extends MessageImage {
 
 /** 长边上限：再大模型那边也会缩小，先缩小少传很多数据。 */
 export const MAX_EDGE = 2000;
-/** 单张图编码前的上限：Claude 限制单张 5MB，base64 还会再大三分之一。 */
-export const MAX_BYTES = 3.5 * 1024 * 1024;
 /**
  * 一条消息里所有图片的 base64 总长上限。hubd 把整条消息作为一行写进 claude 的 FIFO，一行最多约 1MB
  * （管道 1MB 减 8KB 预留，见 server/src/session.rs 的 `write_whole`），超了整条被拒，界面提示“消息太长或格式不对”。
@@ -48,7 +46,10 @@ export function fitSize(width: number, height: number, max = MAX_EDGE): { width:
   return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
 }
 
-/** 读图、按需缩小和转码。读不出来（不是图片、格式不支持）时抛错。 */
+/**
+ * 读图、按需缩小和转码。读不出来（不是图片、格式不支持）时抛错。
+ * 尺寸超了或格式模型不认才重画成 PNG（保留透明）；太大的都交给 `shrink` 压成 JPEG。
+ */
 export async function prepareImage(file: Blob): Promise<PastedImage> {
   const bitmap = await createImageBitmap(file);
   try {
@@ -56,18 +57,13 @@ export async function prepareImage(file: Blob): Promise<PastedImage> {
     const originalHeight = bitmap.height;
     const size = fitSize(originalWidth, originalHeight);
     let blob: Blob = file;
-    if (size.width !== originalWidth || !DIRECT.includes(file.type) || file.size > MAX_BYTES) {
+    if (size.width !== originalWidth || !DIRECT.includes(file.type)) {
       const canvas = new OffscreenCanvas(size.width, size.height);
       canvas.getContext("2d")?.drawImage(bitmap, 0, 0, size.width, size.height);
       blob = await canvas.convertToBlob({ type: "image/png" });
-      // 照片类的大图 PNG 压不小，换成 JPEG，质量逐步降到不超限。
-      for (const quality of [0.9, 0.8, 0.65]) {
-        if (blob.size <= MAX_BYTES) break;
-        blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
-      }
     }
     const image: PastedImage = { id: crypto.randomUUID(), mediaType: blob.type, data: await toBase64(blob), ...size, originalWidth, originalHeight };
-    // 单张就放不进一条消息的（如微信复制的原图）先压到放得下，缩略图上显示的就是最后发出去的尺寸。
+    // 单张就放不进一条消息的（微信复制的原图、照片）先压到放得下，缩略图上显示的就是最后发出去的尺寸。
     return image.data.length > MESSAGE_IMAGE_BUDGET ? await shrink(image, MESSAGE_IMAGE_BUDGET) : image;
   } finally {
     bitmap.close();

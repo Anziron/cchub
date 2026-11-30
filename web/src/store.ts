@@ -166,7 +166,7 @@ export class Store {
   private attached: Record<string, DropRef[]> = {};
   /** 粘贴进输入框、还没发出的截图，按草稿分开；只在内存里（几 MB 的图不进 localStorage）。 */
   private pasted: Record<string, PastedImage[]> = {};
-  /** 每个会话发消息的先后：带图的消息要先压缩（异步），后发的不能抢到前面。 */
+  /** 每个会话发消息的先后（`sendInOrder`）：带图的消息要先压缩（异步），后发的不能抢到前面。 */
   private sendChains = new Map<string, Promise<void>>();
   private dropMounts = new DropMounts();
   private taskTimes = saved.taskTimes.get();
@@ -773,17 +773,17 @@ export class Store {
     const sent = images.map(({ mediaType, data }) => ({ mediaType, data }));
     addSending(session.thread, id, text, sent);
     session.updated = session.active = Math.floor(Date.now() / 1000);
-    this.withImages(session, text, sent, (fitted) => this.deliverUser(session, id, userLine(text, id, fitted), false), id, (reason) => {
+    this.sendInOrder(session, id, text, sent, (fitted) => this.deliverUser(session, id, userLine(text, id, fitted), false), (reason) => {
       failUser(session.thread, id, reason);
       this.changed();
     });
   }
 
   /**
-   * 带图的消息先把图片压到一条消息放得下（见 images.ts 的 `MESSAGE_IMAGE_BUDGET`），再发；按会话排队，保持先后。
-   * 发出去的图片存进本机缓存（重新打开时显示）。压不下时调 `fail`。
+   * 按会话排队发用户消息 `id`：带图的先把图片压到一条消息放得下（见 images.ts 的 `MESSAGE_IMAGE_BUDGET`），
+   * 后发的不能抢到前面。发出去的图片存进本机缓存（重新打开时显示）。压不下时调 `fail`，不发。
    */
-  private withImages(session: Session, text: string, images: MessageImage[], send: (fitted: MessageImage[]) => void, id: string, fail: (reason: string) => void): void {
+  private sendInOrder(session: Session, id: string, text: string, images: MessageImage[], send: (fitted: MessageImage[]) => void, fail: (reason: string) => void): void {
     if (!images.length && !this.sendChains.has(session.id)) {
       send(images);
       return;
@@ -910,9 +910,9 @@ export class Store {
     const id = crypto.randomUUID();
     const sent = images.map(({ mediaType, data }) => ({ mediaType, data }));
     // 队列里留原来的截图（带 id 和尺寸），放回输入框时标签照旧。
-    const withImages = images.length ? { images } : {};
+    const queuedImages = images.length ? { images } : {};
     if (mode === "insert" && !text.trimStart().startsWith("/")) {
-      session.queue = [...session.queue, { id, text, ...withImages, mode }];
+      session.queue = [...session.queue, { id, text, ...queuedImages, mode }];
       session.updated = session.active = Math.floor(Date.now() / 1000);
       const insert = (fitted: MessageImage[]) =>
         this.input(session, userLine(text, id, fitted), (error) => {
@@ -922,14 +922,14 @@ export class Store {
           if (notice) this.error = notice;
           this.changed();
         }, id);
-      this.withImages(session, text, sent, insert, id, (reason) => {
+      this.sendInOrder(session, id, text, sent, insert, (reason) => {
         // 压不下：转成等结束，留着让用户删图或改。
         session.queue = settleInsert(session.queue, id, false);
         this.error = reason;
         this.changed();
       });
     } else {
-      session.queue = [...session.queue, { id, text, ...withImages, mode: "wait" }];
+      session.queue = [...session.queue, { id, text, ...queuedImages, mode: "wait" }];
     }
     this.changed();
   }

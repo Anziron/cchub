@@ -1,3 +1,4 @@
+// 服务器负载（会话栏底部和「服务器」窗格）：百分比和颜色分级、提醒、走势记录、认出旧 hubd。运行：node --test web/test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostLoad } from "../src/generated/HostLoad.ts";

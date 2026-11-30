@@ -132,6 +132,25 @@ const assistant = (id: string, content: unknown[]) =>
 const result = (id: string, content: string) =>
   JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
 
+/** `?s=images` 用的两张小图：200×120 的“报错页面”截图、64×64 的柱状图。 */
+const SHOT = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABOElEQVR42u3asQ2AIBRFUfZxBnsaZ3I9V2AARrC3szSagPHLuXkT6GkgpEnqUPIJBJbAElgSWAJLYElgCSyBJYElsASWBJbA0oCwdqlDYAksgSWwJLAElsCSwBJYAksCS2AJLOldWDUvZufAMrAMLAMLLAPLwDKwwDKwDCwDCywDy8AysMAysAwsA8tDP3lBKrAksASWwJLAElgCSwJLYAks6RmsTcEDS2AJLLDAAkvDwJLAElgCSwJLYAksqTEs90B/vW0CCyywBBZYYIEFllOhnAp9AoElsASWBJbAEljXuWFynQaWwBJYAgssBYElgSWwBJYElsASWBJYAktgSWDp87DmtQSanwoWWGCBJbAEFlhggSWwBBZYYIElsAQWWGCBpVawJLAElsCSwBJYAksCS2AJLOlmB6sKTMA2mjLPAAAAAElFTkSuQmCC" };
+const CHART = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAcUlEQVR42u3azQmAMAyA0U7hMIUu4kgdtFsITiD0YH+iD75jIHn3pKvV0CUAAAAAAAAAgM8B6nk8BQAAAAAAAACwFaB/GQAAAADAvwEjJgEAAAAAxgDWngUAAAAAAAAAAAAAMBtQSg6RbxUAAACA17oBRseIbZ4Rw1AAAAAASUVORK5CYII=" };
+
+/** 带截图的用户消息；`omitted` 模拟大图回传时被 hubd 省掉数据（`elide_base64` 把字段换成空串、记下省掉的字节数）。 */
+const userWithImages = (text: string, images: { mediaType: string; data: string; omitted?: number }[]) =>
+  JSON.stringify({
+    type: "user",
+    uuid: crypto.randomUUID(),
+    timestamp: new Date(Date.now() - 12000).toISOString(),
+    message: {
+      role: "user",
+      content: [
+        ...images.map(({ mediaType, data, omitted }) => ({ type: "image", source: { type: "base64", media_type: mediaType, data, ...(omitted ? { cchub_omitted: omitted } : {}) } })),
+        ...(text ? [{ type: "text", text }] : []),
+      ],
+    },
+  });
+
 const rich = [
   user("帮我修一下登录接口，并跑一遍相关测试。"),
   assistant("m1", [{ type: "tool_use", id: "todo", name: "TodoWrite", input: { todos: [
@@ -181,6 +200,15 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }
     ]).flat(),
     assistant(`l${i}`, [{ type: "text", text: Array.from({ length: 1 + (i % 7) * 3 }, (_, k) => `第 ${i + 1} 轮第 ${k + 1} 段，足够长的说明文字，用来把消息流撑高。`).join("\n\n") }]),
   ]).flat() }] : []),
+  // `?s=images`：带截图的消息（文字加图、只有图、数据被省掉的大图显示占位），输入框里也贴了截图。
+  ...(params.get("s") === "images" ? [{ id: "images", title: "看报错截图", running: false, lines: [
+    userWithImages("登录页报错了，截图在这，看下是哪里的问题", [SHOT]),
+    assistant("i1", [{ type: "text", text: "截图里登录接口返回了 500，先看服务端日志。" }]),
+    userWithImages("", [CHART]),
+    assistant("i2", [{ type: "text", text: "这张是接口耗时，第一根最高。" }]),
+    userWithImages("这张是在别的设备上发的原图", [{ mediaType: "image/png", data: "", omitted: 1_400_000 }]),
+    assistant("i3", [{ type: "text", text: "大图回传时数据被省掉了，本机没有这张，显示成占位。" }]),
+  ] }] : []),
   ...["补充单元测试", "smoke test", "smoke test", "smoke test", "smoke test", "smoke test"].map((title, i) => ({ id: `old${i}`, title, running: false, lines: [user(title)] })),
 ];
 
@@ -204,6 +232,13 @@ export function setupDemo(store: Store): void {
   store.setDraft(key, scene === "queue" || params.get("draft") === "long" ? long : "");
   // 项目内一个；项目外同设备的一个（自动挂载所在目录后可读）；盘符根目录下的一个（不挂整个盘，标黄）。
   if (scene === "queue") store.dropFiles(key, ["D:\\work\\src\\auth.py", "C:\\Users\\me\\Desktop\\需求说明.docx", "D:\\notes.txt"], "/mnt/laptop/d/work");
+  // 缩小过的一张（悬停预览里标出原图尺寸）和原尺寸的一张。
+  if (key === "images") {
+    store.addImages(key, [
+      { id: "shot", ...SHOT, width: 200, height: 120, originalWidth: 2400, originalHeight: 1440 },
+      { id: "chart", ...CHART, width: 64, height: 64, originalWidth: 64, originalHeight: 64 },
+    ]);
+  }
   setTimeout(() => {
     const session = store.sessions.get(key);
     if (scene === "queue" && session) {
