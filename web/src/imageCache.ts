@@ -110,3 +110,18 @@ export async function cachedImage(messageId: string, index: number): Promise<Mes
     }
   });
 }
+
+/** 删掉本机存的全部截图：设置里清空本机缓存时一起清（截图在 WebView 里，不在缓存目录）。 */
+export async function clearImages(): Promise<void> {
+  memory.clear();
+  const db = await openDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(["images", "meta"], "readwrite");
+    tx.objectStore("images").clear();
+    tx.objectStore("meta").clear();
+    await finished(tx);
+  } catch {
+    // 库用不了时本来也存不进去，没有可删的。
+  }
+}

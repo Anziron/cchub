@@ -29,7 +29,7 @@ export function CachePanel({ store }: { store: Store }) {
   if (confirming && info) {
     return (
       <Modal title="清空本机缓存？" className="cache-panel" onClose={() => setConfirming(false)}>
-        <p className="help first">会删掉 {formatBytes(info.bytes)}，之后打开会话要重新下载。</p>
+        <p className="help first">会删掉 {formatBytes(info.bytes)} 和发出去的截图，之后打开会话要重新下载。</p>
         <div className="actions end">
           <button type="button" className="btn quiet" onClick={() => setConfirming(false)}>取消</button>
           <button type="button" className="btn solid danger" onClick={() => { setConfirming(false); store.clearCache(); }}>清空</button>
@@ -40,7 +40,7 @@ export function CachePanel({ store }: { store: Store }) {
   const limits = info && !LIMITS.includes(info.limit) ? [...LIMITS, info.limit].sort((a, b) => a - b) : LIMITS;
   return (
     <Modal title="本机缓存" className="cache-panel" onClose={() => store.closeCache()}>
-      <p className="help first">打开过的会话存在本机，再打开时不用重新下载。</p>
+      <p className="help first">打开过的会话和发出去的截图存在本机，再打开时不用重新下载。</p>
       <dl className="cache-facts">
         <dt>位置</dt>
         <dd><code>{info?.path ?? "…"}</code></dd>

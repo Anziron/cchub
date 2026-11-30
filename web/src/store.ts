@@ -7,7 +7,7 @@ import { sortKey } from "./sidebar.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
-import { cacheImages } from "./imageCache.ts";
+import { cacheImages, clearImages } from "./imageCache.ts";
 import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
@@ -1176,7 +1176,9 @@ export class Store {
     this.changed();
   }
 
+  /** 发出去的截图另存在 WebView 里（`imageCache.ts`），一起清掉。 */
   clearCache(): void {
+    void clearImages();
     this.runCache("clear");
   }
 
