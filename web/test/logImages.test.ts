@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientMsg } from "../src/generated/ClientMsg.ts";
-import { ImageFetcher, inProject, isImagesUnsupported, loadImage, logItems, OLD_SERVER, sessionImages, sizeLabel } from "../src/logImages.ts";
+import { ImageFetcher, inProject, isImagesUnsupported, isProcessImage, showImage, loadImage, logItems, OLD_SERVER, sessionImages, sizeLabel } from "../src/logImages.ts";
 import { apply, newThread, type ToolItem } from "../src/model.ts";
 
 const read = (id: string, file: string) =>
@@ -151,8 +151,21 @@ test("只显示项目目录里的图：项目外的（Claude 检查界面的截�
   apply(thread, JSON.stringify({ type: "user", uuid: "u1", message: { content: [{ type: "image", source: elided }, { type: "text", text: "看看" }] } }), [], 0);
   apply(thread, read("t1", "/mnt/pc/d/proj/photo.png"), [], 10);
   apply(thread, readResult("t1"), [], 20);
-  apply(thread, read("t2", "/root/work/check.png"), [], 30);
+  apply(thread, read("t2", "/srv/other/check.png"), [], 30);
   apply(thread, readResult("t2"), [], 40);
   assert.deepEqual(sessionImages(thread.items, "s1", "/mnt/pc/d/proj").map((i) => i.name), ["截图", "photo.png"]);
   assert.equal(sessionImages(thread.items, "s1").length, 3);
+});
+
+test("过程图不显示：work、shots-*、check*、review 等目录里的截图；成品目录照常", () => {
+  for (const path of ["lingxing_auto/work/lsrep-20261130/shots-op/op-page.png", "拍照学习/review/a.jpg", "a/check1/x.png", "a/.cchub-paste-prev/out/x.png", "ai剪辑演示/work2/frames/f.jpg", "x/shots/a.png", "x/截图/a.png"]) {
+    assert.ok(isProcessImage(path), path);
+  }
+  for (const path of ["拍照学习/作品/20261130-金顶墨镜/生成/01_三分线.png", "comfyui_tasks/20261128/out.png", "photos/shotgun.png", "workshop/a.png"]) {
+    assert.ok(!isProcessImage(path), path);
+  }
+  // 只看项目目录往下的部分：项目本身放在 work 下也照常显示。
+  assert.ok(showImage("/mnt/pc/d/work/proj/生成/a.png", "/mnt/pc/d/work/proj"));
+  assert.ok(!showImage("/mnt/pc/d/work/proj/work/shots/a.png", "/mnt/pc/d/work/proj"));
+  assert.ok(!showImage("/root/work/a.png", "/mnt/pc/d/proj"));
 });

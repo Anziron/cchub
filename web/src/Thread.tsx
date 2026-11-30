@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { AskCard } from "./AskCard.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
-import { baseName, inProject, logItems, type GalleryItem } from "./logImages.ts";
+import { baseName, logItems, showImage, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
 import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
 import { isTouch } from "./platform.ts";
@@ -44,11 +44,11 @@ function Step({ icon, label, children, className, peek, anchor }: { icon: string
   );
 }
 
-/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。项目外的图（Claude 检查界面的截图等）不显示，见 `inProject`。 */
+/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。项目外的图和过程图（Claude 检查用的截图等）不显示，见 `showImage`。 */
 function toolItems(tool: ToolItem, session?: string, cwd?: string): GalleryItem[] {
   if (!tool.images?.length) return [];
   const path = typeof tool.input.file_path === "string" ? tool.input.file_path : "";
-  if (!inProject(path, cwd)) return [];
+  if (!showImage(path, cwd)) return [];
   return logItems(tool.images, baseName(path), session);
 }
 

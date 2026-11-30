@@ -142,6 +142,20 @@ export function inProject(path: string, cwd?: string): boolean {
   return path === root || path.startsWith(root + "/") || path.startsWith(root + "\\");
 }
 
+/**
+ * 过程图：Claude 干活时自己截的图、抽的帧、检查用的缩略图。约定放在这类目录里（`work/`、`shots-*`、`check*`、
+ * `review`、`sheets`、`frames`、以点开头的目录等），聊天记录和「图片」窗格都不显示（用户 2026-11-30 要求）。
+ */
+const PROCESS_DIR = /^(\.|work\d*$|tmp|temp|review|check|selfcheck|debug|shots?($|[-_])|screenshots?|截图|frames|sheets)/i;
+export const isProcessImage = (path: string): boolean => path.split(/[\\/]/).slice(0, -1).some((dir) => PROCESS_DIR.test(dir));
+
+/** 要不要显示：项目里的、不是过程图。路径从项目目录往下看，项目本身在 `work` 一类目录里也不受影响。 */
+export function showImage(path: string, cwd?: string): boolean {
+  if (!inProject(path, cwd)) return false;
+  const root = (cwd ?? "").replace(/[\\/]+$/, "");
+  return !isProcessImage(root && path.length > root.length ? path.slice(root.length + 1) : path);
+}
+
 /** 文件路径的最后一段。 */
 export const baseName = (path: string): string => path.split(/[\\/]/).pop() || "图片";
 
@@ -166,7 +180,7 @@ export function sessionImages(items: Item[], session?: string, cwd?: string): Pa
       });
     } else if (item.kind === "tool" && item.images?.length && !item.blocked) {
       const path = typeof item.input.file_path === "string" ? item.input.file_path : "";
-      if (!inProject(path, cwd)) continue;
+      if (!showImage(path, cwd)) continue;
       for (const entry of logItems(item.images, baseName(path), session)) {
         found.push({ ...entry, turn, turnNo, who: "Claude 读取", selector: `[data-anchor~="${cssId(item.id)}"]` });
       }
