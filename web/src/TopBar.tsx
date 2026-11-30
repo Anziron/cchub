@@ -19,7 +19,7 @@ function sessionHints(session: Session): Partial<Record<PaneId, string>> {
   const tasks = backgroundTasks(thread).length;
   const running = runningTasks(thread).length;
   const done = thread.todos.filter((t) => t.status === "completed").length;
-  const images = sessionImages(thread.items).length;
+  const images = sessionImages(thread.items, undefined, session.cwd).length;
   return {
     changes: changes.length ? `+${added} −${removed}` : undefined,
     tasks: tasks ? (running ? `${running} 个运行中` : `${tasks}`) : undefined,

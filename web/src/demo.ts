@@ -212,7 +212,7 @@ const photoLines = (() => {
   ];
   DEMO_IMAGES.set(0, [{ media_type: "image/svg+xml", data: demoPhoto("pasted", 30, 0) }]);
   PHOTOS.forEach(([file, hue, tilt, [w, h, bytes]], i) => {
-    lines.push(assistant("p1", [{ type: "tool_use", id: `p${i}`, name: "Read", input: { file_path: `/mnt/pc/d/photos/${file}` } }]));
+    lines.push(assistant("p1", [{ type: "tool_use", id: `p${i}`, name: "Read", input: { file_path: `/mnt/laptop/d/demo-api/photos/${file}` } }]));
     DEMO_IMAGES.set(lines.length, [{ media_type: "image/svg+xml", data: demoPhoto(file, hue, tilt) }]);
     lines.push(JSON.stringify({
       type: "user",

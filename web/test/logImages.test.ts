@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientMsg } from "../src/generated/ClientMsg.ts";
-import { ImageFetcher, isImagesUnsupported, loadImage, logItems, OLD_SERVER, sessionImages, sizeLabel } from "../src/logImages.ts";
+import { ImageFetcher, inProject, isImagesUnsupported, loadImage, logItems, OLD_SERVER, sessionImages, sizeLabel } from "../src/logImages.ts";
 import { apply, newThread, type ToolItem } from "../src/model.ts";
 
 const read = (id: string, file: string) =>
@@ -139,4 +139,20 @@ test("大图说明：原图尺寸和大小；多张时名字带序号", () => {
   assert.equal(one.meta, "941×1672 · 2.7 MB");
   const two = logItems([{ mediaType: "image/png", data: "" }, { mediaType: "image/png", data: "" }], "a.png");
   assert.deepEqual(two.map((i) => [i.name, i.meta]), [["a.png（1）", undefined], ["a.png（2）", undefined]]);
+});
+
+test("只显示项目目录里的图：项目外的（Claude 检查界面的截图）不算；不知道项目目录时都算", () => {
+  assert.ok(inProject("/mnt/pc/d/proj/out/a.png", "/mnt/pc/d/proj"));
+  assert.ok(inProject("/mnt/pc/d/proj/a.png", "/mnt/pc/d/proj/"));
+  assert.ok(!inProject("/mnt/pc/d/project2/a.png", "/mnt/pc/d/proj"));
+  assert.ok(!inProject("/root/work/shot.png", "/mnt/pc/d/proj"));
+  assert.ok(inProject("/root/work/shot.png", undefined));
+  const thread = newThread();
+  apply(thread, JSON.stringify({ type: "user", uuid: "u1", message: { content: [{ type: "image", source: elided }, { type: "text", text: "看看" }] } }), [], 0);
+  apply(thread, read("t1", "/mnt/pc/d/proj/photo.png"), [], 10);
+  apply(thread, readResult("t1"), [], 20);
+  apply(thread, read("t2", "/root/work/check.png"), [], 30);
+  apply(thread, readResult("t2"), [], 40);
+  assert.deepEqual(sessionImages(thread.items, "s1", "/mnt/pc/d/proj").map((i) => i.name), ["截图", "photo.png"]);
+  assert.equal(sessionImages(thread.items, "s1").length, 3);
 });

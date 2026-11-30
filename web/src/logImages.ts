@@ -132,11 +132,21 @@ export interface PaneImage extends GalleryItem {
   selector: string;
 }
 
+/**
+ * 图片文件在不在这个会话的项目目录里。界面只显示项目里的图（比如生成的照片）；Claude 自己检查界面时截的图
+ * 一般放在项目外（服务器上的临时目录），不显示也不去取。不知道项目目录时都算。
+ */
+export function inProject(path: string, cwd?: string): boolean {
+  if (!cwd) return true;
+  const root = cwd.replace(/[\\/]+$/, "");
+  return path === root || path.startsWith(root + "/") || path.startsWith(root + "\\");
+}
+
 /** 文件路径的最后一段。 */
 export const baseName = (path: string): string => path.split(/[\\/]/).pop() || "图片";
 
-/** 这次会话里出现过的图片，按先后：你粘贴发出的截图、Claude 用工具读过的图（被拦下的调用不算）。 */
-export function sessionImages(items: Item[], session?: string): PaneImage[] {
+/** 这次会话里出现过的图片，按先后：你粘贴发出的截图、Claude 用工具读过的项目里的图（被拦下的调用、项目外的图不算）。 */
+export function sessionImages(items: Item[], session?: string, cwd?: string): PaneImage[] {
   const found: PaneImage[] = [];
   let turn = "";
   let turnNo = 0;
@@ -156,6 +166,7 @@ export function sessionImages(items: Item[], session?: string): PaneImage[] {
       });
     } else if (item.kind === "tool" && item.images?.length && !item.blocked) {
       const path = typeof item.input.file_path === "string" ? item.input.file_path : "";
+      if (!inProject(path, cwd)) continue;
       for (const entry of logItems(item.images, baseName(path), session)) {
         found.push({ ...entry, turn, turnNo, who: "Claude 读取", selector: `[data-anchor~="${cssId(item.id)}"]` });
       }

@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { AskCard } from "./AskCard.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
-import { baseName, logItems, type GalleryItem } from "./logImages.ts";
+import { baseName, inProject, logItems, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
 import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
 import { isTouch } from "./platform.ts";
@@ -44,10 +44,11 @@ function Step({ icon, label, children, className, peek, anchor }: { icon: string
   );
 }
 
-/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。 */
-function toolItems(tool: ToolItem, session?: string): GalleryItem[] {
+/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。项目外的图（Claude 检查界面的截图等）不显示，见 `inProject`。 */
+function toolItems(tool: ToolItem, session?: string, cwd?: string): GalleryItem[] {
   if (!tool.images?.length) return [];
   const path = typeof tool.input.file_path === "string" ? tool.input.file_path : "";
+  if (!inProject(path, cwd)) return [];
   return logItems(tool.images, baseName(path), session);
 }
 
@@ -113,7 +114,7 @@ const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: 
       {tool.blocked ? " · 被拦截" : skipped ? " · 未执行" : tool.isError ? " · 失败" : ""}
     </>
   );
-  const images = toolItems(tool, session);
+  const images = toolItems(tool, session, cwd);
   // 图片结果的文字只是“[图片]”占位，有缩略图就不再显示。
   const rest = images.length ? (tool.result ?? "").split("\n").filter((line) => line !== "[图片]").join("\n") : "";
   const body = tool.blocked ? (
@@ -157,7 +158,7 @@ const ToolGroup = memo(function ToolGroup({ tools, cwd, active, session }: { too
     </>
   );
   // 收起时把这一组读过的图排在下面，不用展开就能看到。
-  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session)));
+  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session, cwd)));
   const peek = images.length ? <ImageStrip items={images} className="peek" /> : undefined;
   return (
     <Step icon={now ? "term" : "tasks"} label={label} className={`group-step${fails ? " failed" : ""}${now ? " running" : ""}`} peek={peek} anchor={tools.map((tool) => tool.id).join(" ")}>
