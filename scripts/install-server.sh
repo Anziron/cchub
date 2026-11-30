@@ -8,7 +8,7 @@
 # 选项：
 #   --allow <账号[,账号]>  允许连接的 Tailscale 账号（HUBD_ALLOWED_USERS），监听 Tailscale 地址时首次安装必填
 #   --listen <地址:端口>   监听地址，默认 `tailscale ip -4` 的地址加 7878；没有 Tailscale 时 127.0.0.1:7878
-#   --version <标签>       安装指定版本（如 v0.1.0），默认最新 Release
+#   --version <标签>       安装指定版本（如 v0.1.9），默认最新 Release
 #   --from <目录>          不下载，用目录里的 hubd-linux-x86_64 和 cchub-usage.py
 # 测试用的环境变量：CCHUB_BIN_DIR（默认 /usr/local/bin）、CCHUB_UNIT_DIR（默认 /etc/systemd/system）、
 #   CCHUB_NO_SYSTEMCTL=1（不调用 systemctl、不检查 /health）、CCHUB_REPO（默认 Anziron/cchub）。
