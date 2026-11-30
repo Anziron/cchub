@@ -879,7 +879,24 @@ export function apply(thread: Thread, line: string, models: ModelOption[] = []):
     case "result":
       onResult(thread, event);
       break;
+    case "command_lifecycle":
+      onCommandLifecycle(thread, event);
+      break;
   }
+}
+
+/**
+ * CLI 报告每条输入的进度：`command_uuid` 是发出时的 uuid，`queued` → `started` → `completed`（或 `cancelled`）。
+ * 有的 `/` 命令没有回传（如无界面模式不可用的 `/permissions`），靠结束这一步确认，不然状态行一直说“正在执行”。
+ * 有回传的消息回传在 `result` 前、结束在 `result` 后，到这里早已确认，不受影响。
+ */
+function onCommandLifecycle(thread: Thread, event: Json): void {
+  if (event.state === "queued" || event.state === "started") return;
+  thread.items = thread.items.map((item) =>
+    item.kind === "user" && item.id === event.command_uuid && (item.state === "sending" || item.state === "delivered")
+      ? { kind: "user", id: item.id, text: item.text, ...(item.images ? { images: item.images } : {}) }
+      : item,
+  );
 }
 
 /** 进程结束后没人能回复了，待决定的请求全部作废。 */
