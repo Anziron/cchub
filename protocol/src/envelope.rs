@@ -209,9 +209,7 @@ mod tests {
 
     #[test]
     fn line_images_reads_message_content_in_order() {
-        let image = |data: &str| {
-            serde_json::json!({"type":"image","source":{"media_type":"image/png","data":data}})
-        };
+        let image = |data: &str| serde_json::json!({"type":"image","source":{"media_type":"image/png","data":data}});
         let line = serde_json::json!({"type":"user","message":{"content":[
             image("QQ=="),
             {"type":"tool_result","content":[{"type":"text","text":"ok"}, image("Qg=="), image("")]},
