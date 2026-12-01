@@ -132,35 +132,11 @@ export interface PaneImage extends GalleryItem {
   selector: string;
 }
 
-/**
- * 图片文件在不在这个会话的项目目录里。界面只显示项目里的图（比如生成的照片）；Claude 自己检查界面时截的图
- * 一般放在项目外（服务器上的临时目录），不显示也不去取。不知道项目目录时都算。
- */
-export function inProject(path: string, cwd?: string): boolean {
-  if (!cwd) return true;
-  const root = cwd.replace(/[\\/]+$/, "");
-  return path === root || path.startsWith(root + "/") || path.startsWith(root + "\\");
-}
-
-/**
- * 过程图：Claude 干活时自己截的图、抽的帧、检查用的缩略图。约定放在这类目录里（`work/`、`shots-*`、`check*`、
- * `review`、`sheets`、`frames`、以点开头的目录等），聊天记录和「图片」窗格都不显示（用户 2026-11-30 要求）。
- */
-const PROCESS_DIR = /^(\.|work\d*$|tmp|temp|review|check|selfcheck|debug|shots?($|[-_])|screenshots?|截图|frames|sheets)/i;
-export const isProcessImage = (path: string): boolean => path.split(/[\\/]/).slice(0, -1).some((dir) => PROCESS_DIR.test(dir));
-
-/** 要不要显示：项目里的、不是过程图。路径从项目目录往下看，项目本身在 `work` 一类目录里也不受影响。 */
-export function showImage(path: string, cwd?: string): boolean {
-  if (!inProject(path, cwd)) return false;
-  const root = (cwd ?? "").replace(/[\\/]+$/, "");
-  return !isProcessImage(root && path.length > root.length ? path.slice(root.length + 1) : path);
-}
-
 /** 文件路径的最后一段。 */
 export const baseName = (path: string): string => path.split(/[\\/]/).pop() || "图片";
 
-/** 这次会话里出现过的图片，按先后：你粘贴发出的截图、Claude 用工具读过的项目里的图（被拦下的调用、项目外的图不算）。 */
-export function sessionImages(items: Item[], session?: string, cwd?: string): PaneImage[] {
+/** 这次会话里出现过的图片，按先后：你粘贴发出的截图、Claude 用工具读过的图（被拦下的调用不算）。 */
+export function sessionImages(items: Item[], session?: string): PaneImage[] {
   const found: PaneImage[] = [];
   let turn = "";
   let turnNo = 0;
@@ -180,7 +156,6 @@ export function sessionImages(items: Item[], session?: string, cwd?: string): Pa
       });
     } else if (item.kind === "tool" && item.images?.length && !item.blocked) {
       const path = typeof item.input.file_path === "string" ? item.input.file_path : "";
-      if (!showImage(path, cwd)) continue;
       for (const entry of logItems(item.images, baseName(path), session)) {
         found.push({ ...entry, turn, turnNo, who: "Claude 读取", selector: `[data-anchor~="${cssId(item.id)}"]` });
       }
