@@ -51,8 +51,8 @@ export interface ToolItem {
 export type UserState = "sending" | "delivered" | "failed";
 
 /**
- * 消息里的图片（输入框里粘贴的截图）。`data` 是 base64；大图回传时被 hubd 省掉（见 protocol 的 `elide_base64`），
- * 这时是空串，界面再去本机缓存（`imageCache.ts`）里找。
+ * 消息里的图片（输入框里粘贴的截图、工具结果里的图）。`data` 是 base64；大图回传时被 hubd 省掉（见 protocol 的
+ * `elide_base64`），这时是空串，界面按日志位置去取（`imageCache.ts`）。
  */
 export interface MessageImage {
   mediaType: string;

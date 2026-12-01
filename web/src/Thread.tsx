@@ -215,7 +215,7 @@ function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user
   const images = item.images?.length ? item.images : null;
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
-      {images ? <MessageImages messageId={item.id} images={images} session={session} seq={item.seq} /> : null}
+      {images ? <MessageImages images={images} session={session} seq={item.seq} /> : null}
       {item.text || !images ? <div className="user-text">{item.text}</div> : null}
     </div>
   );

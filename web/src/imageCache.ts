@@ -1,127 +1,155 @@
 /**
- * 发出去的截图在本机存一份（IndexedDB）。大图回传时 hubd 会省掉图片数据（见 model.ts 的 `MessageImage`），
- * 重新打开会话时按消息 ID 和序号找回来显示；别的设备上没有这份，显示占位。总量超过上限删最旧的。
- * 浏览器没有 IndexedDB（如 node 跑测试）时只记在内存里。
+ * 找图：数据被 hubd 省掉的图（Claude 读过的图、粘贴发出的截图，见 protocol 的 `elide_base64`）按日志位置要
+ * （`images` 请求）。Rust 客户端先查本机缓存目录（和会话内容同一个上限、位置，见 client/src/cache.rs），没有才问 hubd。
+ * 窗口里另有一张内存表记着最近用过的图，重画时不用再取；合计不超过 `MEMORY_LIMIT`，超了删最久没用的。
  */
+import type { ClientMsg } from "./generated/ClientMsg.ts";
+import type { ImageData } from "./generated/ImageData.ts";
+import { lineKey, OLD_SERVER, type ImageRef } from "./logImages.ts";
 import type { MessageImage } from "./model.ts";
 
-const DB_NAME = "cchub-images";
-/** 本机缓存的总量上限（按 base64 长度算）。 */
-export const CACHE_LIMIT = 200 * 1024 * 1024;
+export type Fetched = { images: MessageImage[] } | { error: string };
+export type Loaded = { image: MessageImage } | { error: string };
 
-interface Meta {
-  key: string;
-  size: number;
-  at: number;
-}
+/** 窗口内存里图片表的上限，按 base64 长度算（用户 2026-12-01 定）。 */
+export const MEMORY_LIMIT = 32 * 1024 * 1024;
 
-const keyOf = (messageId: string, index: number) => `${messageId}#${index}`;
-/** 这次打开期间用过的，免得每次重画都去读库。 */
+/** 最近用过的排在最后（Map 按插入顺序）。 */
 const memory = new Map<string, MessageImage>();
-let opening: Promise<IDBDatabase | null> | undefined;
+let memoryBytes = 0;
 
-function openDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === "undefined") return Promise.resolve(null);
-  opening ??= new Promise((resolve) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      db.createObjectStore("images");
-      db.createObjectStore("meta", { keyPath: "key" }).createIndex("at", "at");
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => resolve(null);
-  });
-  return opening;
-}
-
-const finished = (tx: IDBTransaction) =>
-  new Promise<void>((resolve) => {
-    tx.oncomplete = tx.onerror = tx.onabort = () => resolve();
-  });
-
-/** 消息发出时存下它的截图。存不了（存储满、被禁用）就算了，只是重新打开后看不到缩略图。 */
-export async function cacheImages(messageId: string, images: MessageImage[]): Promise<void> {
-  images.forEach((image, i) => memory.set(keyOf(messageId, i), image));
-  const db = await openDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction(["images", "meta"], "readwrite");
-    const at = Date.now();
-    images.forEach((image, i) => {
-      const key = keyOf(messageId, i);
-      tx.objectStore("images").put({ mediaType: image.mediaType, data: image.data }, key);
-      tx.objectStore("meta").put({ key, size: image.data.length, at } satisfies Meta);
-    });
-    await finished(tx);
-    await prune(db);
-  } catch {
-    // 同上：缓存失败不影响发送。
-  }
-}
-
-/** 按时间从旧到新排好的记录里，要删掉哪些才能回到上限以内（最旧的先删）。 */
-export function overLimit(metas: { key: string; size: number }[], limit = CACHE_LIMIT): string[] {
-  let total = metas.reduce((sum, meta) => sum + meta.size, 0);
-  const drop: string[] = [];
-  for (const meta of metas) {
-    if (total <= limit) break;
-    drop.push(meta.key);
-    total -= meta.size;
-  }
-  return drop;
-}
-
-async function prune(db: IDBDatabase): Promise<void> {
-  const metas = await new Promise<Meta[]>((resolve) => {
-    const request = db.transaction("meta").objectStore("meta").index("at").getAll();
-    request.onsuccess = () => resolve(request.result as Meta[]);
-    request.onerror = () => resolve([]);
-  });
-  const drop = overLimit(metas);
-  if (!drop.length) return;
-  const tx = db.transaction(["images", "meta"], "readwrite");
-  for (const key of drop) {
-    tx.objectStore("images").delete(key);
-    tx.objectStore("meta").delete(key);
+/** 记下一张图；合计超过上限时从最久没用的删起。 */
+export function rememberImage(key: string, image: MessageImage): void {
+  const old = memory.get(key);
+  if (old) {
     memory.delete(key);
+    memoryBytes -= old.data.length;
   }
-  await finished(tx);
+  memory.set(key, image);
+  memoryBytes += image.data.length;
+  for (const [oldest, kept] of memory) {
+    if (memoryBytes <= MEMORY_LIMIT) break;
+    memory.delete(oldest);
+    memoryBytes -= kept.data.length;
+  }
 }
 
-/** 找本机存的那张；没有返回 null。 */
-export async function cachedImage(messageId: string, index: number): Promise<MessageImage | null> {
-  const key = keyOf(messageId, index);
-  const hit = memory.get(key);
-  if (hit) return hit;
-  const db = await openDb();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const request = db.transaction("images").objectStore("images").get(key);
-      request.onsuccess = () => {
-        const image = request.result as MessageImage | undefined;
-        if (image) memory.set(key, image);
-        resolve(image ?? null);
-      };
-      request.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+/** 内存表里的那张；用到就算最近用过。 */
+export function recallImage(key: string): MessageImage | undefined {
+  const image = memory.get(key);
+  if (image) {
+    memory.delete(key);
+    memory.set(key, image);
+  }
+  return image;
 }
 
-/** 删掉本机存的全部截图：设置里清空本机缓存时一起清（截图在 WebView 里，不在缓存目录）。 */
-export async function clearImages(): Promise<void> {
+/** 清掉内存表（设置里清空本机缓存时；磁盘上的图由 Rust 客户端一起清）。 */
+export function clearImages(): void {
   memory.clear();
-  const db = await openDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction(["images", "meta"], "readwrite");
-    tx.objectStore("images").clear();
-    tx.objectStore("meta").clear();
-    await finished(tx);
-  } catch {
-    // 库用不了时本来也存不进去，没有可删的。
+  memoryBytes = 0;
+}
+
+/** 旧版把发出去的截图存在 WebView 的 IndexedDB（`cchub-images`）；现在图片都在本机缓存目录，旧库整个删掉。 */
+export function dropLegacyImages(): void {
+  if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase("cchub-images");
+}
+
+interface Waiting {
+  session: string;
+  seq: number;
+  resolvers: ((result: Fetched) => void)[];
+  /** 断线前发出的：回复可能跟着连接丢了，重连后补发。 */
+  lost: boolean;
+}
+
+/** 按日志位置取图：同一行同时只问一次；断线后补发；旧 hubd 不支持时不再问。 */
+export class ImageFetcher {
+  unsupported = false;
+  private waiting = new Map<string, Waiting>();
+  private send: (msg: ClientMsg) => Promise<unknown>;
+
+  constructor(send: (msg: ClientMsg) => Promise<unknown>) {
+    this.send = send;
   }
+
+  fetch(session: string, seq: number): Promise<Fetched> {
+    if (this.unsupported) return Promise.resolve({ error: OLD_SERVER });
+    const key = lineKey(session, seq);
+    return new Promise((resolve) => {
+      const waiting = this.waiting.get(key);
+      if (waiting) {
+        waiting.resolvers.push(resolve);
+        return;
+      }
+      this.waiting.set(key, { session, seq, resolvers: [resolve], lost: false });
+      this.post(key, session, seq);
+    });
+  }
+
+  /** 回复：hubd 回的，或 Rust 客户端从本机缓存直接回的。 */
+  receive(session: string, seq: number, images: ImageData[], error: string | null): void {
+    const key = lineKey(session, seq);
+    if (error || !images.length) {
+      this.settle(key, { error: error ?? "这一行里没有图片" });
+      return;
+    }
+    this.settle(key, { images: images.map((image) => ({ mediaType: image.media_type, data: image.data })) });
+  }
+
+  /** 旧 hubd 回了“不认识”：在等的都结束，之后不再问（重连的可能是升级过的，见 `reconnected`）。 */
+  refuse(): void {
+    this.unsupported = true;
+    for (const key of [...this.waiting.keys()]) this.settle(key, { error: OLD_SERVER });
+  }
+
+  /** 连接断了：已经发出去的请求，回复可能跟着丢了。断线期间新要的由 Rust 客户端留着、连上后自己发，不算在内。 */
+  disconnected(): void {
+    for (const waiting of this.waiting.values()) waiting.lost = true;
+  }
+
+  /** 连上了（可能是升级过的 hubd）：再试取图，补发断线前没等到回复的请求。 */
+  reconnected(): void {
+    this.unsupported = false;
+    for (const [key, waiting] of this.waiting) {
+      if (!waiting.lost) continue;
+      waiting.lost = false;
+      this.post(key, waiting.session, waiting.seq);
+    }
+  }
+
+  private post(key: string, session: string, seq: number): void {
+    this.send({ type: "images", session, seq }).catch(() => this.settle(key, { error: "没连上服务器" }));
+  }
+
+  private settle(key: string, result: Fetched): void {
+    const waiting = this.waiting.get(key);
+    this.waiting.delete(key);
+    waiting?.resolvers.forEach((resolve) => resolve(result));
+  }
+}
+
+/** 界面组件用的那一个（由 `Store` 建好后登记）；测试里没有登记时为 null。 */
+let current: ImageFetcher | null = null;
+export const registerFetcher = (fetcher: ImageFetcher): void => {
+  current = fetcher;
+};
+export const activeFetcher = (): ImageFetcher | null => current;
+
+/** 找一张图：自带数据 → 窗口内存表 → 按日志位置取（Rust 客户端先查本机缓存，没有再问 hubd）。 */
+export async function loadImage(ref: ImageRef, fetcher: ImageFetcher | null): Promise<Loaded> {
+  if (ref.image.data) return { image: ref.image };
+  const { session, source } = ref;
+  if (!session || !source) return { error: "不知道这张图在日志里的位置，取不到" };
+  const key = `${lineKey(session, source.seq)}#${source.index}`;
+  const hit = recallImage(key);
+  if (hit) return { image: hit };
+  if (!fetcher) return { error: "没连上服务器" };
+  const fetched = await fetcher.fetch(session, source.seq);
+  if ("error" in fetched) return fetched;
+  const image = fetched.images[source.index];
+  if (!image) return { error: "这一行里没有这张图" };
+  if (!image.data) return { error: "这张图的数据是空的" };
+  rememberImage(key, image);
+  return { image };
 }

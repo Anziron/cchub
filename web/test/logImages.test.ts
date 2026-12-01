@@ -1,8 +1,8 @@
-// Claude 读过的图、粘贴的截图：记下日志位置、按位置向 hubd 要图、「图片」窗格的列表。运行：node --test web/test/
+// Claude 读过的图、粘贴的截图：记下日志位置和序号、「图片」窗格的列表、大图说明。取图见 imageCache.test.ts。
+// 运行：node --test web/test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ClientMsg } from "../src/generated/ClientMsg.ts";
-import { ImageFetcher, isImagesUnsupported, loadImage, logItems, OLD_SERVER, sessionImages, sizeLabel } from "../src/logImages.ts";
+import { logItems, sessionImages, sizeLabel } from "../src/logImages.ts";
 import { apply, newThread, type ToolItem } from "../src/model.ts";
 
 const read = (id: string, file: string) =>
@@ -58,61 +58,6 @@ test("粘贴截图的消息回传时记下 seq；其他消息不带", () => {
   assert.equal("seq" in thread.items[1], false);
 });
 
-test("取图：同一行同时只问一次，回复后都拿到；出错照样结束等待", async () => {
-  const sent: ClientMsg[] = [];
-  const fetcher = new ImageFetcher(async (msg) => void sent.push(msg));
-  const first = fetcher.fetch("s1", 300);
-  const again = fetcher.fetch("s1", 300);
-  const other = fetcher.fetch("s1", 600);
-  assert.deepEqual(sent, [{ type: "images", session: "s1", seq: 300 }, { type: "images", session: "s1", seq: 600 }]);
-  fetcher.receive("s1", 300, [{ media_type: "image/png", data: "QQ==" }], null);
-  fetcher.receive("s1", 600, [], "这一行里没有图片");
-  assert.deepEqual(await first, { images: [{ mediaType: "image/png", data: "QQ==" }] });
-  assert.deepEqual(await again, await first);
-  assert.deepEqual(await other, { error: "这一行里没有图片" });
-});
-
-test("旧 hubd 不认识 images：在等的都结束、之后不再问；重连后再试", async () => {
-  const sent: ClientMsg[] = [];
-  const fetcher = new ImageFetcher(async (msg) => void sent.push(msg));
-  assert.ok(isImagesUnsupported("无法解析消息：unknown variant `images`, expected one of `start`"));
-  assert.ok(!isImagesUnsupported("无法解析消息：unknown variant `host_load`"));
-  const waiting = fetcher.fetch("s1", 1);
-  fetcher.refuse();
-  assert.deepEqual(await waiting, { error: OLD_SERVER });
-  assert.deepEqual(await fetcher.fetch("s1", 2), { error: OLD_SERVER });
-  assert.equal(sent.length, 1);
-  fetcher.reset();
-  void fetcher.fetch("s1", 2);
-  assert.equal(sent.length, 2);
-});
-
-test("发不出去（没连上）时结束等待，下次还会再问", async () => {
-  let fail = true;
-  const fetcher = new ImageFetcher(async () => {
-    if (fail) throw new Error("断线");
-  });
-  assert.deepEqual(await fetcher.fetch("s1", 1), { error: "没连上服务器" });
-  fail = false;
-  const again = fetcher.fetch("s1", 1);
-  fetcher.receive("s1", 1, [{ media_type: "image/png", data: "QQ==" }], null);
-  assert.ok("images" in (await again));
-});
-
-test("找图：自带数据直接用；取到整行后按序号挑；序号超出、没有来源时说明原因", async () => {
-  const image = { mediaType: "image/png", data: "QQ==" };
-  assert.deepEqual(await loadImage({ image }, null), { image });
-  const fetcher = new ImageFetcher(async () => undefined);
-  const empty = { mediaType: "image/png", data: "" };
-  const second = loadImage({ image: empty, session: "s9", source: { seq: 40, index: 1 } }, fetcher);
-  const missing = loadImage({ image: empty, session: "s9", source: { seq: 40, index: 5 } }, fetcher);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  fetcher.receive("s9", 40, [{ media_type: "image/png", data: "QQ==" }, { media_type: "image/jpeg", data: "Qg==" }], null);
-  assert.deepEqual(await second, { image: { mediaType: "image/jpeg", data: "Qg==" } });
-  assert.ok("error" in (await missing));
-  assert.ok("error" in (await loadImage({ image: empty }, fetcher)));
-});
-
 test("「图片」窗格：按先后列出粘贴的截图和读过的图，标出第几轮、谁的；被拦下的不算", () => {
   const thread = newThread();
   apply(thread, JSON.stringify({ type: "user", uuid: "u1", message: { content: [{ type: "image", source: elided }, { type: "text", text: "看看" }] } }), [], 0);
@@ -129,7 +74,6 @@ test("「图片」窗格：按先后列出粘贴的截图和读过的图，标�
   ]);
   assert.equal(list[1].selector, '[data-anchor~="t1"]');
   assert.deepEqual(list[0].ref.source, { seq: 0, index: 0 });
-  assert.equal(list[0].ref.cacheId, "u1");
 });
 
 test("大图说明：原图尺寸和大小；多张时名字带序号", () => {
