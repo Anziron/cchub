@@ -248,7 +248,7 @@ where
             }
             msg = rx.recv() => {
                 let Some(msg) = msg else { return Ended::Closed };
-                let msg = state.accept(msg, on_event, on_attention);
+                let Some(msg) = state.accept(msg, on_event, on_attention) else { continue };
                 if state.deliver(&mut socket, msg.clone()).await.is_err() {
                     state.hold_back(msg);
                     return Ended::Lost;
@@ -301,19 +301,34 @@ struct State {
 
 impl State {
     /// 界面发来的消息先经过这里：订阅（窗口重建、刷新后界面从头要）在这里建好，有缓存就先交给界面，
-    /// 换成从缓存末尾续订的消息。重连和缺口补齐不经过这里，用的是已收到的位置。
+    /// 换成从缓存末尾续订的消息；要的图本机缓存里有就直接回界面，不用发（返回 `None`）。
+    /// 重连和缺口补齐不经过这里，用的是已收到的位置。
     fn accept(
         &mut self,
         msg: ClientMsg,
         on_event: &impl Fn(UiEvent),
         on_attention: &impl Fn(&str, u64, EventClass),
-    ) -> ClientMsg {
+    ) -> Option<ClientMsg> {
         match msg {
             ClientMsg::Attach { session, after } => {
-                self.subs
-                    .subscribe(&session, after, false, on_event, on_attention)
+                Some(
+                    self.subs
+                        .subscribe(&session, after, false, on_event, on_attention),
+                )
             }
-            msg => msg,
+            ClientMsg::Images { session, seq } => match self.subs.cached_images(&session, seq) {
+                Some(images) => {
+                    on_event(UiEvent::Images {
+                        session,
+                        seq,
+                        images,
+                        error: None,
+                    });
+                    None
+                }
+                None => Some(ClientMsg::Images { session, seq }),
+            },
+            msg => Some(msg),
         }
     }
 
@@ -324,8 +339,9 @@ impl State {
         on_event: &impl Fn(UiEvent),
         on_attention: &impl Fn(&str, u64, EventClass),
     ) {
-        let msg = self.accept(msg, on_event, on_attention);
-        self.hold_back(msg);
+        if let Some(msg) = self.accept(msg, on_event, on_attention) {
+            self.hold_back(msg);
+        }
     }
 
     /// 没发出去的消息留到重连后再发。订阅不用留：重连时每个会话都会从已收到的位置重新订阅。
@@ -445,6 +461,10 @@ impl State {
             }
             ServerMsg::Images { seq, images, error } => {
                 if let Some(session) = session {
+                    // 存进本机缓存，下次（含重启后）不用再问 hubd。
+                    if error.is_none() {
+                        self.subs.keep_images(&session, seq, &images);
+                    }
                     on_event(UiEvent::Images {
                         session,
                         seq,
@@ -1233,5 +1253,55 @@ mod tests {
         let mut server = accept_hub(&listener).await;
         client.send(ClientMsg::List).unwrap();
         assert_eq!(next_client_msg(&mut server).await, ClientMsg::List);
+    }
+
+    /// 界面按日志位置要图：本机缓存里有就直接回，不问 hubd；没有再问 hubd，回来的存进本机缓存。
+    #[tokio::test]
+    async fn images_come_from_the_cache_first_and_replies_are_kept() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let dir = CacheDir::new("images");
+        let picture = |data: &str| cchub_protocol::ImageData {
+            media_type: "image/png".into(),
+            data: data.into(),
+        };
+        let cached = Cache::new(dir.0.clone()).server(&url);
+        cached.put_images("s1", 100, &[picture("QQ==")]);
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (client, task) = HubClient::new(
+            url,
+            Duration::from_millis(10),
+            Some(Cache::new(dir.0.clone())),
+            move |event| {
+                let _ = events_tx.send(event);
+            },
+            |_, _, _| {},
+        );
+        tokio::spawn(task);
+        let mut server = accept_hub(&listener).await;
+        let mut next_images = async || loop {
+            let received = tokio::time::timeout(Duration::from_secs(5), events.recv());
+            if let UiEvent::Images { seq, images, .. } = received.await.unwrap().unwrap() {
+                return (seq, images);
+            }
+        };
+        let ask = |seq| ClientMsg::Images {
+            session: "s1".into(),
+            seq,
+        };
+
+        client.send(ask(100)).unwrap();
+        assert_eq!(next_images().await, (100, vec![picture("QQ==")]));
+        // hubd 收到的第一条就是 200：100 没有发过去。
+        client.send(ask(200)).unwrap();
+        assert_eq!(next_client_msg(&mut server).await, ask(200));
+        let reply = frame(ServerMsg::Images {
+            seq: 200,
+            images: vec![picture("Qg==")],
+            error: None,
+        });
+        server.send(Message::Text(reply.into())).await.unwrap();
+        assert_eq!(next_images().await, (200, vec![picture("Qg==")]));
+        assert_eq!(cached.images("s1", 200), Some(vec![picture("Qg==")]));
     }
 }

@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cchub_protocol::{
-    ClientMsg, EventClass, Inbound, InboundAction, ServerMsg, SessionInfo, UiEvent,
+    ClientMsg, EventClass, ImageData, Inbound, InboundAction, ServerMsg, SessionInfo, UiEvent,
 };
 
 use crate::attention::Attention;
@@ -63,6 +63,18 @@ impl Subs {
 
     pub(crate) fn contains(&self, session: &str) -> bool {
         self.subs.contains_key(session)
+    }
+
+    /// 本机缓存里存过的一行日志的图片（界面按日志位置要图时先查这里）。
+    pub(crate) fn cached_images(&self, session: &str, seq: u64) -> Option<Vec<ImageData>> {
+        self.cache.as_ref()?.images(session, seq)
+    }
+
+    /// `hubd` 回的一行图片存进本机缓存。
+    pub(crate) fn keep_images(&self, session: &str, seq: u64, images: &[ImageData]) {
+        if let Some(cache) = &self.cache {
+            cache.put_images(session, seq, images);
+        }
     }
 
     /// 新订阅一个会话（界面要的，或手机端自动订阅的），返回要发给 `hubd` 的订阅。
