@@ -32,6 +32,11 @@ $shots = @(
   # 带截图的消息：图片在上、文字气泡在下；数据被省掉的显示「图片」占位；输入框里贴了两张
   @("images-light", "/?s=images&theme=light&pane=", "1200,800"),
   @("images-dark", "/?s=images&theme=dark&pane=", "1200,800"),
+  # Claude 读过的图：收起的工具行下面排缩略图；「图片」窗格；点开看大图；旧 hubd 时缩略图提示升级
+  @("photos-light", "/?s=photos&theme=light&pane=", "1200,800"),
+  @("photos-pane-dark", "/?s=photos&theme=dark&pane=images", "1440,900"),
+  @("photos-gallery", "/?s=photos&theme=dark&pane=&click=.log-images.peek%20.log-thumb%20button", "1200,800"),
+  @("photos-old", "/?s=photos&scene=images-old&theme=light&pane=", "1200,800"),
   @("menu-model", "/?s=rich&theme=light&pane=&click=.tools%20.model", "1200,800"),
   @("menu-effort", "/?s=rich&scene=effort&theme=dark&pane=&click=.tools%20.model", "1200,800"),
   @("usage-light", "/?s=rich&theme=light&pane=usage&range=30d", "1440,900"),

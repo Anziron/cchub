@@ -212,7 +212,7 @@ const photoLines = (() => {
   ];
   DEMO_IMAGES.set(0, [{ media_type: "image/svg+xml", data: demoPhoto("pasted", 30, 0) }]);
   PHOTOS.forEach(([file, hue, tilt, [w, h, bytes]], i) => {
-    lines.push(assistant("p1", [{ type: "tool_use", id: `p${i}`, name: "Read", input: { file_path: `/mnt/pc/d/photos/${file}` } }]));
+    lines.push(assistant("p1", [{ type: "tool_use", id: `p${i}`, name: "Read", input: { file_path: `/mnt/laptop/d/demo-api/photos/${file}` } }]));
     DEMO_IMAGES.set(lines.length, [{ media_type: "image/svg+xml", data: demoPhoto(file, hue, tilt) }]);
     lines.push(JSON.stringify({
       type: "user",
@@ -221,6 +221,8 @@ const photoLines = (() => {
     }));
   });
   lines.push(assistant("p1", [{ type: "text", text: "两张都合格：画面斜了约 20°，蹲低仰拍、全身入画；人物、衣服和场景都保持住了。" }]));
+  // 这一轮已经结束：会话是空闲的，不显示“正在回复”。
+  lines.push(JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 64000, num_turns: 4 }));
   return lines;
 })();
 
@@ -369,12 +371,12 @@ export const demoHub: Hub = {
       if (scene === "load-old") emit({ type: "error", session: null, message: "无法解析消息：unknown variant `host_load`, expected one of `start`, `list`" });
       else emit({ type: "host_load", load: demoHostLoad(), error: null });
     } else if (msg.type === "images") {
-      // 行号就是演示里的 seq。稍等一下再回，看得到加载中的占位。
+      // 行号就是演示里的 seq。用 queueMicrotask 回：无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在加载中。
       if (scene === "images-old") emit({ type: "error", session: null, message: "无法解析消息：unknown variant `images`, expected one of `start`, `list`" });
       else {
         const images = msg.session === "photos" ? DEMO_IMAGES.get(msg.seq) : undefined;
         const reply = { type: "images" as const, session: msg.session, seq: msg.seq };
-        setTimeout(() => emit(images ? { ...reply, images, error: null } : { ...reply, images: [], error: "这一行里没有图片" }), 400);
+        queueMicrotask(() => emit(images ? { ...reply, images, error: null } : { ...reply, images: [], error: "这一行里没有图片" }));
       }
     } else if (msg.type === "mount") {
       emit({ type: "mounted", device: msg.device, path: msg.path, cwd: `/mnt/${msg.device}/${msg.path[0].toLowerCase()}/${msg.path.slice(3).replaceAll("\\", "/")}`, error: null });
