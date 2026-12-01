@@ -61,6 +61,9 @@ struct Store {
     limit: u64,
     /// 正在写的会话：服务器目录名 → 会话 ID → 写入状态。
     writers: HashMap<String, HashMap<String, Writer>>,
+    /// 上次按上限检查之后新存的图片字节数。检查要列整个缓存目录、逐个取大小，图片一张张到，
+    /// 攒够上限的 1/16 才查一次。
+    unchecked: u64,
 }
 
 struct Writer {
@@ -102,6 +105,7 @@ impl Cache {
             root,
             limit,
             writers: HashMap::new(),
+            unchecked: 0,
         })))
     }
 
@@ -318,8 +322,9 @@ impl Store {
         }
     }
 
-    /// 超过上限时先删最久没打开（也没写）的会话；正在打开、写入的不删。
+    /// 超过上限时先删最久没打开（也没写）的会话和图片；正在打开、写入的会话（连同图片）不删。
     fn evict(&mut self) {
+        self.unchecked = 0;
         let mut files = entries(&self.root);
         let mut total: u64 = files.iter().map(|e| e.len).sum();
         if total <= self.limit {
@@ -470,6 +475,7 @@ impl ServerCache {
         let Ok(json) = serde_json::to_vec(images) else {
             return;
         };
+        let len = json.len() as u64;
         let mut store = self.cache.lock();
         let path = store.root.join(&self.dir).join(image_name(session, seq));
         let written = path
@@ -478,8 +484,12 @@ impl ServerCache {
             .and_then(|()| fs::write(&path, json));
         if written.is_err() {
             let _ = fs::remove_file(&path);
+            return;
         }
-        store.evict();
+        store.unchecked += len;
+        if store.unchecked > store.limit / 16 {
+            store.evict();
+        }
     }
 
     /// 本机存过的这一行的图片，没有时返回 `None`；读不了（写了一半、格式不对）的删掉。
@@ -1178,6 +1188,26 @@ mod tests {
         cache.set_limit(size * 2 + size / 2);
         assert_eq!(server.images("s1", 2), None);
         assert!(server.images("s1", 1).is_some() && server.images("s1", 3).is_some());
+    }
+
+    #[test]
+    fn writing_many_images_keeps_usage_near_the_limit() {
+        let temp = Temp::new("images-put-evict");
+        let limit = 40_000;
+        let cache = Cache::with_limit(temp.0.clone(), limit);
+        let server = cache.server(URL);
+        let line = [picture("image/png", &"QUJD".repeat(1000))];
+        for seq in 0..40 {
+            server.put_images("s1", seq, &line);
+        }
+        let file = fs::metadata(image_file(&temp.0, "s1", 39)).unwrap().len();
+        // 不必每存一张就检查一遍（要列整个缓存目录），但超出上限不多于一批（上限的 1/16）再加一张。
+        assert!(
+            cache.usage() <= limit + limit / 16 + file,
+            "占用 {}",
+            cache.usage()
+        );
+        assert!(server.images("s1", 39).is_some(), "最新的留着");
     }
 
     #[test]
