@@ -43,6 +43,8 @@ export interface ToolItem {
   detail?: string;
   /** 子代理里调用的工具数。 */
   children: number;
+  /** 结果里的图片（Claude 用 Read 看的图）。数据多半被 hubd 省掉了，界面按 `source` 去取。 */
+  images?: LogImage[];
 }
 
 /** 发送中 → hubd 回执成功（已送达，等 CLI 回传）→ 回传后没有状态；失败可重试。 */
@@ -57,8 +59,22 @@ export interface MessageImage {
   data: string;
 }
 
+/** 日志里的一张图：`seq` 是那一行的偏移，`index` 是它在那一行里的序号（和 hubd 的 `line_images` 一致）。 */
+export interface ImageSource {
+  seq: number;
+  index: number;
+}
+
+/** 工具结果里的图片，带上原图尺寸和大小（CLI 在 `tool_use_result.file` 里给的，没有就不显示）。 */
+export interface LogImage extends MessageImage {
+  source?: ImageSource;
+  width?: number;
+  height?: number;
+  bytes?: number;
+}
+
 export type Item =
-  | { kind: "user"; id: string; text: string; images?: MessageImage[]; state?: UserState; error?: string }
+  | { kind: "user"; id: string; text: string; images?: MessageImage[]; state?: UserState; error?: string; seq?: number }
   | { kind: "text"; id: string; text: string; live: boolean }
   | { kind: "thinking"; id: string; text: string }
   | ToolItem
@@ -237,7 +253,7 @@ function clearAsks(thread: Thread): void {
   for (const id of [...thread.asks.keys()]) removeAsk(thread, id);
 }
 
-function onToolResult(thread: Thread, part: Json): void {
+function onToolResult(thread: Thread, part: Json, images?: LogImage[]): void {
   const toolUseId: string | undefined = part.tool_use_id;
   // 有了结果就说明请求已经被回答，不管是这台设备还是别处回答的。
   for (const ask of [...thread.asks.values()]) {
@@ -256,7 +272,40 @@ function onToolResult(thread: Thread, part: Json): void {
     truncated: text.length > MAX_RESULT,
     isError: part.is_error === true,
     blocked: text.includes("<tool_use_error>Blocked:"),
+    ...(images?.length ? { images } : {}),
   });
+}
+
+const imageOf = (part: Json): MessageImage => ({
+  mediaType: String(part.source?.media_type ?? "image/png"),
+  data: typeof part.source?.data === "string" ? part.source.data : "",
+});
+
+/**
+ * 每个 `tool_result` 里的图片。序号按整行的顺序数：`message.content` 里的图片块，以及其中 `tool_result` 里的图片块，
+ * 和 hubd 的 `line_images`（protocol/src/envelope.rs）一致，取图时按它对应。`seq` 不知道时（测试、旧调用）不带来源。
+ */
+function resultImages(event: Json, content: Json[], seq?: number): Map<Json, LogImage[]> {
+  const file = event.tool_use_result?.file;
+  const dims = file?.dimensions;
+  const meta = {
+    width: typeof dims?.originalWidth === "number" ? dims.originalWidth : undefined,
+    height: typeof dims?.originalHeight === "number" ? dims.originalHeight : undefined,
+    bytes: typeof file?.originalSize === "number" ? file.originalSize : undefined,
+  };
+  const found = new Map<Json, LogImage[]>();
+  let index = 0;
+  for (const part of content) {
+    if (part.type === "image") index++;
+    if (part.type !== "tool_result" || !Array.isArray(part.content)) continue;
+    const images = (part.content as Json[])
+      .filter((inner) => inner.type === "image")
+      .map((inner) => ({ ...imageOf(inner), source: seq === undefined ? undefined : { seq, index: index++ } }));
+    if (!images.length) continue;
+    // 只有一张图时，`tool_use_result` 说的就是它。
+    found.set(part, images.length === 1 && content.length === 1 ? [{ ...images[0], ...meta }] : images);
+  }
+  return found;
 }
 
 /** 还原内置命令的回传：`<command-name>/x</command-name><command-args>y</command-args>`。 */
@@ -494,7 +543,7 @@ export const isResumeCommand = (text: string): boolean => /^\/resume\s*$/.test(t
 export const withResume = (commands: SlashCommand[]): SlashCommand[] =>
   commands.some((c) => c.name === "resume") ? commands : [RESUME_COMMAND, ...commands];
 
-function onUser(thread: Thread, event: Json): void {
+function onUser(thread: Thread, event: Json, seq?: number): void {
   const content = event.message?.content;
   if (typeof content === "string") {
     if (event.parent_tool_use_id) return;
@@ -506,12 +555,13 @@ function onUser(thread: Thread, event: Json): void {
   const images = userImages(event, content as Json[]);
   if (images) {
     const text = (content as Json[]).filter((part) => part.type === "text").map((part) => String(part.text)).join("\n\n");
-    onUserText(thread, event, text, images);
+    onUserText(thread, event, text, images, seq);
     return;
   }
+  const results = resultImages(event, content as Json[], seq);
   for (const part of content as Json[]) {
     if (part.type === "tool_result") {
-      onToolResult(thread, part);
+      onToolResult(thread, part, results.get(part));
       // 子代理的工具结果不代表主线程状态：主轮已结束或在等 Agent 时不能翻成“思考中”。
       if (!event.parent_tool_use_id) {
         thread.phase = "thinking";
@@ -533,9 +583,7 @@ function onUser(thread: Thread, event: Json): void {
 function userImages(event: Json, content: Json[]): MessageImage[] | null {
   if (event.parent_tool_use_id || isInjected(event)) return null;
   if (!content.some((part) => part.type === "image") || content.some((part) => part.type === "tool_result")) return null;
-  return content
-    .filter((part) => part.type === "image")
-    .map((part) => ({ mediaType: String(part.source?.media_type ?? "image/png"), data: typeof part.source?.data === "string" ? part.source.data : "" }));
+  return content.filter((part) => part.type === "image").map(imageOf);
 }
 
 /** 回传的图片数据被 hubd 省掉时，沿用发送时本地那份。 */
@@ -545,7 +593,7 @@ function keepImageData(echoed: MessageImage[] | undefined, local: MessageImage[]
 }
 
 /** 用户说的话（纯文字，或带图片的消息里的文字）。 */
-function onUserText(thread: Thread, event: Json, content: string, images?: MessageImage[]): void {
+function onUserText(thread: Thread, event: Json, content: string, images?: MessageImage[], seq?: number): void {
   // 后台任务结束时 CLI 发给模型的通知，不是用户说的话，内容在后台任务面板里。
   if (event.origin?.kind === "task-notification" || content.startsWith("<task-notification>")) {
     thread.phase = "thinking";
@@ -570,7 +618,7 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
   if (prior?.kind === "user" && prior.state === undefined) return;
   if (sent >= 0) {
     const kept = keepImageData(images, prior?.kind === "user" ? prior.images : undefined);
-    replaceItem(thread, sent, { kind: "user", id: event.uuid, text: command ?? content, ...(kept ? { images: kept } : {}) });
+    replaceItem(thread, sent, { kind: "user", id: event.uuid, text: command ?? content, ...(kept ? { images: kept, ...(seq === undefined ? {} : { seq }) } : {}) });
     if (command) return;
   } else if (command) {
     // 内置命令的回传排在回复后面，重放时放回回复前面。
@@ -579,7 +627,7 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
     thread.items.splice(at, 0, { kind: "user", id: event.uuid ?? `u${thread.items.length}`, text: command });
     return;
   } else {
-    thread.items.push({ kind: "user", id: event.uuid ?? `u${thread.items.length}`, text: content, ...(images ? { images } : {}) });
+    thread.items.push({ kind: "user", id: event.uuid ?? `u${thread.items.length}`, text: content, ...(images ? { images, ...(seq === undefined ? {} : { seq }) } : {}) });
   }
   thread.phase = "thinking";
   thread.activeTool = undefined;
@@ -827,8 +875,8 @@ function onControlResponse(thread: Thread, event: Json): void {
   }
 }
 
-/** 应用一行事件。不认识的事件直接忽略，CLI 新增类型不影响显示。 */
-export function apply(thread: Thread, line: string, models: ModelOption[] = []): void {
+/** 应用一行事件。不认识的事件直接忽略，CLI 新增类型不影响显示。`seq` 是这一行在会话日志里的偏移，图片按它去取。 */
+export function apply(thread: Thread, line: string, models: ModelOption[] = [], seq?: number): void {
   let event: Json;
   try {
     event = JSON.parse(line);
@@ -860,7 +908,7 @@ export function apply(thread: Thread, line: string, models: ModelOption[] = []):
       onAssistant(thread, event);
       break;
     case "user":
-      onUser(thread, event);
+      onUser(thread, event, seq);
       break;
     case "control_response":
       onControlResponse(thread, event);

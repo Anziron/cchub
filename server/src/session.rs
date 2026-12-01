@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
@@ -361,9 +361,59 @@ pub fn stat_log(path: &Path) -> io::Result<LogStat> {
     })
 }
 
+/// 读日志里从 `offset` 开始的一整行，不含换行。`offset` 必须是行首（就是事件的 `seq`）；
+/// 超过 `max` 字节、还没写完（没有换行）或超出日志末尾时报错。
+pub fn read_line_at(path: &Path, offset: u64, max: usize) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|error| format!("读不了会话日志：{error}"))?;
+    if offset > 0 {
+        let mut before = [0u8; 1];
+        file.seek(SeekFrom::Start(offset - 1))
+            .and_then(|_| file.read_exact(&mut before))
+            .map_err(|_| "位置超出日志末尾".to_string())?;
+        if before[0] != b'\n' {
+            return Err("位置不是一行的开头".to_string());
+        }
+    }
+    let mut line = Vec::new();
+    BufReader::new(file.take(max as u64 + 1))
+        .read_until(b'\n', &mut line)
+        .map_err(|error| error.to_string())?;
+    if line.last() != Some(&b'\n') {
+        let why = if line.len() > max {
+            "这一行太大"
+        } else if line.is_empty() {
+            "位置超出日志末尾"
+        } else {
+            "这一行还没写完"
+        };
+        return Err(why.to_string());
+    }
+    line.pop();
+    String::from_utf8(line).map_err(|_| "这一行不是 UTF-8".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_line_at_needs_line_start_and_whole_line() {
+        let root = std::env::temp_dir().join(format!("hubd-line-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("out");
+        fs::write(&path, "first\nsecond line\npartial").unwrap();
+
+        assert_eq!(read_line_at(&path, 0, 100).unwrap(), "first");
+        assert_eq!(read_line_at(&path, 6, 100).unwrap(), "second line");
+        assert_eq!(read_line_at(&path, 6, 11).unwrap(), "second line");
+        assert!(read_line_at(&path, 7, 100).is_err(), "不是行首");
+        assert!(read_line_at(&path, 6, 10).is_err(), "太大");
+        assert!(read_line_at(&path, 18, 100).is_err(), "没写完");
+        assert!(read_line_at(&path, 999, 100).is_err(), "超出末尾");
+        assert!(read_line_at(&root.join("missing"), 0, 100).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn id_rejects_shell_and_path_characters() {

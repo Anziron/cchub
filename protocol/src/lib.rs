@@ -14,12 +14,13 @@ pub use codec::{
     wants_deflate, with_deflate_query, DecodeError, FrameDecoder, FrameEncoder, DEFLATE_QUERY,
 };
 pub use envelope::{
-    classify, elide_base64, is_conversation_line, is_message_end, is_user_message, turn_finished,
-    EventClass,
+    classify, elide_base64, is_conversation_line, is_message_end, is_user_message, line_images,
+    turn_finished, EventClass,
 };
 pub use sync::{Inbound, InboundAction, LineSplitter, Outbound, OutboundLimits};
 pub use uplink::{Dedupe, Outbox};
 pub use wire::{
     client_version, with_version_query, AckError, ClientMsg, ConnectionState, DeviceInfo, Frame,
-    Health, HostLoad, ProcessLoad, ServerMsg, SessionInfo, SessionLoad, UiEvent, PROTOCOL_VERSION,
+    Health, HostLoad, ImageData, ProcessLoad, ServerMsg, SessionInfo, SessionLoad, UiEvent,
+    PROTOCOL_VERSION,
 };

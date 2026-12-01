@@ -214,6 +214,7 @@ impl Inbound {
             | ServerMsg::Usage { .. }
             | ServerMsg::Devices { .. }
             | ServerMsg::HostLoad { .. }
+            | ServerMsg::Images { .. }
             | ServerMsg::Error { .. } => None,
         }
     }

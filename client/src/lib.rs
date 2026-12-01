@@ -443,6 +443,17 @@ impl State {
                 on_event(UiEvent::HostLoad { load, error });
                 Vec::new()
             }
+            ServerMsg::Images { seq, images, error } => {
+                if let Some(session) = session {
+                    on_event(UiEvent::Images {
+                        session,
+                        seq,
+                        images,
+                        error,
+                    });
+                }
+                Vec::new()
+            }
             ServerMsg::Error { message } => {
                 if session
                     .as_deref()

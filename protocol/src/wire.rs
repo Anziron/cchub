@@ -82,6 +82,21 @@ pub enum ClientMsg {
     Devices,
     /// 查服务器负载：CPU、内存，以及各会话和其他进程的占用。
     HostLoad,
+    /// 取会话日志里偏移为 `seq` 的那一行里的图片。大图随事件发送时数据被省掉了（见 `elide_base64`），
+    /// 界面要显示时再单独取。
+    Images {
+        session: String,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        seq: u64,
+    },
+}
+
+/// 一张图片：`data` 是 base64，和 stream-json 里 `source.data` 一样。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ImageData {
+    pub media_type: String,
+    pub data: String,
 }
 
 /// 登记的设备。
@@ -253,6 +268,13 @@ pub enum ServerMsg {
         load: Option<HostLoad>,
         error: Option<String>,
     },
+    /// 回复 `Images`，会话在 `Frame` 的 `session` 里。`images` 按在那一行里出现的顺序；出错时为空。
+    Images {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        seq: u64,
+        images: Vec<ImageData>,
+        error: Option<String>,
+    },
     Error {
         message: String,
     },
@@ -350,6 +372,13 @@ pub enum UiEvent {
     },
     HostLoad {
         load: Option<HostLoad>,
+        error: Option<String>,
+    },
+    Images {
+        session: String,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        seq: u64,
+        images: Vec<ImageData>,
         error: Option<String>,
     },
     Error {

@@ -3,8 +3,8 @@
 /** 新会话页的草稿键（会话页的草稿按会话 ID）。 */
 export const NEW_DRAFT = "";
 
-export type PaneId = "changes" | "tasks" | "todos" | "plan" | "info" | "usage" | "server";
-const PANES: PaneId[] = ["changes", "tasks", "todos", "plan", "info", "usage", "server"];
+export type PaneId = "changes" | "tasks" | "todos" | "plan" | "info" | "images" | "usage" | "server";
+const PANES: PaneId[] = ["changes", "tasks", "todos", "plan", "info", "images", "usage", "server"];
 /** 不依赖会话的窗格，新会话页也能打开。 */
 export const GLOBAL_PANES: PaneId[] = ["usage", "server"];
 

@@ -12,8 +12,8 @@ use axum::extract::{ConnectInfo, RawQuery, State, WebSocketUpgrade};
 use axum::http::{header::ORIGIN, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cchub_protocol::{
-    client_version, is_user_message, wants_deflate, ClientMsg, DeviceInfo, Frame, FrameEncoder,
-    LineSplitter, Outbound, OutboundLimits, ServerMsg, PROTOCOL_VERSION,
+    client_version, is_user_message, line_images, wants_deflate, ClientMsg, DeviceInfo, Frame,
+    FrameEncoder, LineSplitter, Outbound, OutboundLimits, ServerMsg, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use inotify::{Inotify, WatchMask};
@@ -25,7 +25,7 @@ use crate::auth;
 use crate::device::{self, Probes, Subscription};
 use crate::host::{valid_model, Launch, ProcessHost};
 use crate::load;
-use crate::session::{stat_log, valid_id, Sessions, Written};
+use crate::session::{read_line_at, stat_log, valid_id, Sessions, Written};
 use crate::title;
 use crate::usage;
 use crate::workspace;
@@ -217,6 +217,10 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             }
             ClientMsg::HostLoad => {
                 tokio::spawn(host_load(app.clone(), tx.clone()));
+                continue;
+            }
+            ClientMsg::Images { session, seq } => {
+                tokio::spawn(images(app.clone(), session.clone(), *seq, tx.clone()));
                 continue;
             }
             ClientMsg::Start { session, .. }
@@ -441,7 +445,8 @@ async fn handle(
         | ClientMsg::TaskOutput { .. }
         | ClientMsg::Usage { .. }
         | ClientMsg::Devices
-        | ClientMsg::HostLoad => {}
+        | ClientMsg::HostLoad
+        | ClientMsg::Images { .. } => {}
     }
     Ok(())
 }
@@ -577,6 +582,40 @@ async fn host_load(app: Arc<App>, tx: mpsc::Sender<Frame>) {
     };
     let msg = ServerMsg::HostLoad { load, error };
     let _ = tx.send(Frame { session: None, msg }).await;
+}
+
+/// 取图片时一行日志最多读这么多。给模型的图片 CLI 压缩过，单张一般不到几 MB。
+const IMAGE_LINE_MAX: usize = 32 * 1024 * 1024;
+/// 一次回复里图片 base64 的总量上限，免得超过客户端 WebSocket 单帧的默认上限（16 MiB）。
+const IMAGES_MAX: usize = 12 * 1024 * 1024;
+
+/// 读会话日志里偏移为 `seq` 的那一行，取出图片发回去。只读这个会话的 `out`，不碰别的文件。
+async fn images(app: Arc<App>, session: String, seq: u64, tx: mpsc::Sender<Frame>) {
+    let result = if valid_id(&session) {
+        let path = app.sessions.out_path(&session);
+        spawn_blocking(move || {
+            let images = line_images(&read_line_at(&path, seq, IMAGE_LINE_MAX)?);
+            let total: usize = images.iter().map(|image| image.data.len()).sum();
+            if images.is_empty() {
+                Err("这一行里没有图片".to_string())
+            } else if total > IMAGES_MAX {
+                Err(format!("图片太大（{} MB）", total / 1024 / 1024))
+            } else {
+                Ok(images)
+            }
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
+    } else {
+        Err("会话 ID 不合法".to_string())
+    };
+    let (images, error) = match result {
+        Ok(images) => (images, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let msg = ServerMsg::Images { seq, images, error };
+    let session = Some(session);
+    let _ = tx.send(Frame { session, msg }).await;
 }
 
 async fn list(app: Arc<App>, tx: mpsc::Sender<Frame>) {
