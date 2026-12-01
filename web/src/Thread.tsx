@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { AskCard } from "./AskCard.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
-import { baseName, logItems, showImage, type GalleryItem } from "./logImages.ts";
+import { baseName, logItems, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
 import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
 import { isTouch } from "./platform.ts";
@@ -44,11 +44,10 @@ function Step({ icon, label, children, className, peek, anchor }: { icon: string
   );
 }
 
-/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。项目外的图和过程图（Claude 检查用的截图等）不显示，见 `showImage`。 */
-function toolItems(tool: ToolItem, session?: string, cwd?: string): GalleryItem[] {
+/** 工具结果里的图片 → 缩略图条目，标题用读的文件名。 */
+function toolItems(tool: ToolItem, session?: string): GalleryItem[] {
   if (!tool.images?.length) return [];
   const path = typeof tool.input.file_path === "string" ? tool.input.file_path : "";
-  if (!showImage(path, cwd)) return [];
   return logItems(tool.images, baseName(path), session);
 }
 
@@ -114,7 +113,7 @@ const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: 
       {tool.blocked ? " · 被拦截" : skipped ? " · 未执行" : tool.isError ? " · 失败" : ""}
     </>
   );
-  const images = toolItems(tool, session, cwd);
+  const images = toolItems(tool, session);
   // 图片结果的文字只是“[图片]”占位，有缩略图就不再显示。
   const rest = images.length ? (tool.result ?? "").split("\n").filter((line) => line !== "[图片]").join("\n") : "";
   const body = tool.blocked ? (
@@ -158,7 +157,7 @@ const ToolGroup = memo(function ToolGroup({ tools, cwd, active, session }: { too
     </>
   );
   // 收起时把这一组读过的图排在下面，不用展开就能看到。
-  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session, cwd)));
+  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session)));
   const peek = images.length ? <ImageStrip items={images} className="peek" /> : undefined;
   return (
     <Step icon={now ? "term" : "tasks"} label={label} className={`group-step${fails ? " failed" : ""}${now ? " running" : ""}`} peek={peek} anchor={tools.map((tool) => tool.id).join(" ")}>
@@ -216,7 +215,7 @@ function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user
   const images = item.images?.length ? item.images : null;
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
-      {images ? <MessageImages messageId={item.id} images={images} session={session} seq={item.seq} /> : null}
+      {images ? <MessageImages images={images} session={session} seq={item.seq} /> : null}
       {item.text || !images ? <div className="user-text">{item.text}</div> : null}
     </div>
   );

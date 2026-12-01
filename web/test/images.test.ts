@@ -1,7 +1,6 @@
-// 输入框粘贴的截图：发出去的消息格式、回传确认、排队合并、缩放尺寸、本机缓存。运行：node --test web/test/
+// 输入框粘贴的截图：发出去的消息格式、回传确认、排队合并、缩放尺寸。运行：node --test web/test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cacheImages, cachedImage, overLimit } from "../src/imageCache.ts";
 import { clipboardImages, fitImages, fitSize, imageBudget, MAX_EDGE, MESSAGE_IMAGE_BUDGET } from "../src/images.ts";
 import { addSending, apply, newThread, userLine, type MessageImage } from "../src/model.ts";
 import { joinQueued, joinQueuedImages, settleCancel, type Queued } from "../src/queue.ts";
@@ -77,20 +76,6 @@ test("剪贴板同时带文字时按文字粘贴，不当截图", () => {
   assert.deepEqual(clipboardImages(clipboard("A1\tB1")), []);
   assert.deepEqual(clipboardImages(clipboard("", "application/pdf")), []);
   assert.deepEqual(clipboardImages(null), []);
-});
-
-test("本机缓存超过上限从最旧的删起，删到回到上限以内", () => {
-  const metas = [{ key: "old", size: 60 }, { key: "mid", size: 50 }, { key: "new", size: 40 }];
-  assert.deepEqual(overLimit(metas, 200), []);
-  assert.deepEqual(overLimit(metas, 100), ["old"]);
-  assert.deepEqual(overLimit(metas, 30), ["old", "mid", "new"]);
-});
-
-test("没有 IndexedDB 时缓存只在内存里，按消息 ID 和序号取回", async () => {
-  await cacheImages("m1", [shot, { mediaType: "image/jpeg", data: "/9j/" }]);
-  assert.deepEqual(await cachedImage("m1", 1), { mediaType: "image/jpeg", data: "/9j/" });
-  assert.equal(await cachedImage("m1", 2), null);
-  assert.equal(await cachedImage("m2", 0), null);
 });
 
 test("一条消息里图片的预算：总上限减去文字的 UTF-8 字节数，不会是负数", () => {

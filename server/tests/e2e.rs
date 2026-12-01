@@ -1573,3 +1573,64 @@ async fn images_reads_pictures_from_one_log_line() {
     assert!(replies[2].1.is_empty() && replies[2].2.is_some());
     let _ = hubd.kill().await;
 }
+
+/// 一下子要几十张图（一轮读了很多图、打开「图片」窗格）：hubd 一个连接一张张处理，内存峰值不随请求数涨。
+/// 安装脚本给 hubd 的 `MemoryMax` 是 64M；改之前 40 个请求同时读、同时解析，峰值约 90MB。
+#[tokio::test]
+async fn many_image_requests_at_once_keep_hubd_memory_bounded() {
+    let temp = Temp::new("images-burst");
+    let dir = temp.0.join("s1");
+    std::fs::create_dir_all(&dir).unwrap();
+    // 和服务器上实测最大的图一样大：base64 约 0.67MB，CLI 在 `tool_use_result` 里另存一份，一行约 1.34MB。
+    let data = "QUJD".repeat(670_000 / 4);
+    let mut out = String::new();
+    let mut seqs = Vec::new();
+    for i in 0..40 {
+        seqs.push(out.len() as u64);
+        let line = serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result",
+            "tool_use_id":format!("t{i}"),"content":[{"type":"image","source":{"type":"base64",
+            "media_type":"image/png","data":data}}]}]},
+            "tool_use_result":{"type":"image","file":{"base64":data,"type":"image/png"}}});
+        out.push_str(&format!("{line}\n"));
+    }
+    std::fs::write(dir.join("out"), out).unwrap();
+    let (mut hubd, addr) = spawn_hubd(&temp.0).await;
+    let pid = hubd.id().unwrap();
+    let mut socket = connect(&addr).await;
+    for &seq in &seqs {
+        let session = "s1".to_string();
+        send(&mut socket, ClientMsg::Images { session, seq }).await;
+    }
+
+    let answered = tokio::time::timeout(TIMEOUT, async {
+        let mut answered = 0;
+        while answered < seqs.len() {
+            let message = socket.next().await.expect("连接断开").unwrap();
+            let Message::Text(text) = message else {
+                continue;
+            };
+            if let Ok(Frame {
+                msg: ServerMsg::Images { images, error, .. },
+                ..
+            }) = serde_json::from_str(text.as_str())
+            {
+                assert_eq!(error, None);
+                assert_eq!(images.len(), 1);
+                answered += 1;
+            }
+        }
+        answered
+    })
+    .await
+    .unwrap();
+    assert_eq!(answered, 40);
+
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let peak_kb: u64 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap();
+    let _ = hubd.kill().await;
+    assert!(peak_kb < 40 * 1024, "hubd 内存峰值 {} MB", peak_kb / 1024);
+}

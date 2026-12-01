@@ -7,8 +7,8 @@ import { sortKey } from "./sidebar.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
-import { cacheImages, clearImages } from "./imageCache.ts";
-import { ImageFetcher, isImagesUnsupported, registerFetcher } from "./logImages.ts";
+import { clearImages, dropLegacyImages, ImageFetcher, registerFetcher } from "./imageCache.ts";
+import { isImagesUnsupported } from "./logImages.ts";
 import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
@@ -182,6 +182,7 @@ export class Store {
     this.hub = hub;
     this.imageFetcher = new ImageFetcher((msg) => hub.send(msg));
     registerFetcher(this.imageFetcher);
+    dropLegacyImages();
     void hub.onEvent((events) => {
       // 整批都是不影响界面的事件（如内容没变的任务输出轮询）时不刷新。
       let dirty = false;
@@ -231,11 +232,13 @@ export class Store {
     if (state === "connected") {
       this.versionProblem = null;
       this.showSettings = false;
-      // 重连的可能是升级过的 hubd：之前不支持负载统计、取图片的，再试一次。
+      // 重连的可能是升级过的 hubd：之前不支持负载统计、取图片的，再试一次；断线前没等到回复的图补发。
       this.hostLoad = { ...this.hostLoad, unsupported: false };
-      this.imageFetcher.reset();
+      this.imageFetcher.reconnected();
       this.refresh();
       this.requestDevices();
+    } else {
+      this.imageFetcher.disconnected();
     }
   }
 
@@ -788,17 +791,17 @@ export class Store {
     const sent = images.map(({ mediaType, data }) => ({ mediaType, data }));
     addSending(session.thread, id, text, sent);
     session.updated = session.active = Math.floor(Date.now() / 1000);
-    this.sendInOrder(session, id, text, sent, (fitted) => this.deliverUser(session, id, userLine(text, id, fitted), false), (reason) => {
+    this.sendInOrder(session, text, sent, (fitted) => this.deliverUser(session, id, userLine(text, id, fitted), false), (reason) => {
       failUser(session.thread, id, reason);
       this.changed();
     });
   }
 
   /**
-   * 按会话排队发用户消息 `id`：带图的先把图片压到一条消息放得下（见 images.ts 的 `MESSAGE_IMAGE_BUDGET`），
-   * 后发的不能抢到前面。发出去的图片存进本机缓存（重新打开时显示）。压不下时调 `fail`，不发。
+   * 按会话排队发用户消息：带图的先把图片压到一条消息放得下（见 images.ts 的 `MESSAGE_IMAGE_BUDGET`），
+   * 后发的不能抢到前面。压不下时调 `fail`，不发。
    */
-  private sendInOrder(session: Session, id: string, text: string, images: MessageImage[], send: (fitted: MessageImage[]) => void, fail: (reason: string) => void): void {
+  private sendInOrder(session: Session, text: string, images: MessageImage[], send: (fitted: MessageImage[]) => void, fail: (reason: string) => void): void {
     if (!images.length && !this.sendChains.has(session.id)) {
       send(images);
       return;
@@ -807,10 +810,7 @@ export class Store {
     const next = previous
       .then(() => fitImages(images, imageBudget(text)))
       .then(
-        (fitted) => {
-          if (fitted.length) void cacheImages(id, fitted);
-          send(fitted);
-        },
+        (fitted) => send(fitted),
         (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
       );
     this.sendChains.set(session.id, next);
@@ -937,7 +937,7 @@ export class Store {
           if (notice) this.error = notice;
           this.changed();
         }, id);
-      this.sendInOrder(session, id, text, sent, insert, (reason) => {
+      this.sendInOrder(session, text, sent, insert, (reason) => {
         // 压不下：转成等结束，留着让用户删图或改。
         session.queue = settleInsert(session.queue, id, false);
         this.error = reason;
@@ -1191,9 +1191,9 @@ export class Store {
     this.changed();
   }
 
-  /** 发出去的截图另存在 WebView 里（`imageCache.ts`），一起清掉。 */
+  /** 磁盘上的会话内容和图片由 Rust 客户端清；窗口内存里记着的图（`imageCache.ts`）一起清掉。 */
   clearCache(): void {
-    void clearImages();
+    clearImages();
     this.runCache("clear");
   }
 

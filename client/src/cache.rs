@@ -9,6 +9,10 @@
 //! `from` 接不上的行，就从那里截断，后面的由 `hubd` 重发。写入时逐条核对事件接着上一条（含没存的片段），
 //! 对不上就不再写这个会话，已写的部分仍然有效。
 //!
+//! 界面按日志位置取过的图片另存在同一目录：`<会话 ID>.<seq>.img`，内容是 `hubd` 回的那一行的图片（JSON）。
+//! 图片和事件文件同一个上限、位置，一起统计、清空、搬家、按最久没用先删；会话缓存删掉（不在服务器列表、
+//! 日志重建）时连同它的图片。
+//!
 //! 写入方只有连接循环；设置里的清空、搬家经同一把锁，不会和写入交错。
 
 use std::collections::HashMap;
@@ -18,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use cchub_protocol::EventClass;
+use cchub_protocol::{EventClass, ImageData};
 
 const MAGIC: &str = "cchub-cache";
 /// 行格式的版本：改了格式就加一，不认识的旧文件整份删掉重下。
@@ -201,7 +205,7 @@ impl Cache {
             for entry in &files {
                 let dir = to.join(&entry.dir);
                 fs::create_dir_all(&dir)?;
-                let target = dir.join(&entry.session);
+                let target = dir.join(&entry.name);
                 copy(&entry.path, &target)?;
                 copied.push(target);
             }
@@ -267,6 +271,18 @@ impl Store {
             .entry(dir.to_string())
             .or_default()
             .insert(session.to_string(), writer);
+    }
+
+    /// 删掉一个会话存过的图片：会话缓存删掉、从头重建时，图片属于旧的那份日志。
+    fn remove_images(&self, dir: &str, session: &str) {
+        let Ok(files) = fs::read_dir(self.root.join(dir)) else {
+            return;
+        };
+        for file in files.flatten() {
+            if file.file_name().to_str().and_then(image_owner) == Some(session) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
     }
 
     /// 不再写这个会话：攒着的行是核对过的，先写进去；写不进去就整份删掉。
@@ -379,6 +395,7 @@ impl ServerCache {
         }
         let mut store = self.cache.lock();
         store.take_writer(&self.dir, session);
+        store.remove_images(&self.dir, session);
         let path = store.path(&self.dir, session);
         let created = path
             .parent()
@@ -434,7 +451,7 @@ impl ServerCache {
         self.cache.lock().flush_dir(&self.dir);
     }
 
-    /// 删掉一个会话的缓存（接不上服务器上的日志时）。
+    /// 删掉一个会话的缓存（接不上服务器上的日志时），连同它的图片。
     pub fn remove(&self, session: &str) {
         if !valid_session(session) {
             return;
@@ -442,9 +459,50 @@ impl ServerCache {
         let mut store = self.cache.lock();
         store.take_writer(&self.dir, session);
         let _ = fs::remove_file(store.path(&self.dir, session));
+        store.remove_images(&self.dir, session);
     }
 
-    /// 只留服务器会话列表里还有的（`listed` 为真）；正在打开、写入的也留着。其余的已被服务器清理，删掉。
+    /// 存下 `hubd` 回的一行日志里的图片，和事件文件同一个上限、位置。存不了（磁盘满、没权限）就算了。
+    pub fn put_images(&self, session: &str, seq: u64, images: &[ImageData]) {
+        if !valid_session(session) || images.is_empty() {
+            return;
+        }
+        let Ok(json) = serde_json::to_vec(images) else {
+            return;
+        };
+        let mut store = self.cache.lock();
+        let path = store.root.join(&self.dir).join(image_name(session, seq));
+        let written = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(&path, json));
+        if written.is_err() {
+            let _ = fs::remove_file(&path);
+        }
+        store.evict();
+    }
+
+    /// 本机存过的这一行的图片，没有时返回 `None`；读不了（写了一半、格式不对）的删掉。
+    /// 读到时记下使用时间：超过上限时先删最久没用的。
+    pub fn images(&self, session: &str, seq: u64) -> Option<Vec<ImageData>> {
+        if !valid_session(session) {
+            return None;
+        }
+        let store = self.cache.lock();
+        let path = store.root.join(&self.dir).join(image_name(session, seq));
+        let bytes = fs::read(&path).ok()?;
+        let Ok(images) = serde_json::from_slice::<Vec<ImageData>>(&bytes) else {
+            let _ = fs::remove_file(&path);
+            return None;
+        };
+        if let Ok(file) = File::options().write(true).open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        Some(images)
+    }
+
+    /// 只留服务器会话列表里还有的（`listed` 为真）；正在打开、写入的也留着。其余的已被服务器清理，
+    /// 连同图片删掉。
     pub fn retain(&self, listed: impl Fn(&str) -> bool) {
         let store = self.cache.lock();
         let open = store.writers.get(&self.dir);
@@ -453,7 +511,7 @@ impl ServerCache {
         };
         for file in files.flatten() {
             let name = file.file_name();
-            let Some(session) = name.to_str().filter(|n| valid_session(n)) else {
+            let Some(session) = name.to_str().and_then(owner) else {
                 continue;
             };
             if !listed(session) && !open.is_some_and(|w| w.contains_key(session)) {
@@ -535,10 +593,14 @@ fn class_from(name: &str) -> Option<EventClass> {
     }
 }
 
-/// 根目录下的会话文件 `<根>/<服务器>/<会话 ID>`；名字不像会话 ID 的不算，也不碰。
+/// 根目录下的缓存文件：会话的事件文件 `<根>/<服务器>/<会话 ID>`，或它的图片 `<会话 ID>.<seq>.img`；
+/// 名字认不出的不算，也不碰。
 struct Entry {
     path: PathBuf,
     dir: String,
+    /// 文件名。
+    name: String,
+    /// 属于哪个会话。
     session: String,
     len: u64,
     modified: SystemTime,
@@ -558,7 +620,10 @@ fn entries(root: &Path) -> Vec<Entry> {
         };
         for file in files.flatten() {
             let file_name = file.file_name();
-            let Some(session) = file_name.to_str().filter(|n| valid_session(n)) else {
+            let Some((file_name, session)) = file_name
+                .to_str()
+                .and_then(|n| owner(n).map(|session| (n, session)))
+            else {
                 continue;
             };
             // 不用目录项里的大小：Windows 上文件还开着写入时它不更新（一直是 0）。
@@ -569,6 +634,7 @@ fn entries(root: &Path) -> Vec<Entry> {
                 found.push(Entry {
                     path: file.path(),
                     dir: name.clone(),
+                    name: file_name.to_string(),
                     session: session.to_string(),
                     len: meta.len(),
                     modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
@@ -617,6 +683,27 @@ fn valid_session(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 一行日志的图片存在哪个文件里。会话 ID 里没有点，和事件文件不会撞名。
+fn image_name(session: &str, seq: u64) -> String {
+    format!("{session}.{seq}.img")
+}
+
+/// 图片文件 `<会话 ID>.<seq>.img` 属于哪个会话；不是图片文件返回 `None`。
+fn image_owner(name: &str) -> Option<&str> {
+    let (session, seq) = name.strip_suffix(".img")?.split_once('.')?;
+    let digits = !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit());
+    (valid_session(session) && digits).then_some(session)
+}
+
+/// 缓存目录里的文件属于哪个会话：事件文件的名字就是会话 ID，图片文件见 `image_owner`。
+fn owner(name: &str) -> Option<&str> {
+    if valid_session(name) {
+        Some(name)
+    } else {
+        image_owner(name)
+    }
 }
 
 #[cfg(test)]
@@ -998,6 +1085,113 @@ mod tests {
         server.flush();
         assert!(!temp.0.join("x").exists());
         assert_eq!(load(&server, "../x").0, None);
+    }
+
+    fn picture(media_type: &str, data: &str) -> ImageData {
+        ImageData {
+            media_type: media_type.into(),
+            data: data.into(),
+        }
+    }
+
+    fn image_file(root: &Path, session: &str, seq: u64) -> PathBuf {
+        root.join(dir_name(URL))
+            .join(format!("{session}.{seq}.img"))
+    }
+
+    #[test]
+    fn images_of_a_line_round_trip_and_count_toward_usage() {
+        let temp = Temp::new("images");
+        let cache = Cache::new(temp.0.clone());
+        let server = cache.server(URL);
+        let line = [picture("image/png", "QQ=="), picture("image/jpeg", "Qg==")];
+        server.put_images("s1", 300, &line);
+        assert_eq!(server.images("s1", 300), Some(line.to_vec()));
+        assert_eq!(server.images("s1", 301), None);
+        assert_eq!(server.images("s2", 300), None);
+        assert!(cache.usage() > 0, "图片算进占用");
+        // 会话 ID 拼不出别的路径。
+        server.put_images("../x", 1, &line);
+        assert_eq!(server.images("../x", 1), None);
+    }
+
+    #[test]
+    fn images_move_and_clear_with_the_cache() {
+        let temp = Temp::new("images-move");
+        let (old, new) = (temp.0.join("old"), temp.0.join("new"));
+        let cache = Cache::new(old.clone());
+        let server = cache.server(URL);
+        three(&server, "s1");
+        let line = [picture("image/png", "QQ==")];
+        server.put_images("s1", 300, &line);
+
+        cache.relocate(&new).unwrap();
+        assert_eq!(server.images("s1", 300), Some(line.to_vec()));
+        assert_eq!(load(&server, "s1").1.len(), 2, "事件文件没被图片覆盖");
+        assert!(!old.exists(), "旧位置连图片一起删干净");
+
+        cache.clear().unwrap();
+        assert_eq!(server.images("s1", 300), None);
+        assert_eq!(cache.usage(), 0);
+    }
+
+    #[test]
+    fn images_go_away_with_their_session() {
+        let temp = Temp::new("images-session");
+        three_sessions(&temp);
+        let server = Cache::new(temp.0.clone()).server(URL);
+        let line = [picture("image/png", "QQ==")];
+        for session in ["s1", "s2", "s3"] {
+            server.put_images(session, 300, &line);
+        }
+        // 服务器列表里没有了：连图片一起删。
+        server.retain(|session| session != "s2");
+        assert_eq!(server.images("s2", 300), None);
+        assert_eq!(server.images("s1", 300), Some(line.to_vec()));
+        // 接不上服务器上的日志、从头重建：图片属于旧的那份日志，不能再用。
+        server.remove("s1");
+        assert_eq!(server.images("s1", 300), None);
+        server.create("s3", "ino-2");
+        assert_eq!(server.images("s3", 300), None);
+    }
+
+    #[test]
+    fn over_the_limit_the_least_recently_used_images_go_first() {
+        let temp = Temp::new("images-evict");
+        let cache = Cache::new(temp.0.clone());
+        let server = cache.server(URL);
+        let line = [picture("image/png", &"QUJD".repeat(1000))];
+        for seq in [1, 2, 3] {
+            server.put_images("s1", seq, &line);
+        }
+        let size = fs::metadata(image_file(&temp.0, "s1", 1)).unwrap().len();
+        let now = SystemTime::now();
+        for (seq, ago) in [(1, 300), (2, 200), (3, 100)] {
+            let f = File::options()
+                .write(true)
+                .open(image_file(&temp.0, "s1", seq))
+                .unwrap();
+            f.set_modified(now - Duration::from_secs(ago)).unwrap();
+        }
+        // 刚看过 1：它成了最新的，最久没用的是 2。
+        assert!(server.images("s1", 1).is_some());
+        cache.set_limit(size * 2 + size / 2);
+        assert_eq!(server.images("s1", 2), None);
+        assert!(server.images("s1", 1).is_some() && server.images("s1", 3).is_some());
+    }
+
+    #[test]
+    fn a_half_written_image_file_is_dropped() {
+        let temp = Temp::new("images-torn");
+        let server = Cache::new(temp.0.clone()).server(URL);
+        server.put_images("s1", 300, &[picture("image/png", "QQ==")]);
+        fs::write(
+            image_file(&temp.0, "s1", 300),
+            r#"[{"media_type":"image/png","da"#,
+        )
+        .unwrap();
+        assert_eq!(server.images("s1", 300), None);
+        assert!(!image_file(&temp.0, "s1", 300).exists());
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { event, fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { cacheImages, cachedImage } from "../src/imageCache.ts";
+import { recallImage, rememberImage } from "../src/imageCache.ts";
 import { ackReason, firstAsk, userState } from "../src/model.ts";
 import { Store, type Session } from "../src/store.ts";
 
@@ -641,14 +641,13 @@ test("本机缓存面板：打开时查位置和占用，清空后更新", async
   assert.deepEqual(hub.cacheCalls.map((c) => c.op), ["info", "clear"]);
 });
 
-test("清空本机缓存时，发出去的截图也一起删掉", async () => {
+test("清空本机缓存时，窗口里记着的图片也一起清掉", async () => {
   const { store, hub } = setup();
   hub.onCache(async (op) => ({ path: "D:\\cache", bytes: op === "clear" ? 0 : 2048, limit: 2 ** 31, movable: true }));
-  await cacheImages("clear-m1", [{ mediaType: "image/png", data: "iVBORw0KGgo" }]);
-  assert.ok(await cachedImage("clear-m1", 0), "前提：截图已经存进本机");
+  rememberImage("clear@1#0", { mediaType: "image/png", data: "iVBORw0KGgo" });
   store.clearCache();
   await settle();
-  assert.equal(await cachedImage("clear-m1", 0), null);
+  assert.equal(recallImage("clear@1#0"), undefined);
 });
 
 test("改缓存位置失败：位置不变，显示原因；成功后显示新位置", async () => {

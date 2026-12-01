@@ -172,6 +172,9 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
 
     // 每个会话一个有序队列：启动进程要几秒，不能挡住其他会话和列表请求。
     let mut workers: HashMap<String, mpsc::UnboundedSender<ClientMsg>> = HashMap::new();
+    // 取图另有一个队列，一张张处理：一行日志可能上 MB，几十个请求同时读、同时解析会撑爆 hubd 的内存上限。
+    let (image_queue, image_requests) = mpsc::unbounded_channel();
+    tokio::spawn(image_worker(app.clone(), image_requests, tx.clone()));
     while let Some(Ok(message)) = stream.next().await {
         let Message::Text(text) = message else {
             continue;
@@ -220,7 +223,7 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
                 continue;
             }
             ClientMsg::Images { session, seq } => {
-                tokio::spawn(images(app.clone(), session.clone(), *seq, tx.clone()));
+                let _ = image_queue.send((session.clone(), *seq));
                 continue;
             }
             ClientMsg::Start { session, .. }
@@ -278,8 +281,9 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
         let _ = worker.send(msg);
     }
 
-    // 队列关闭后各会话任务自己结束，并停掉各自的日志跟读。
+    // 队列关闭后各会话任务自己结束，并停掉各自的日志跟读；取图队列里没处理的也不再读。
     drop(workers);
+    drop(image_queue);
     writer.abort();
 }
 
@@ -584,22 +588,32 @@ async fn host_load(app: Arc<App>, tx: mpsc::Sender<Frame>) {
     let _ = tx.send(Frame { session: None, msg }).await;
 }
 
-/// 取图片时一行日志最多读这么多。给模型的图片 CLI 压缩过，单张一般不到几 MB。
-const IMAGE_LINE_MAX: usize = 32 * 1024 * 1024;
-/// 一次回复里图片 base64 的总量上限，免得超过客户端 WebSocket 单帧的默认上限（16 MiB）。
-const IMAGES_MAX: usize = 12 * 1024 * 1024;
+/// 取图片时一行日志最多读这么多。给模型的图片 CLI 压缩过，服务器上实测最大的一行约 1.35MB（同一张图存两份）；
+/// 回复只有其中的图片，所以也不会超过客户端 WebSocket 单帧的默认上限（16MiB）。
+const IMAGE_LINE_MAX: usize = 8 * 1024 * 1024;
+
+/// 一个连接的取图请求，按到达顺序一个个处理（见 `serve`）；连接断了就停。
+async fn image_worker(
+    app: Arc<App>,
+    mut requests: mpsc::UnboundedReceiver<(String, u64)>,
+    tx: mpsc::Sender<Frame>,
+) {
+    while let Some((session, seq)) = requests.recv().await {
+        if images(&app, session, seq, &tx).await.is_err() {
+            break;
+        }
+    }
+}
 
 /// 读会话日志里偏移为 `seq` 的那一行，取出图片发回去。只读这个会话的 `out`，不碰别的文件。
-async fn images(app: Arc<App>, session: String, seq: u64, tx: mpsc::Sender<Frame>) {
+/// 发不出去（连接已断）时返回 `Err`。
+async fn images(app: &App, session: String, seq: u64, tx: &mpsc::Sender<Frame>) -> Result<(), ()> {
     let result = if valid_id(&session) {
         let path = app.sessions.out_path(&session);
         spawn_blocking(move || {
             let images = line_images(&read_line_at(&path, seq, IMAGE_LINE_MAX)?);
-            let total: usize = images.iter().map(|image| image.data.len()).sum();
             if images.is_empty() {
                 Err("这一行里没有图片".to_string())
-            } else if total > IMAGES_MAX {
-                Err(format!("图片太大（{} MB）", total / 1024 / 1024))
             } else {
                 Ok(images)
             }
@@ -615,7 +629,7 @@ async fn images(app: Arc<App>, session: String, seq: u64, tx: mpsc::Sender<Frame
     };
     let msg = ServerMsg::Images { seq, images, error };
     let session = Some(session);
-    let _ = tx.send(Frame { session, msg }).await;
+    tx.send(Frame { session, msg }).await.map_err(|_| ())
 }
 
 async fn list(app: Arc<App>, tx: mpsc::Sender<Frame>) {

@@ -7,9 +7,9 @@ import type { Session, Store } from "./store.ts";
 
 export function ImagesPane({ store, session }: { store: Store; session: Session }) {
   // 条目是原地替换的（工具结果到了，条数不变），不能按数组记忆，每次重算（只是遍历一遍）。
-  const images = sessionImages(session.thread.items, session.id, session.cwd);
+  const images = sessionImages(session.thread.items, session.id);
   const [open, setOpen] = useState<number | null>(null);
-  if (!images.length) return <p className="empty">这次会话还没有图片。Claude 读取项目里的图片、你粘贴截图发出后，会排在这里。</p>;
+  if (!images.length) return <p className="empty">这次会话还没有图片。Claude 读取图片、你粘贴截图发出后，会排在这里。</p>;
   const locate = (i: number) => {
     const image = images[i];
     // 窄屏上窗格盖着消息流，先关掉才看得到。
