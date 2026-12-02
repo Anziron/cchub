@@ -2,6 +2,7 @@ const STAR = "M8 2.300 9.700 5.800l3.800.5-2.800 2.700.7 3.800L8 11l-3.400 1.800
 
 const PATHS: Record<string, string> = {
   plus: "M8 3v10M3 8h10",
+  minus: "M3 8h10",
   chev: "m6 3.5 4.5 4.5L6 12.5",
   down: "m4 6 4 4 4-4",
   up: "M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2",

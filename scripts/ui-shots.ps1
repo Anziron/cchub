@@ -35,6 +35,8 @@ $shots = @(
   # Claude 读过的图：收起的工具行下面排缩略图；「图片」窗格；点开看大图；旧 hubd 时缩略图提示升级
   @("photos-light", "/?s=photos&theme=light&pane=", "1200,800"),
   @("photos-pane-dark", "/?s=photos&theme=dark&pane=images", "1440,900"),
+  # 大图的适应比例由 ZoomView 按放图区域算，--screenshot 在截图前一刻才把视口改成窗口大小，这张里的图比实际小一点；
+  # 准确的大图截图（电脑、手机、输入框截图）和缩放、拖动、手势检查见 zoom-check.ps1
   @("photos-gallery", "/?s=photos&theme=dark&pane=&click=.log-images.peek%20.log-thumb%20button", "1200,800"),
   @("photos-old", "/?s=photos&scene=images-old&theme=light&pane=", "1200,800"),
   @("menu-model", "/?s=rich&theme=light&pane=&click=.tools%20.model", "1200,800"),

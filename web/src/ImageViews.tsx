@@ -1,4 +1,4 @@
-/** 图片的显示：输入框里待发的截图、消息里的截图、Claude 读过的图，点开看大图（可以左右翻）。 */
+/** 图片的显示：输入框里待发的截图、消息里的截图、Claude 读过的图，点开看大图（可以左右翻、缩放、拖动）。 */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon.tsx";
@@ -6,25 +6,7 @@ import { imageSrc, type PastedImage } from "./images.ts";
 import { activeFetcher, loadImage, type Loaded } from "./imageCache.ts";
 import { OLD_SERVER, type GalleryItem, type ImageRef } from "./logImages.ts";
 import type { MessageImage } from "./model.ts";
-
-/** 大图盖住整个窗口，点任意处或按 Esc 关掉（Esc 不再往下传，免得同时中断这一轮）。 */
-function Viewer({ src, onClose }: { src: string; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      onClose();
-    };
-    addEventListener("keydown", onKey, true);
-    return () => removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    <div className="image-viewer" role="dialog" aria-label="查看截图" onClick={onClose}>
-      <img src={src} alt="截图" />
-    </div>,
-    document.body,
-  );
-}
+import { ZoomView } from "./ZoomView.tsx";
 
 /** 尺寸说明：缩小过的带上原图尺寸。放回输入框的旧截图不知道尺寸，返回空串。 */
 const sizeText = (image: PastedImage): string => {
@@ -35,15 +17,25 @@ const sizeText = (image: PastedImage): string => {
 
 /**
  * 输入框里粘贴的截图，和拖进来的文件标签排在一行。缩略图按比例整张放下（不裁剪），
- * 鼠标停上去在上方弹出大一点的预览和尺寸；点一下看大图。
+ * 鼠标停上去在上方弹出大一点的预览和尺寸；点一下看大图，在这几张里左右翻。
  */
 export function PastedChips({ images, onRemove }: { images: PastedImage[]; onRemove: (id: string) => void }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  // 大图开着时按回车发出去，截图清空了：关掉，免得下次贴图时又自己弹出来。
+  const stale = open !== null && open >= images.length;
+  useEffect(() => {
+    if (stale) setOpen(null);
+  }, [stale]);
+  const items: GalleryItem[] = images.map((image, i) => ({
+    ref: { image },
+    name: images.length > 1 ? `截图（${i + 1}）` : "截图",
+    meta: sizeText(image) || undefined,
+  }));
   return (
     <>
-      {images.map((image) => (
+      {images.map((image, i) => (
         <span key={image.id} className="img-chip">
-          <button type="button" className="img-open" aria-label={`查看截图 ${sizeText(image)}`.trim()} onClick={() => setOpen(imageSrc(image))}>
+          <button type="button" className="img-open" aria-label={`查看截图 ${sizeText(image)}`.trim()} onClick={() => setOpen(i)}>
             <img src={imageSrc(image)} alt="" />
           </button>
           <span className="img-pop" aria-hidden="true">
@@ -53,7 +45,7 @@ export function PastedChips({ images, onRemove }: { images: PastedImage[]; onRem
           <button type="button" className="img-remove" aria-label="移除" onClick={() => onRemove(image.id)}><Icon name="close" size={10} /></button>
         </span>
       ))}
-      {open ? <Viewer src={open} onClose={() => setOpen(null)} /> : null}
+      {open !== null && !stale ? <Gallery items={items} start={open} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
@@ -144,9 +136,12 @@ export function ImageStrip({ items, className }: { items: GalleryItem[]; classNa
   );
 }
 
-/** 大图，可以左右翻：← → 键、两边的箭头；Esc、✕ 或点空白处关掉（Esc 不再往下传，免得同时中断这一轮）。 */
+/**
+ * 大图查看器：顶上一条写名字、说明、第几张，两边箭头翻页（也可以按 ← →、手指左右滑），底部缩放条；
+ * 缩放和拖动见 ZoomView.tsx。Esc、✕ 或点图片外面关掉（Esc 不再往下传，免得同时中断这一轮）。
+ */
 export function Gallery({ items, start, onClose }: { items: GalleryItem[]; start: number; onClose: () => void }) {
-  const [at, setAt] = useState(Math.min(start, items.length - 1));
+  const [at, setAt] = useState(start);
   const many = items.length > 1;
   const go = (step: number) => setAt((i) => (i + step + items.length) % items.length);
   useEffect(() => {
@@ -161,31 +156,36 @@ export function Gallery({ items, start, onClose }: { items: GalleryItem[]; start
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
   });
-  const item = items[at];
+  const index = Math.min(at, items.length - 1);
+  const item = items[index];
   const { state, retry } = useLoaded(item.ref, true);
   // 门户里的点击照样沿 React 树往上冒，不能让它碰到外面（比如窗格里点卡片会再打开一次）。
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return createPortal(
-    <div className="image-viewer gallery" role="dialog" aria-label="查看图片" onClick={(event) => { stop(event); onClose(); }}>
-      <div className="viewer-bar" onClick={stop}>
+    <div className="image-viewer" role="dialog" aria-label="查看图片" onClick={stop}>
+      <div className="viewer-bar">
         <b>{item.name}</b>
-        <em>{[item.meta, many ? `${at + 1} / ${items.length}` : ""].filter(Boolean).join(" · ")}</em>
+        <em>{[item.meta, many ? `${index + 1} / ${items.length}` : ""].filter(Boolean).join(" · ")}</em>
         <button type="button" aria-label="关闭" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
-      <div className="viewer-stage">
-        {state && "image" in state ? (
-          <img src={imageSrc(state.image)} alt={item.name} onClick={stop} />
-        ) : (
-          <span className="viewer-note" onClick={stop}>
-            {state ? state.error : "正在加载…"}
-            {state ? <button type="button" onClick={retry}>重试</button> : null}
-          </span>
-        )}
-      </div>
+      {state && "image" in state ? (
+        // 每张图一个舞台：翻页后缩放复原。
+        <ZoomView key={index} src={imageSrc(state.image)} alt={item.name} onClose={onClose} onSwipe={many ? go : undefined} />
+      ) : (
+        <>
+          <div className="viewer-stage waiting" onClick={onClose}>
+            <span className="viewer-note" onClick={stop}>
+              {state ? state.error : "正在加载…"}
+              {state ? <button type="button" onClick={retry}>重试</button> : null}
+            </span>
+          </div>
+          <div className="viewer-zoom-row" onClick={onClose} />
+        </>
+      )}
       {many ? (
         <>
-          <button type="button" className="viewer-nav prev" aria-label="上一张" onClick={(event) => { stop(event); go(-1); }}><Icon name="back" size={20} /></button>
-          <button type="button" className="viewer-nav next" aria-label="下一张" onClick={(event) => { stop(event); go(1); }}><Icon name="forward" size={20} /></button>
+          <button type="button" className="viewer-nav prev" aria-label="上一张" onClick={() => go(-1)}><Icon name="back" size={20} /></button>
+          <button type="button" className="viewer-nav next" aria-label="下一张" onClick={() => go(1)}><Icon name="forward" size={20} /></button>
         </>
       ) : null}
     </div>,

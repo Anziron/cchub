@@ -616,8 +616,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .img-thumb { display: block; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); cursor: zoom-in; }
 .img-thumb img { display: block; max-width: 220px; max-height: 150px; }
 .img-placeholder { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: var(--r-md); background: var(--hover); color: var(--muted); font-size: 12.5px; }
-.image-viewer { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgba(20, 18, 15, .72); cursor: zoom-out; animation: fade .16s var(--ease) both; }
-.image-viewer img { max-width: 100%; max-height: 100%; border-radius: var(--r-md); box-shadow: 0 8px 40px rgba(0, 0, 0, .35); }
 /* Claude 读过的图：收起的工具行下面一排缩略图（高 120，按比例不裁剪），展开后每条读取下面各自一张 */
 .log-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px 21px; }
 .step .body .log-images { margin-left: 0; }
@@ -631,21 +629,33 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .log-thumb.failed > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted); cursor: pointer; }
 .log-images.large .log-thumb, .log-images.large .log-thumb img { height: 160px; }
 @keyframes thumb-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-/* 大图左右翻：顶上一条写名字、尺寸、第几张，两边箭头 */
-.image-viewer.gallery { grid-template-rows: auto minmax(0, 1fr); place-items: stretch; padding: 0; background: rgba(20, 18, 15, .84); }
-.image-viewer.gallery .viewer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 14px 10px 20px; color: #eee; font-size: 13px; cursor: default; }
-.image-viewer.gallery .viewer-bar b { min-width: 0; overflow: hidden; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
-.image-viewer.gallery .viewer-bar em { flex: none; color: rgba(255, 255, 255, .6); font-style: normal; font-variant-numeric: tabular-nums; }
-.image-viewer.gallery .viewer-bar button { display: grid; place-items: center; width: 32px; height: 32px; margin-left: auto; border-radius: 50%; color: #eee; }
-.image-viewer.gallery .viewer-bar button:hover { background: rgba(255, 255, 255, .14); }
-.image-viewer.gallery .viewer-stage { display: grid; place-items: center; min-height: 0; padding: 0 72px 24px; }
-.image-viewer.gallery .viewer-stage img { max-width: 100%; max-height: 100%; cursor: default; }
-.image-viewer.gallery .viewer-note { display: flex; align-items: center; gap: 10px; color: rgba(255, 255, 255, .75); cursor: default; }
-.image-viewer.gallery .viewer-note button { padding: 3px 10px; border-radius: var(--r-sm); background: rgba(255, 255, 255, .14); color: #fff; }
-.image-viewer.gallery .viewer-nav { position: absolute; top: 50%; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; transform: translateY(-50%); }
-.image-viewer.gallery .viewer-nav:hover { background: rgba(255, 255, 255, .26); }
-.image-viewer.gallery .viewer-nav.prev { left: 16px; }
-.image-viewer.gallery .viewer-nav.next { right: 16px; }
+/* 大图查看器：顶上一条写名字、说明、第几张，中间是舞台（裁掉放大后超出的部分），底部一行缩放条，两边箭头翻页。
+   图片按 ZoomView.tsx 算出的宽高和偏移摆在放图区域 .viewer-room 的中心；放图区域两边让出箭头的位置，放大后图片可以伸到箭头下面。 */
+.image-viewer { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: rgba(20, 18, 15, .84); animation: fade .16s var(--ease) both; }
+.image-viewer .viewer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 14px 10px 20px; color: #eee; font-size: 13px; }
+.image-viewer .viewer-bar b { min-width: 0; overflow: hidden; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.image-viewer .viewer-bar em { flex: none; color: rgba(255, 255, 255, .6); font-style: normal; font-variant-numeric: tabular-nums; }
+.image-viewer .viewer-bar button { display: grid; place-items: center; width: 32px; height: 32px; margin-left: auto; border-radius: 50%; color: #eee; }
+.image-viewer .viewer-bar button:hover { background: rgba(255, 255, 255, .14); }
+.image-viewer .viewer-stage { position: relative; min-height: 0; overflow: hidden; touch-action: none; user-select: none; }
+.image-viewer .viewer-stage.waiting { display: grid; place-items: center; touch-action: auto; }
+.image-viewer .viewer-room { position: absolute; inset: 0 72px; }
+.image-viewer .viewer-room img { position: absolute; top: 50%; left: 50%; display: block; max-width: none; border-radius: var(--r-md); box-shadow: 0 8px 40px rgba(0, 0, 0, .35); }
+.image-viewer .viewer-room img.ease { transition: width .2s var(--ease), height .2s var(--ease), transform .2s var(--ease); }
+.image-viewer .viewer-stage.pannable img { cursor: grab; }
+.image-viewer .viewer-stage.panning, .image-viewer .viewer-stage.panning img { cursor: grabbing; }
+.image-viewer .viewer-note { display: flex; align-items: center; gap: 10px; color: rgba(255, 255, 255, .75); }
+.image-viewer .viewer-note button { padding: 3px 10px; border-radius: var(--r-sm); background: rgba(255, 255, 255, .14); color: #fff; }
+.image-viewer .viewer-zoom-row { display: flex; align-items: center; justify-content: center; height: 64px; user-select: none; }
+.image-viewer .viewer-zoom { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, .12); color: #eee; }
+.image-viewer .viewer-zoom button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; }
+.image-viewer .viewer-zoom button:hover:not(:disabled) { background: rgba(255, 255, 255, .16); }
+.image-viewer .viewer-zoom button:disabled { opacity: .35; cursor: default; }
+.image-viewer .viewer-zoom .pct { width: auto; min-width: 58px; padding: 0 8px; border-radius: 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.image-viewer .viewer-nav { position: absolute; top: 50%; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; transform: translateY(-50%); }
+.image-viewer .viewer-nav:hover { background: rgba(255, 255, 255, .26); }
+.image-viewer .viewer-nav.prev { left: 16px; }
+.image-viewer .viewer-nav.next { right: 16px; }
 /* 「图片」窗格：两列卡片，下面写名字、第几轮、谁的、定位 */
 .image-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .image-card { min-width: 0; overflow: hidden; border-radius: var(--r-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
@@ -1038,8 +1048,9 @@ button.proc-row:hover { background: var(--hover); }
   .log-thumb, .log-thumb img { height: 96px; }
   .log-thumb img { max-width: 240px; }
   .log-images.large .log-thumb, .log-images.large .log-thumb img { height: 120px; }
-  .image-viewer.gallery .viewer-stage { padding: 0 8px 16px; }
-  .image-viewer.gallery .viewer-nav { top: auto; bottom: 18px; transform: none; }
+  /* 箭头挪到底部，和缩放条同一行居中（这一行高 64，箭头高 44） */
+  .image-viewer .viewer-room { inset: 0 8px; }
+  .image-viewer .viewer-nav { top: auto; bottom: 10px; transform: none; }
   .app { grid-template-columns: 1fr; height: 100dvh; background: var(--bg); }
   .rail, .resizer { display: none; }
   .panel { display: contents; }
