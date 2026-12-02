@@ -205,7 +205,10 @@ svg { display: block; flex: none; }
 
 /* 上下渐隐用吸顶 / 吸底的渐变层，不用 mask-image：带遮罩的滚动区里只要有动画（转圈、呼吸点），
    整块区域每帧都要重新合成遮罩，GPU 一直忙。渐变层是静态的，动画只在自己的小图层里跑。 */
-.side-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+/* 侧栏滚动区自己铺一层和外层同色的实底：显示缩放 100% 时 Chromium 为了保住 LCD 文字，只把不透明的滚动区单独合成、滚动时直接挪；
+   透明的每滚一下都要重画整块，拖滚动条一快就重画不及，出现重叠、残影，停下才恢复（exe，用户 12-02 报）。
+   消息区 .stream 同样没合成，但挡住它的是 scrollbar-gutter 的 both-edges（为了消息列和输入框对齐），没动。 */
+.side-scroll { flex: 1; min-height: 0; overflow-y: auto; background: var(--side); }
 .side-scroll::before, .side-scroll::after, .stream::before, .stream::after { content: ""; position: sticky; z-index: 2; display: block; pointer-events: none; }
 /* 侧栏的渐变层占自己的位置、不用负外边距叠在内容上：滚动中照样渐隐，滚到头时只盖住空白。
    曾经叠在内容上，第一项和最后一项总是发虚（用户反馈）。 */
