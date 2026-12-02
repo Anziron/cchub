@@ -136,14 +136,22 @@ export const registerFetcher = (fetcher: ImageFetcher): void => {
 };
 export const activeFetcher = (): ImageFetcher | null => current;
 
+/** 内存表里一张图的键：哪一行、行里第几张。 */
+const imageKey = (session: string, seq: number, index: number): string => `${lineKey(session, seq)}#${index}`;
+
+/** 不用等就有的图：自带数据，或窗口内存表里有。展开、收起后新画的缩略图靠它直接显示，不先闪占位。 */
+export function readyImage(ref: ImageRef): MessageImage | undefined {
+  if (ref.image.data) return ref.image;
+  return ref.session && ref.source ? recallImage(imageKey(ref.session, ref.source.seq, ref.source.index)) : undefined;
+}
+
 /** 找一张图：自带数据 → 窗口内存表 → 按日志位置取（Rust 客户端先查本机缓存，没有再问 hubd）。 */
 export async function loadImage(ref: ImageRef, fetcher: ImageFetcher | null): Promise<Loaded> {
-  if (ref.image.data) return { image: ref.image };
+  const ready = readyImage(ref);
+  if (ready) return { image: ready };
   const { session, source } = ref;
   if (!session || !source) return { error: "不知道这张图在日志里的位置，取不到" };
-  const key = `${lineKey(session, source.seq)}#${source.index}`;
-  const hit = recallImage(key);
-  if (hit) return { image: hit };
+  const key = imageKey(session, source.seq, source.index);
   if (!fetcher) return { error: "没连上服务器" };
   const fetched = await fetcher.fetch(session, source.seq);
   if ("error" in fetched) return fetched;

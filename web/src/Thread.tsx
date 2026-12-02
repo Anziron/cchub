@@ -24,15 +24,22 @@ export function Diff({ oldText, newText }: { oldText: string; newText: string })
 }
 
 /**
- * 可展开的一步。展开时才渲染内容，大结果不占 DOM。`peek` 是收起时显示在这一行下面的内容（目前是图片缩略图），
- * 展开后由内容自己显示。`anchor` 记下这一步包含的工具调用 ID（空格分隔），「图片」窗格按它定位。
+ * 可展开的一步。展开时才渲染内容，大结果不占 DOM；没有内容的点不开。`peek` 是收起时显示在这一行下面的内容
+ * （目前是这一组读过的图），展开后由内容自己显示；带 peek 的展开不做高度动画，一步到位：peek 一拿掉就开始长高的话，
+ * 下面的内容先往上缩再被撑回去，看起来跳一下。`anchor` 记下这一步包含的工具调用 ID（空格分隔），「图片」窗格按它定位。
  */
 function Step({ icon, label, children, className, peek, anchor }: { icon: string; label: ReactNode; children?: ReactNode; className?: string; peek?: ReactNode; anchor?: string }) {
   const [open, setOpen] = useState(false);
+  const classes = ["step", className, peek ? "has-peek" : "", children ? "" : "static"].filter(Boolean).join(" ");
+  // 开关由这里定，不等浏览器自己切换后异步发的 toggle：否则收起时 details 先合上、peek 下一帧才出现，中间空一帧。
+  // onToggle 只用来跟上浏览器自己打开的情况（如页内查找）。
   return (
     <>
-      <details className={className ? `step ${className}` : "step"} data-anchor={anchor} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary>
+      <details open={open} className={classes} data-anchor={anchor} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary onClick={(event) => {
+          event.preventDefault();
+          if (children) setOpen(!open);
+        }}>
           <Icon name={icon} size={14} />
           <span className="label">{label}</span>
           {children ? <Icon name="chev" size={12} className="chev" /> : null}
@@ -114,15 +121,12 @@ const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: 
     </>
   );
   const images = toolItems(tool, session);
-  // 图片结果的文字只是“[图片]”占位，有缩略图就不再显示。
+  // 读到的图一直排在这一行下面；展开只看图片以外的文字（结果里的“[图片]”只是占位），没有就点不开。
   const rest = images.length ? (tool.result ?? "").split("\n").filter((line) => line !== "[图片]").join("\n") : "";
   const body = tool.blocked ? (
     <div className="body"><pre className="output bad">{tool.result}</pre></div>
   ) : images.length ? (
-    <div className="body">
-      <ImageStrip items={images} className="large" />
-      {rest ? <pre className="output">{linkify(rest)}</pre> : null}
-    </div>
+    rest ? <div className="body"><pre className="output">{linkify(rest)}</pre></div> : undefined
   ) : tool.detail ? (
     <div className="body"><Markdown text={tool.detail} /></div>
   ) : isEdit ? (
@@ -135,8 +139,12 @@ const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: 
       {tool.truncated ? <em>内容过长，只显示开头</em> : null}
     </div>
   ) : undefined;
-  const peek = images.length && !tool.blocked ? <ImageStrip items={images} className="peek" /> : undefined;
-  return <Step icon={icon} label={label} className={failed(tool) ? "failed" : undefined} peek={peek} anchor={tool.id}>{body}</Step>;
+  return (
+    <>
+      <Step icon={icon} label={label} className={failed(tool) ? "failed" : undefined} anchor={tool.id}>{body}</Step>
+      {images.length && !tool.blocked ? <ImageStrip items={images} /> : null}
+    </>
+  );
 });
 
 /** 连续的工具调用合并成一行“用了 N 个工具”，展开后逐条显示。 */
@@ -311,7 +319,8 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
   const frame = useRef(0);
-  // 渲染和尺寸变化都只登记一次 rAF，在帧内统一先读后写，避免布局抖动。
+  // 渲染后只登记一次 rAF，在帧内统一先读后写，避免布局抖动（布局效果里读 scrollHeight 会强制排版）。
+  // 尺寸变化不走这里，在 ResizeObserver 回调里就地拉回（见下）。
   const toBottom = useRef(() => {
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
@@ -338,10 +347,14 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
     toBottom();
   });
   // 长消息用了 content-visibility，渲染后高度才准，高度变了要再贴一次底；
-  // 输入框变高、排队消息出现时消息区变矮，也要再贴一次。
+  // 输入框变高、排队消息出现时消息区变矮，也要再贴一次。尺寸变化的回调在排版之后、绘制之前，就地拉回底部：
+  // 等下一帧的 rAF 会先画出一帧被撑开、没贴底的样子（展开一组工具时内容往下一闪再回来）。
   useEffect(() => {
     if (!column.current || !ref.current) return;
-    const observer = new ResizeObserver(toBottom);
+    const observer = new ResizeObserver(() => {
+      const element = ref.current;
+      if (element && pinned.current) element.scrollTop = element.scrollHeight;
+    });
     observer.observe(column.current);
     observer.observe(ref.current);
     return () => {

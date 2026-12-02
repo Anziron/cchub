@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientMsg } from "../src/generated/ClientMsg.ts";
-import { ImageFetcher, loadImage, MEMORY_LIMIT, recallImage, rememberImage } from "../src/imageCache.ts";
+import { ImageFetcher, loadImage, MEMORY_LIMIT, readyImage, recallImage, rememberImage } from "../src/imageCache.ts";
 import { isImagesUnsupported, OLD_SERVER } from "../src/logImages.ts";
 
 const picture = (data: string) => ({ media_type: "image/png", data });
@@ -85,6 +85,19 @@ test("找图：这张图在那一行里数据是空的，说明原因，不拿�
   await new Promise((resolve) => setTimeout(resolve, 0));
   fetcher.receive("s9", 41, [picture(""), picture("Qg==")], null);
   assert.ok("error" in (await first));
+});
+
+test("不用等的图：自带数据的、取过一次留在内存表里的马上就有（展开、收起后新的缩略图不先闪占位）", async () => {
+  const image = { mediaType: "image/png", data: "QQ==" };
+  assert.equal(readyImage({ image }), image);
+  const ref = { image: { mediaType: "image/png", data: "" }, session: "s7", source: { seq: 70, index: 0 } };
+  assert.equal(readyImage(ref), undefined);
+  const fetcher = new ImageFetcher(async () => undefined);
+  const loading = loadImage(ref, fetcher);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  fetcher.receive("s7", 70, [picture("Qw==")], null);
+  await loading;
+  assert.deepEqual(readyImage(ref), { mediaType: "image/png", data: "Qw==" });
 });
 
 test("窗口里的图片内存表：合计超过上限时先删最久没用的", () => {

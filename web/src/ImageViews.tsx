@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon.tsx";
 import { imageSrc, type PastedImage } from "./images.ts";
-import { activeFetcher, loadImage, type Loaded } from "./imageCache.ts";
+import { activeFetcher, loadImage, readyImage, type Loaded } from "./imageCache.ts";
 import { OLD_SERVER, type GalleryItem, type ImageRef } from "./logImages.ts";
 import type { MessageImage } from "./model.ts";
 import { ZoomView } from "./ZoomView.tsx";
@@ -73,17 +73,24 @@ function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
 const refKey = (ref: ImageRef): string =>
   [ref.session, ref.source?.seq, ref.source?.index, ref.image.data.length].join("|");
 
-/** 找图：自带数据就直接用；`wanted` 为真时才去本机缓存和 hubd 找。null 表示还在找。 */
+/**
+ * 找图：自带数据或窗口内存表里有就直接用（展开、收起后新画的缩略图不先闪占位）；`wanted` 为真时才去本机缓存和 hubd 找。
+ * null 表示还在找。
+ */
 function useLoaded(ref: ImageRef, wanted: boolean): { state: Loaded | null; retry: () => void } {
-  const [state, setState] = useState<Loaded | null>(ref.image.data ? { image: ref.image } : null);
+  const [state, setState] = useState<Loaded | null>(() => {
+    const image = readyImage(ref);
+    return image ? { image } : null;
+  });
   const [attempt, setAttempt] = useState(0);
   const key = refKey(ref);
   const latest = useRef(ref);
   latest.current = ref;
   useEffect(() => {
     const now = latest.current;
-    if (now.image.data) {
-      setState({ image: now.image });
+    const ready = readyImage(now);
+    if (ready) {
+      setState((old) => (old && "image" in old && old.image === ready ? old : { image: ready }));
       return;
     }
     if (!wanted) return;

@@ -627,7 +627,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .log-thumb.loading::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%); animation: thumb-shine 1.2s linear infinite; }
 .log-thumb.failed { min-width: 96px; padding: 0 8px; }
 .log-thumb.failed > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted); cursor: pointer; }
-.log-images.large .log-thumb, .log-images.large .log-thumb img { height: 160px; }
 @keyframes thumb-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 /* 大图查看器：顶上一条写名字、说明、第几张，中间是舞台（裁掉放大后超出的部分），底部一行缩放条，两边箭头翻页。
    图片按 ZoomView.tsx 算出的宽高和偏移摆在放图区域 .viewer-room 的中心；放图区域两边让出箭头的位置，放大后图片可以伸到箭头下面。 */
@@ -695,6 +694,9 @@ a.link:hover { text-decoration-thickness: 2px; }
 .step { position: relative; margin: 2px 0; color: var(--muted); font-size: 13px; }
 .step summary { display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; min-height: 26px; margin: 0 -6px; padding: 2px 6px; border-radius: var(--r-sm); cursor: pointer; list-style: none; transition: background .16s var(--ease), color .16s var(--ease); }
 .step summary::-webkit-details-marker { display: none; }
+/* 收起时下面排着缩略图的一步（见 Thread.tsx 的 Step）：展开一步到位，不做高度动画；没有内容的一步点不开 */
+.step.has-peek::details-content { transition: none; }
+.step.static > summary { cursor: default; }
 .step summary:hover { color: var(--text-2); }
 .step summary > svg:first-child { color: var(--faint); }
 .step summary .label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1047,7 +1049,6 @@ button.proc-row:hover { background: var(--hover); }
 @media (max-width: 860px) {
   .log-thumb, .log-thumb img { height: 96px; }
   .log-thumb img { max-width: 240px; }
-  .log-images.large .log-thumb, .log-images.large .log-thumb img { height: 120px; }
   /* 箭头挪到底部，和缩放条同一行居中（这一行高 64，箭头高 44） */
   .image-viewer .viewer-room { inset: 0 8px; }
   .image-viewer .viewer-nav { top: auto; bottom: 10px; transform: none; }
