@@ -1,7 +1,7 @@
 // 侧边栏的分组、排序和相对时间。运行：node --test web/test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignDeviceColors, DEVICE_COLORS, deviceRecent, formatAgo, groupDevices, groupProjects, recentSessions, SERVER_GROUP } from "../src/sidebar.ts";
+import { assignDeviceColors, DEVICE_COLORS, deviceRecent, formatAgo, moveKey, orderProjects, saveOrder, groupDevices, groupProjects, recentSessions, SERVER_GROUP } from "../src/sidebar.ts";
 
 test("设备颜色：按名字排序依次分配，前五台不撞色，重复的名字只算一次", () => {
   const colors = assignDeviceColors(["mac", "pc", "laptop", "mac"]);
@@ -82,6 +82,32 @@ test("设备的最近对话跨项目按时间倒序，只含这台设备，最�
   const pc = groupDevices(list).find((d) => d.device === "pc")!;
   assert.deepEqual(deviceRecent(pc, 20).map((x) => x.id), ["a1", "b1", "a2", "b2"]);
   assert.deepEqual(deviceRecent(pc, 2).map((x) => x.id), ["a1", "b1"]);
+});
+
+test("自定义项目顺序：按拖的顺序排，新项目排最前，没拖过时按时间", () => {
+  const list = [s("a1", "/mnt/pc/a", 50), s("b1", "/mnt/pc/b", 40), s("c1", "/mnt/pc/c", 30), s("d1", "/mnt/pc/d", 20)];
+  const projects = groupDevices(list)[0]!.projects;
+  assert.deepEqual(orderProjects(projects, []).map((g) => g.project), ["a", "b", "c", "d"]);
+  // c、a 拖过（c 在前），b、d 是之后新出现的：排最前，彼此按时间。
+  assert.deepEqual(orderProjects(projects, ["/mnt/pc/c", "/mnt/pc/x", "/mnt/pc/a"]).map((g) => g.project), ["b", "d", "c", "a"]);
+});
+
+test("挪动项目：插入位置按挪动前的列表算", () => {
+  const keys = ["a", "b", "c", "d"];
+  assert.deepEqual(moveKey(keys, "d", 0), ["d", "a", "b", "c"]);
+  assert.deepEqual(moveKey(keys, "a", 4), ["b", "c", "d", "a"]);
+  assert.deepEqual(moveKey(keys, "a", 2), ["b", "a", "c", "d"]);
+  assert.deepEqual(moveKey(keys, "c", 1), ["a", "c", "b", "d"]);
+  // 放回原处不变
+  assert.deepEqual(moveKey(keys, "b", 1), keys);
+  assert.deepEqual(moveKey(keys, "b", 2), keys);
+  assert.deepEqual(moveKey(keys, "z", 0), keys);
+});
+
+test("一台设备的新顺序写回总顺序，别的设备不受影响", () => {
+  const order = ["/mnt/pc/a", "/mnt/mac/x", "/mnt/pc/b", "/mnt/mac/y"];
+  const next = saveOrder(order, ["/mnt/pc/b", "/mnt/pc/c", "/mnt/pc/a"]);
+  assert.deepEqual(next, ["/mnt/mac/x", "/mnt/mac/y", "/mnt/pc/b", "/mnt/pc/c", "/mnt/pc/a"]);
 });
 
 test("相对时间", () => {

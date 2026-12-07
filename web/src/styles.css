@@ -485,6 +485,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 /* 设备下的「最近对话」：标题比项目名弱，一看就知道不是一个项目 */
 .group.recent-chats .group-head { color: var(--faint); font-size: 12px; }
 .group.recent-chats .group-head:hover { color: var(--text-2); }
+/* 拖动项目调整顺序：标题不能选中文字（触屏长按也不弹菜单），拖着的那组变淡，目标位置画一条强调色的线 */
+.group-head.movable { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.group { position: relative; }
+.group.dragging { opacity: .45; }
+.group.drop-before::before, .group.drop-after::after { content: ""; position: absolute; left: 6px; right: 6px; z-index: 3; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.group.drop-before::before { top: 1px; }
+.group.drop-after::after { bottom: -3px; }
+body.dragging-project, body.dragging-project * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
 .row-wrap { position: relative; }
 .row.session { min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
 .row.session .title { display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

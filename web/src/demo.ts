@@ -265,7 +265,7 @@ let emit: (event: UiEvent) => void = () => {};
  * 需要操作界面状态的场景。`?scene=queue`：运行中排了两条消息、拖入两个文件（一个在项目外）、输入框里一段长文字。
  * `?draft=long`：只放长文字，检查滚动条和发送按钮的位置。
  */
-const DEVICE_CWDS = ["/mnt/laptop/d/demo-api", "/mnt/mac-mini/Users/dev/cchub", "/root/notes", "/mnt/laptop/d/demo-api", "/mnt/office-pc/e/billing", "/mnt/laptop/d/blog"];
+const DEVICE_CWDS = ["/mnt/laptop/d/demo-api", "/mnt/mac-mini/Users/dev/cchub", "/root/notes", "/mnt/laptop/d/demo-api", "/mnt/office-pc/e/billing", "/mnt/laptop/d/blog", "/mnt/laptop/d/shop", "/mnt/laptop/e/video"];
 // `?fold=1`：侧栏的项目组全部收起（常用的样子），看收起时还能找到最近的会话。
 if (params.get("fold") === "1") localStorage.setItem("cchub.collapsedProjects", JSON.stringify([...new Set(DEVICE_CWDS)]));
 

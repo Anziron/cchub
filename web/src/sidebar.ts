@@ -95,6 +95,33 @@ export function recentSessions<T extends RowSession>(sessions: T[], limit = 10):
   return [...sessions].sort(byTime).slice(0, limit).map((session) => ({ session, project: session.cwd ? describeCwd(session.cwd).project : SERVER_GROUP }));
 }
 
+/**
+ * 自定义的项目顺序（侧栏里拖动项目标题排出来的）：在 `order` 里的按它排；不在的是之后新出现的项目，
+ * 排在最前面、彼此按时间。`order` 为空时原样返回（按最近使用排序）。
+ */
+export function orderProjects<T extends RowSession>(projects: ProjectGroupData<T>[], order: readonly string[]): ProjectGroupData<T>[] {
+  if (!order.length) return projects;
+  const rank = new Map(order.map((key, i) => [key, i]));
+  const fresh = projects.filter((g) => !rank.has(g.key));
+  const known = projects.filter((g) => rank.has(g.key)).sort((a, b) => rank.get(a.key)! - rank.get(b.key)!);
+  return [...fresh, ...known];
+}
+
+/** 把 `key` 挪到 `index` 处（`index` 是挪动前列表里的插入位置，0～长度）。 */
+export function moveKey(keys: readonly string[], key: string, index: number): string[] {
+  const from = keys.indexOf(key);
+  if (from < 0) return [...keys];
+  const rest = keys.filter((k) => k !== key);
+  rest.splice(index > from ? index - 1 : index, 0, key);
+  return rest;
+}
+
+/** 一台设备拖完后的完整顺序写回总顺序（各台设备的项目互不比较，所以直接放到最后）。 */
+export function saveOrder(order: readonly string[], keys: readonly string[]): string[] {
+  const set = new Set(keys);
+  return [...order.filter((k) => !set.has(k)), ...keys];
+}
+
 /** 一台设备的「最近对话」：段内所有项目的会话按时间倒序，最多 limit 条（侧栏放在这台设备的项目列表下面）。 */
 export function deviceRecent<T extends RowSession>(section: DeviceGroupData<T>, limit: number): T[] {
   return recentSessions(section.projects.flatMap((g) => g.sessions), limit).map((r) => r.session);
