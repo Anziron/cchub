@@ -95,6 +95,11 @@ export function recentSessions<T extends RowSession>(sessions: T[], limit = 10):
   return [...sessions].sort(byTime).slice(0, limit).map((session) => ({ session, project: session.cwd ? describeCwd(session.cwd).project : SERVER_GROUP }));
 }
 
+/** 一台设备的「最近对话」：段内所有项目的会话按时间倒序，最多 limit 条（侧栏放在这台设备的项目列表下面）。 */
+export function deviceRecent<T extends RowSession>(section: DeviceGroupData<T>, limit: number): T[] {
+  return recentSessions(section.projects.flatMap((g) => g.sessions), limit).map((r) => r.session);
+}
+
 /** 相对时间：刚刚 / N 分钟 / N 小时 / 昨天 / N 天。 */
 export function formatAgo(updated: number, now: number): string {
   const sec = Math.max(0, now - updated);

@@ -266,6 +266,8 @@ let emit: (event: UiEvent) => void = () => {};
  * `?draft=long`：只放长文字，检查滚动条和发送按钮的位置。
  */
 const DEVICE_CWDS = ["/mnt/laptop/d/demo-api", "/mnt/mac-mini/Users/dev/cchub", "/root/notes", "/mnt/laptop/d/demo-api", "/mnt/office-pc/e/billing", "/mnt/laptop/d/blog"];
+// `?fold=1`：侧栏的项目组全部收起（常用的样子），看收起时还能找到最近的会话。
+if (params.get("fold") === "1") localStorage.setItem("cchub.collapsedProjects", JSON.stringify([...new Set(DEVICE_CWDS)]));
 
 export function setupDemo(store: Store): void {
   // 「服务器」窗格的走势图：先放 10 分钟的记录，截图时不用真等。

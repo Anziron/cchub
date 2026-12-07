@@ -1,7 +1,7 @@
 // 侧边栏的分组、排序和相对时间。运行：node --test web/test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignDeviceColors, DEVICE_COLORS, formatAgo, groupDevices, groupProjects, recentSessions, SERVER_GROUP } from "../src/sidebar.ts";
+import { assignDeviceColors, DEVICE_COLORS, deviceRecent, formatAgo, groupDevices, groupProjects, recentSessions, SERVER_GROUP } from "../src/sidebar.ts";
 
 test("设备颜色：按名字排序依次分配，前五台不撞色，重复的名字只算一次", () => {
   const colors = assignDeviceColors(["mac", "pc", "laptop", "mac"]);
@@ -75,6 +75,13 @@ test("最近列表按时间倒序，最多 10 条，带项目名", () => {
   assert.equal(recent[0]!.project, "服务器");
   assert.equal(recent[1]!.project, "p");
   assert.equal(recentSessions(list, 3).length, 3);
+});
+
+test("设备的最近对话跨项目按时间倒序，只含这台设备，最多 limit 条", () => {
+  const list = [s("a1", "/mnt/pc/a", 50), s("b1", "/mnt/pc/b", 40), s("a2", "/mnt/pc/a", 30), s("m1", "/mnt/mac/x", 45), s("b2", "/mnt/pc/b", 10)];
+  const pc = groupDevices(list).find((d) => d.device === "pc")!;
+  assert.deepEqual(deviceRecent(pc, 20).map((x) => x.id), ["a1", "b1", "a2", "b2"]);
+  assert.deepEqual(deviceRecent(pc, 2).map((x) => x.id), ["a1", "b1"]);
 });
 
 test("相对时间", () => {
