@@ -469,13 +469,30 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .dev-rule small { color: var(--del); font-size: 10.5px; font-weight: 500; }
 .dev-rule small.warn { color: var(--warn); }
 /* 项目名：比会话标题小一点但看得清（用户反馈原来 12px 灰色太浅） */
-.group-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; margin-top: 6px; padding: 0 10px; border-radius: var(--r-sm); color: var(--text-2); font-size: 13px; font-weight: 500; text-align: left; }
+.group-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px; border-radius: var(--r-sm); color: var(--text-2); font-size: 13px; font-weight: 500; text-align: left; }
 .group-head:hover { color: var(--text); }
 .group-head .name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .group-head em, .row em { flex: none; color: var(--faint); font-size: 11px; font-style: normal; }
 .group-head .fold { opacity: 0; transform: rotate(90deg); transition: transform .15s var(--ease), opacity .15s var(--ease); }
 .group-head:hover .fold, .group.closed .fold { opacity: 1; }
 .group.closed .fold { transform: none; }
+/* 项目标题那一行：右边悬停时露出「新建对话」（方框加笔），点了直接在这个项目开新会话 */
+.group-top { position: relative; margin-top: 6px; }
+.group-new { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); color: var(--muted); opacity: 0; transform: translateY(-50%); transition: opacity .12s var(--ease), background .12s var(--ease); }
+.group-top:hover .group-new, .group-new:focus-visible { opacity: 1; }
+.group-new:hover { background: var(--active); color: var(--text); }
+.group-top.has-new:hover .group-head, .group-top.has-new:focus-within .group-head { padding-right: 30px; }
+/* 设备下的「最近对话」：标题比项目名弱，一看就知道不是一个项目 */
+.group.recent-chats .group-head { color: var(--faint); font-size: 12px; }
+.group.recent-chats .group-head:hover { color: var(--text-2); }
+/* 拖动项目调整顺序：标题不能选中文字（触屏长按也不弹菜单），拖着的那组变淡，目标位置画一条强调色的线 */
+.group-head.movable { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.group { position: relative; }
+.group.dragging { opacity: .45; }
+.group.drop-before::before, .group.drop-after::after { content: ""; position: absolute; left: 6px; right: 6px; z-index: 3; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.group.drop-before::before { top: 1px; }
+.group.drop-after::after { bottom: -3px; }
+body.dragging-project, body.dragging-project * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
 .row-wrap { position: relative; }
 .row.session { min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
 .row.session .title { display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1106,6 +1123,8 @@ button.proc-row:hover { background: var(--hover); }
   .usage .dd-btn { width: 40px; height: 36px; }
   .dd.row-more { top: 50%; transform: translateY(-50%); }
   .row-more .dd-btn { width: 40px; height: 40px; opacity: .7; }
+  .group-new { width: 38px; height: 38px; opacity: .7; }
+  .group-top.has-new .group-head { padding-right: 46px; }
   .mi { min-height: 42px; }
   .activity .esc { padding: 6px 0 6px 12px; color: var(--accent); font-size: 13px; }
   .activity-right button { padding: 6px 0; font-size: 13px; }

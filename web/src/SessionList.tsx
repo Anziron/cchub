@@ -4,8 +4,9 @@ import { askHint, Dropdown, MenuItem, Meter, quotaPercent, rowState, sessionStat
 import { Icon } from "./Icon.tsx";
 import { firstAsk, isWaiting } from "./model.ts";
 import { deviceColorMap, deviceColorVars } from "./deviceColors.ts";
-import { DEVICE_STATE, deviceList, deviceOf, groupByDate, groupDevices, SERVER_GROUP, type DeviceEntry } from "./sidebar.ts";
+import { DEVICE_STATE, deviceList, deviceOf, groupByDate, deviceRecent, groupDevices, orderProjects, saveOrder, SERVER_GROUP, type DeviceEntry } from "./sidebar.ts";
 import { describeCwd } from "./paths.ts";
+import { useProjectDrag } from "./projectDrag.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import { formatLoad, level, memoryPercent, percent } from "./hostload.ts";
 import type { Session, Store } from "./store.ts";
@@ -14,10 +15,14 @@ type StatusFilter = "all" | "wait" | "running";
 type GroupBy = "project" | "date";
 
 const VISIBLE_SESSIONS = 5;
+/** 每台设备项目列表下「最近对话」最多列几条；先显示 `VISIBLE_SESSIONS` 条，其余点「展开显示」。 */
+const RECENT_SESSIONS = 20;
 const COLLAPSED_KEY = "cchub.collapsedProjects";
 const FILTER_KEY = "cchub.sideFilter";
 const GROUP_KEY = "cchub.sideGroup";
 const DEVICE_KEY = "cchub.deviceFilter";
+/** 拖出来的项目顺序（完整 cwd 列表），只存在这台电脑上。 */
+const ORDER_KEY = "cchub.projectOrder";
 
 function useStored<T extends string>(key: string, fallback: T, allowed: readonly T[]): [T, (value: T) => void] {
   const [value, setValue] = useState<T>(() => {
@@ -61,7 +66,15 @@ const SessionRowView = memo(function SessionRowView({ store, session, project }:
   );
 }, (a, b) => a.digest === b.digest && a.project === b.project && a.session === b.session && a.store === b.store);
 
-function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject }: {
+/** 项目组的拖动：`section` 是所在设备；`mark` 是拖动时这组上下哪边画插入线。 */
+interface GroupDrag {
+  section: string;
+  start: (event: React.PointerEvent<HTMLElement>) => void;
+  dragging: boolean;
+  mark?: "before" | "after";
+}
+
+function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject, recent, onNew, drag }: {
   store: Store;
   id: string;
   label: string;
@@ -70,6 +83,12 @@ function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject
   collapsed: boolean;
   toggle: () => void;
   withProject?: boolean;
+  /** 设备下的「最近对话」：标题弱一点，和项目名区分开。 */
+  recent?: boolean;
+  /** 项目组标题右边的「新建对话」：直接在这个项目目录开新会话，不用再选工作区。 */
+  onNew?: () => void;
+  /** 能拖动调整顺序时才有（「按设备和项目」、显示全部会话时的项目组）。 */
+  drag?: GroupDrag;
 }) {
   const [showAll, setShowAll] = useState(false);
   // 收起时整组藏起来，组标题右侧显示组里最要紧的状态，等你决定的不会被漏掉。
@@ -77,14 +96,31 @@ function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject
   const hidden = collapsed ? 0 : sessions.length - shown.length;
   const state = collapsed ? STATE_ORDER.find((value) => value && sessions.some((s) => rowState(s) === value)) : undefined;
   return (
-    <div className={`group${collapsed ? " closed" : ""}`}>
-      <button className="group-head" title={id || undefined} aria-expanded={!collapsed} onClick={toggle}>
-        <span className="name">{label}{sub ? <em>{sub}</em> : null}</span>
-        {state ? <StateIcon state={state} /> : null}
-        <Icon name="chev" size={10} className="fold" />
-      </button>
+    <div
+      className={`group${collapsed ? " closed" : ""}${recent ? " recent-chats" : ""}${drag?.dragging ? " dragging" : ""}${drag?.mark ? ` drop-${drag.mark}` : ""}`}
+      data-section={drag?.section}
+      data-key={drag ? id : undefined}
+    >
+      <div className={`group-top${onNew ? " has-new" : ""}`}>
+        <button
+          className={`group-head${drag ? " movable" : ""}`}
+          title={recent ? undefined : drag ? `${id || SERVER_GROUP}\n按住拖动可以调整顺序` : id || undefined}
+          aria-expanded={!collapsed}
+          onClick={toggle}
+          onPointerDown={drag?.start}
+        >
+          <span className="name">{label}{sub ? <em>{sub}</em> : null}</span>
+          {state ? <StateIcon state={state} /> : null}
+          <Icon name="chev" size={10} className="fold" />
+        </button>
+        {onNew ? (
+          <button type="button" className="group-new" title={`在 ${label} 新建对话`} aria-label={`在 ${label} 新建对话`} onClick={onNew}>
+            <Icon name="compose" size={14} />
+          </button>
+        ) : null}
+      </div>
       {shown.map((s) => <SessionRow key={s.id} store={store} session={s} project={withProject ? describeCwd(s.cwd).project || SERVER_GROUP : undefined} />)}
-      {hidden > 0 ? <button className="row more" onClick={() => setShowAll(true)}>显示更多（{hidden}）</button> : null}
+      {hidden > 0 ? <button className="row more" onClick={() => setShowAll(true)}>展开显示（{hidden}）</button> : null}
       {showAll && !collapsed && sessions.length > VISIBLE_SESSIONS ? <button className="row more" onClick={() => setShowAll(false)}>收起</button> : null}
     </div>
   );
@@ -245,13 +281,50 @@ export function SessionsPane({ store }: { store: Store }) {
   const devices = deviceList(store.devices, all);
   const sessions = all.filter((s) => (filter === "all" || (filter === "wait" ? isWaiting(s.thread) : s.running)) && (!device || deviceOf(s.cwd) === device));
   // 只有两层：项目 → 会话。“全部设备”时同一设备的项目排在一起，设备之间一条带设备名的彩色分隔线；选了某台设备就不画。
-  const sections = groupBy === "project" ? groupDevices(sessions) : [];
+  const [order, setOrderState] = useState<string[]>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "[]");
+      return Array.isArray(value) ? value.filter((k) => typeof k === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const setOrder = (next: string[]) => {
+    setOrderState(next);
+    if (next.length) localStorage.setItem(ORDER_KEY, JSON.stringify(next));
+    else localStorage.removeItem(ORDER_KEY);
+  };
+  const dragging = useProjectDrag((_section, keys) => setOrder(saveOrder(order, keys)));
+  // 拖过顺序后项目按拖的顺序排（新项目排最前），否则按最近使用。
+  const sections = groupBy === "project" ? groupDevices(sessions).map((d) => ({ ...d, projects: orderProjects(d.projects, order) })) : [];
+  // 只看一部分会话时项目不全，拖了会把没显示的项目顺序打乱，所以只在显示全部时能拖。
+  const movable = groupBy === "project" && filter === "all";
   const tagged = !device && sections.length > 1;
   const states = new Map<string, string>(devices.map((d) => [d.name, d.state]));
   const colors = deviceColorMap(store);
+  // 每台设备的项目列表下面列「最近对话」（这台设备上最近发过言的会话，跨项目），项目组都收起时也能直接点到；
+  // 只看「等你决定」「运行中」时不列。
+  const recentGroup = (d: (typeof sections)[number]) => {
+    if (filter !== "all") return [];
+    return [{ id: `#recent:${d.device}`, label: "最近对话", sub: undefined, device: tagged ? d.device : undefined, sessions: deviceRecent(d, RECENT_SESSIONS), recent: true, cwd: "", section: d.device, index: -1, count: 0 }];
+  };
   const groups = groupBy === "project"
-    ? sections.flatMap((d) => d.projects.map((g) => ({ id: g.key, label: g.project, sub: g.device || undefined, device: tagged ? d.device : undefined, sessions: g.sessions })))
-    : groupByDate(sessions, Math.floor(Date.now() / 1000)).map((g) => ({ id: g.key, label: g.label, sub: undefined, device: undefined, sessions: g.sessions }));
+    ? sections.flatMap((d) => [...d.projects.map((g, index) => ({ id: g.key, label: g.project, sub: g.device || undefined, device: tagged ? d.device : undefined, sessions: g.sessions, recent: false, cwd: g.key, section: d.device, index, count: d.projects.length })), ...recentGroup(d)])
+    : groupByDate(sessions, Math.floor(Date.now() / 1000)).map((g) => ({ id: g.key, label: g.label, sub: undefined, device: undefined, sessions: g.sessions, recent: false, cwd: "", section: "", index: 0, count: 0 }));
+  const dragOf = (g: (typeof groups)[number]): GroupDrag | undefined => {
+    if (!movable || g.recent) return undefined;
+    const d = dragging.drag?.section === g.section ? dragging.drag : null;
+    // 插入线画在目标位置那一组的上边；拖到最后时画在最后一组的下边。目标就是原处（紧挨着自己的上下）时不画。
+    const from = d ? groups.findIndex((x) => x.id === d.key && x.section === d.section && !x.recent) : -1;
+    const at = from >= 0 ? groups[from]!.index : -1;
+    const moved = d && at >= 0 && d.index !== at && d.index !== at + 1;
+    const mark = !moved ? undefined : d.index === g.index ? "before" : d.index === g.count && g.index === g.count - 1 ? "after" : undefined;
+    return { section: g.section, start: (event) => dragging.start(event, g.id, g.section), dragging: dragging.drag?.key === g.id, mark };
+  };
+  const newIn = (cwd: string) => () => {
+    store.chooseWorkspace(cwd);
+    store.select(null);
+  };
   const filterLabel = filter === "wait" ? "等你决定" : filter === "running" ? "运行中" : "";
   return (
     <>
@@ -272,6 +345,12 @@ export function SessionsPane({ store }: { store: Store }) {
               <div className="menu-title">分组</div>
               <MenuItem label="按设备和项目" checked={groupBy === "project"} onClick={() => { setGroupBy("project"); close(); }} />
               <MenuItem label="按时间" checked={groupBy === "date"} onClick={() => { setGroupBy("date"); close(); }} />
+              {order.length ? (
+                <>
+                  <div className="menu-sep" />
+                  <MenuItem label="项目恢复按最近使用排序" onClick={() => { setOrder([]); close(); }} />
+                </>
+              ) : null}
             </>
           )}
         </Dropdown>
@@ -287,8 +366,11 @@ export function SessionsPane({ store }: { store: Store }) {
               sub={g.sub}
               sessions={g.sessions}
               collapsed={collapsed.includes(g.id)}
-              toggle={() => toggle(g.id)}
-              withProject={groupBy === "date"}
+              toggle={() => { if (!dragging.swallowClick()) toggle(g.id); }}
+              withProject={groupBy === "date" || g.recent}
+              recent={g.recent}
+              onNew={g.cwd ? newIn(g.cwd) : undefined}
+              drag={dragOf(g)}
             />
           </Fragment>
         ))}
