@@ -122,8 +122,12 @@ export function saveOrder(order: readonly string[], keys: readonly string[]): st
   return [...order.filter((k) => !set.has(k)), ...keys];
 }
 
-/** 一台设备的「最近对话」：段内所有项目的会话按时间倒序，最多 limit 条（侧栏放在这台设备的项目列表下面）。 */
+/**
+ * 一台设备的「最近对话」：段内所有项目的会话按时间倒序，最多 limit 条（侧栏放在这台设备的项目列表下面）。
+ * 只有一个项目时和那个项目组重复，返回空。
+ */
 export function deviceRecent<T extends RowSession>(section: DeviceGroupData<T>, limit: number): T[] {
+  if (section.projects.length < 2) return [];
   return recentSessions(section.projects.flatMap((g) => g.sessions), limit).map((r) => r.session);
 }
 

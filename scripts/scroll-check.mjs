@@ -30,7 +30,7 @@ for (let n = 0; n < rounds; n++) {
   console.log(`切回 #${n + 1}:`, await run(`${helpers}
     const other = document.querySelector('button.row.session:not(.current)'); if (!other) return 'no other row';
     other.click(); await sleep(400);
-    [...document.querySelectorAll('button.row.more')].find((b) => b.textContent.includes('显示更多'))?.click(); await sleep(100);
+    [...document.querySelectorAll('button.row.more')].find((b) => b.textContent.includes('展开显示'))?.click(); await sleep(100);
     const back = row('长会话'); if (!back) return 'no long row'; back.click();
     return await watch();`));
 }

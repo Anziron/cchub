@@ -84,6 +84,11 @@ test("设备的最近对话跨项目按时间倒序，只含这台设备，最�
   assert.deepEqual(deviceRecent(pc, 2).map((x) => x.id), ["a1", "b1"]);
 });
 
+test("设备只有一个项目时没有最近对话（和那个项目组一模一样）", () => {
+  const mac = groupDevices([s("m1", "/mnt/mac/x", 45), s("m2", "/mnt/mac/x", 30)])[0]!;
+  assert.deepEqual(deviceRecent(mac, 20), []);
+});
+
 test("自定义项目顺序：按拖的顺序排，新项目排最前，没拖过时按时间", () => {
   const list = [s("a1", "/mnt/pc/a", 50), s("b1", "/mnt/pc/b", 40), s("c1", "/mnt/pc/c", 30), s("d1", "/mnt/pc/d", 20)];
   const projects = groupDevices(list)[0]!.projects;

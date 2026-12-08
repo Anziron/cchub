@@ -481,7 +481,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .group-new { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); color: var(--muted); opacity: 0; transform: translateY(-50%); transition: opacity .12s var(--ease), background .12s var(--ease); }
 .group-top:hover .group-new, .group-new:focus-visible { opacity: 1; }
 .group-new:hover { background: var(--active); color: var(--text); }
-.group-top.has-new:hover .group-head, .group-top.has-new:focus-within .group-head { padding-right: 30px; }
+/* 按钮叠在箭头的位置，露出时把箭头藏起来；标题不让位，让位会让收起的项目每次划过时状态图标和箭头往左跳 */
+.group-top.has-new:hover .fold, .group-top:has(.group-new:focus-visible) .fold { opacity: 0; }
 /* 设备下的「最近对话」：标题比项目名弱，一看就知道不是一个项目 */
 .group.recent-chats .group-head { color: var(--faint); font-size: 12px; }
 .group.recent-chats .group-head:hover { color: var(--text-2); }
@@ -1125,6 +1126,7 @@ button.proc-row:hover { background: var(--hover); }
   .row-more .dd-btn { width: 40px; height: 40px; opacity: .7; }
   .group-new { width: 38px; height: 38px; opacity: .7; }
   .group-top.has-new .group-head { padding-right: 46px; }
+  .group.closed .group-top.has-new .fold { opacity: 1; }
   .mi { min-height: 42px; }
   .activity .esc { padding: 6px 0 6px 12px; color: var(--accent); font-size: 13px; }
   .activity-right button { padding: 6px 0; font-size: 13px; }

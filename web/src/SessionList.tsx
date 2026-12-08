@@ -303,10 +303,10 @@ export function SessionsPane({ store }: { store: Store }) {
   const states = new Map<string, string>(devices.map((d) => [d.name, d.state]));
   const colors = deviceColorMap(store);
   // 每台设备的项目列表下面列「最近对话」（这台设备上最近发过言的会话，跨项目），项目组都收起时也能直接点到；
-  // 只看「等你决定」「运行中」时不列。
+  // 只看「等你决定」「运行中」时不列；设备只有一个项目时也不列（和那个项目组重复）。
   const recentGroup = (d: (typeof sections)[number]) => {
-    if (filter !== "all") return [];
-    return [{ id: `#recent:${d.device}`, label: "最近对话", sub: undefined, device: tagged ? d.device : undefined, sessions: deviceRecent(d, RECENT_SESSIONS), recent: true, cwd: "", section: d.device, index: -1, count: 0 }];
+    const recent = filter === "all" ? deviceRecent(d, RECENT_SESSIONS) : [];
+    return recent.length ? [{ id: `#recent:${d.device}`, label: "最近对话", sub: undefined, device: tagged ? d.device : undefined, sessions: recent, recent: true, cwd: "", section: d.device, index: -1, count: 0 }] : [];
   };
   const groups = groupBy === "project"
     ? sections.flatMap((d) => [...d.projects.map((g, index) => ({ id: g.key, label: g.project, sub: g.device || undefined, device: tagged ? d.device : undefined, sessions: g.sessions, recent: false, cwd: g.key, section: d.device, index, count: d.projects.length })), ...recentGroup(d)])
