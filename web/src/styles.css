@@ -750,6 +750,10 @@ a.link:hover { text-decoration-thickness: 2px; }
 .show-earlier:hover { background: var(--hover); color: var(--text); }
 .turn { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .turn i { width: 5px; height: 5px; border-radius: 1px; background: var(--accent); opacity: .75; transform: rotate(45deg); }
+/* Claude 的提醒（要你动手）：和卡片一样不折叠、不能漏看。 */
+.remind-note { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13.5px; line-height: 1.6; }
+.remind-note > svg { flex: none; margin-top: 3px; color: var(--accent); }
+.remind-note b { margin-right: 6px; color: var(--accent); font-weight: 600; }
 
 /* 输入区：扁平输入框，控件行在框外下方 */
 .dock { flex: none; width: min(var(--column), calc(100% - 48px)); margin: 0 auto; padding-bottom: 10px; }
@@ -757,6 +761,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 .activity.empty { height: 8px; }
 .activity .pulse { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: breathe 2.2s ease-in-out infinite; }
 .activity-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity.remind .activity-text { color: var(--accent); }
 .activity time, .activity-tokens { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
 .activity-right { display: flex; flex: none; align-items: center; gap: 12px; margin-left: auto; }
 .activity-right button { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; }

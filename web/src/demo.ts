@@ -132,6 +132,38 @@ const assistant = (id: string, content: unknown[]) =>
 const result = (id: string, content: string) =>
   JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
 
+/** 进度更新：带文字、CLI 用 `narration_block_indexes` 标出的思考块（照 12-11 真实会话的格式）。 */
+const narration = (id: string, text: string) =>
+  JSON.stringify({ type: "assistant", narration_block_indexes: [0], thinking_display: "updates", message: { id, model: "claude-opus-5-5", content: [{ type: "thinking", thinking: text, signature: "" }] } });
+
+/**
+ * `?s=progress`：上一轮做完（进度更新折成“进展”，结论照常显示），这一轮 Claude 发了提醒、正在等你在别的电脑上点确认框：
+ * 对话里一条醒目提醒，侧栏“等你” + 提醒原话，状态行“等你操作：…”。
+ */
+const progressLines = [
+  user("现在应该可以了吧？"),
+  narration("g1", "原板和这次的焊点表都读出来了，接下来对比芯片底下里面几圈。"),
+  assistant("g2", [{ type: "tool_use", id: "g2a", name: "Bash", input: { command: "python3 compare_pads.py" } }]),
+  result("g2a", "inner same set: True"),
+  assistant("g2", [{ type: "tool_use", id: "g2b", name: "Read", input: { file_path: "/mnt/laptop/d/demo-api/docs/pads.md" } }]),
+  result("g2b", "…"),
+  narration("g3", "里面几圈和原板完全一致，只剩最外一圈有几个不同，再核对一下过孔尺寸。"),
+  assistant("g4", [{ type: "tool_use", id: "g4a", name: "Grep", input: { pattern: "via" } }]),
+  result("g4a", "3 处"),
+  assistant("g5", [{ type: "text", text: "大概率可以了。芯片底下最难出线的是里面几圈，这部分和原板完全一样，原板已经做出来过。\n\n- **里面几圈**：留下的 39 个正好是原板接了线的那 39 个。\n- **最外一圈**：多 5 个、少 4 个，线直接往外走，不难。" }]),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 154000, usage: { output_tokens: 3800 } }),
+  user("看看吧"),
+  assistant("g6", [{ type: "text", text: "好，我在另一台电脑上开一份副本（不碰正式文件），新建一张空 PCB 让软件从原理图导入，然后读出实际放进去几个焊点。" }]),
+  assistant("g7", [{ type: "tool_use", id: "g7a", name: "Bash", input: { command: "pcrun \"eda session list\"" } }]),
+  result("g7a", "1 个会话"),
+  assistant("g7", [{ type: "tool_use", id: "g7b", name: "Write", input: { file_path: "/mnt/laptop/d/demo-api/tmp/pcbimport.js", content: "// …" } }]),
+  result("g7b", "ok"),
+  narration("g8", "那台电脑上应该弹出了“从原理图导入 / 更新 PCB”的确认窗口，请您直接点击“应用修改”（或“确定”）；这是副本，不会动正式文件。我在等您的结果，最多等 4 分钟。"),
+  assistant("g9", [{ type: "tool_use", id: "g9a", name: "PushNotification", input: { message: "请在另一台电脑上点“应用修改”（导入确认框），我在等结果" } }]),
+  result("g9a", "Mobile push not sent (Remote Control inactive)."),
+  assistant("g10", [{ type: "tool_use", id: "g10a", name: "Bash", input: { command: "timeout 330 pcrun \"& 'D:\\eda\\eda.exe' invoke --code-file pcbimport.js --args read\"" } }]),
+];
+
 /** `?s=images` 用的两张小图：200×120 的“报错页面”截图、64×64 的柱状图。 */
 const SHOT = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABOElEQVR42u3asQ2AIBRFUfZxBnsaZ3I9V2AARrC3szSagPHLuXkT6GkgpEnqUPIJBJbAElgSWAJLYElgCSyBJYElsASWBJbA0oCwdqlDYAksgSWwJLAElsCSwBJYAksCS2AJLOldWDUvZufAMrAMLAMLLAPLwDKwwDKwDCwDCywDy8AysMAysAwsA8tDP3lBKrAksASWwJLAElgCSwJLYAks6RmsTcEDS2AJLLDAAkvDwJLAElgCSwJLYAksqTEs90B/vW0CCyywBBZYYIEFllOhnAp9AoElsASWBJbAEljXuWFynQaWwBJYAgssBYElgSWwBJYElsASWBJYAktgSWDp87DmtQSanwoWWGCBJbAEFlhggSWwBBZYYIElsAQWWGCBpVawJLAElsCSwBJYAksCS2AJLOlmB6sKTMA2mjLPAAAAAElFTkSuQmCC" };
 const CHART = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAcUlEQVR42u3azQmAMAyA0U7hMIUu4kgdtFsITiD0YH+iD75jIHn3pKvV0CUAAAAAAAAAgM8B6nk8BQAAAAAAAACwFaB/GQAAAADAvwEjJgEAAAAAxgDWngUAAAAAAAAAAAAAMBtQSg6RbxUAAACA17oBRseIbZ4Rw1AAAAAASUVORK5CYII=" };
@@ -256,6 +288,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }
     userWithImages("这张是在别的设备上发的原图", [{ mediaType: "image/png", data: "", omitted: 1_400_000 }]),
     assistant("i3", [{ type: "text", text: "大图回传时数据被省掉了，本机没有这张，显示成占位。" }]),
   ] }] : []),
+  ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
   ...["补充单元测试", "smoke test", "smoke test", "smoke test", "smoke test", "smoke test"].map((title, i) => ({ id: `old${i}`, title, running: false, lines: [user(title)] })),
 ];
 

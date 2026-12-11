@@ -7,6 +7,7 @@ mod attention;
 mod cache;
 mod subs;
 
+pub use attention::{Alert, AlertKind};
 pub use cache::{Cache, Opened, Record, ServerCache};
 
 use std::collections::{HashMap, HashSet};
@@ -14,8 +15,8 @@ use std::future::Future;
 use std::time::Duration;
 
 use cchub_protocol::{
-    is_user_message, with_deflate_query, with_version_query, ClientMsg, ConnectionState,
-    EventClass, Frame, FrameDecoder, Outbox, ServerMsg, SessionInfo, UiEvent, PROTOCOL_VERSION,
+    is_user_message, with_deflate_query, with_version_query, ClientMsg, ConnectionState, Frame,
+    FrameDecoder, Outbox, ServerMsg, SessionInfo, UiEvent, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -40,7 +41,7 @@ impl HubClient {
         backoff: Duration,
         cache: Option<Cache>,
         on_event: impl Fn(UiEvent) + Send + Sync + 'static,
-        on_attention: impl Fn(&str, u64, EventClass) + Send + Sync + 'static,
+        on_attention: impl Fn(&str, &Alert) + Send + Sync + 'static,
     ) -> (Self, impl Future<Output = ()> + Send) {
         let (tx, rx) = mpsc::unbounded_channel();
         (
@@ -58,7 +59,7 @@ impl HubClient {
         interval: Duration,
         cache: Option<Cache>,
         on_event: impl Fn(UiEvent) + Send + Sync + 'static,
-        on_attention: impl Fn(&str, u64, EventClass) + Send + Sync + 'static,
+        on_attention: impl Fn(&str, &Alert) + Send + Sync + 'static,
     ) -> (Self, impl Future<Output = ()> + Send) {
         let (tx, rx) = mpsc::unbounded_channel();
         let watch = Some(interval);
@@ -87,7 +88,7 @@ async fn run(
     cache: Option<Cache>,
     mut rx: mpsc::UnboundedReceiver<ClientMsg>,
     on_event: impl Fn(UiEvent),
-    on_attention: impl Fn(&str, u64, EventClass),
+    on_attention: impl Fn(&str, &Alert),
 ) {
     let mut state = State {
         watch,
@@ -202,7 +203,7 @@ async fn connected<S>(
     rx: &mut mpsc::UnboundedReceiver<ClientMsg>,
     state: &mut State,
     on_event: &impl Fn(UiEvent),
-    on_attention: &impl Fn(&str, u64, EventClass),
+    on_attention: &impl Fn(&str, &Alert),
 ) -> Ended
 where
     S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
@@ -307,7 +308,7 @@ impl State {
         &mut self,
         msg: ClientMsg,
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) -> Option<ClientMsg> {
         match msg {
             ClientMsg::Attach { session, after } => {
@@ -337,7 +338,7 @@ impl State {
         &mut self,
         msg: ClientMsg,
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) {
         if let Some(msg) = self.accept(msg, on_event, on_attention) {
             self.hold_back(msg);
@@ -372,7 +373,7 @@ impl State {
         &mut self,
         frame: Frame,
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) -> Vec<ClientMsg> {
         let session = frame.session;
         match frame.msg {
@@ -517,7 +518,7 @@ impl State {
         &mut self,
         sessions: &[SessionInfo],
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) -> Vec<ClientMsg> {
         if self.watch.is_none() {
             return Vec::new();
@@ -535,16 +536,16 @@ impl State {
     }
 }
 
-/// 决定哪些待决定事件要发系统通知。窗口重建、重启后事件会重放（从本机缓存或从头），靠水位保证每条只通知一次。
+/// 提醒（[`Alert`]）去重：窗口重建、重启后事件会重放（从本机缓存或从头），靠水位保证每条只通知一次。
 #[derive(Default, Serialize, Deserialize)]
 pub struct Notifier {
     marks: HashMap<String, u64>,
 }
 
 impl Notifier {
-    /// 返回是否该通知。水位变了就要由调用方保存。
-    pub fn observe(&mut self, session: &str, seq: u64, class: EventClass) -> bool {
-        if !class.needs_human() || self.marks.get(session).is_some_and(|mark| seq < *mark) {
+    /// 会话 `session` 偏移 `seq` 处的提醒该不该弹。水位变了就要由调用方保存。
+    pub fn observe(&mut self, session: &str, seq: u64) -> bool {
+        if self.marks.get(session).is_some_and(|mark| seq < *mark) {
             return false;
         }
         self.marks.insert(session.to_string(), seq + 1);
@@ -563,6 +564,7 @@ async fn send<S: SinkExt<Message> + Unpin>(socket: &mut S, msg: &ClientMsg) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cchub_protocol::EventClass;
     use tokio::net::TcpListener;
     use tokio_tungstenite::accept_async;
 
@@ -628,16 +630,15 @@ mod tests {
     #[test]
     fn notifier_fires_once_per_event_even_after_replay() {
         let mut notifier = Notifier::default();
-        assert!(!notifier.observe("s", 0, EventClass::Durable));
-        assert!(notifier.observe("s", 10, EventClass::Approval));
-        assert!(!notifier.observe("s", 10, EventClass::Approval));
-        assert!(notifier.observe("s", 20, EventClass::Question));
-        assert!(!notifier.observe("s", 10, EventClass::Approval));
-        assert!(notifier.observe("other", 10, EventClass::Approval));
+        assert!(notifier.observe("s", 10));
+        assert!(!notifier.observe("s", 10));
+        assert!(notifier.observe("s", 20));
+        assert!(!notifier.observe("s", 10));
+        assert!(notifier.observe("other", 10));
 
         let saved = serde_json::to_string(&notifier).unwrap();
         let mut restored: Notifier = serde_json::from_str(&saved).unwrap();
-        assert!(!restored.observe("s", 20, EventClass::Question));
+        assert!(!restored.observe("s", 20));
     }
 
     #[tokio::test]
@@ -652,7 +653,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         let attach = ClientMsg::Attach {
@@ -726,7 +727,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         client
@@ -764,7 +765,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         client
@@ -821,8 +822,8 @@ mod tests {
             Duration::from_millis(10),
             None,
             |_| {},
-            move |session, seq, class| {
-                let _ = alerts_tx.send((session.to_string(), seq, class));
+            move |session: &str, alert: &Alert| {
+                let _ = alerts_tx.send((session.to_string(), alert.seq, alert.kind));
             },
         );
         tokio::spawn(task);
@@ -853,7 +854,7 @@ mod tests {
         let received = tokio::time::timeout(Duration::from_secs(5), alerts.recv());
         assert_eq!(
             received.await.unwrap().unwrap(),
-            ("s1".to_string(), 30, EventClass::Question)
+            ("s1".to_string(), 30, AlertKind::Question)
         );
     }
 
@@ -873,7 +874,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         client
@@ -934,8 +935,8 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            move |session, seq, class| {
-                let _ = watched_tx.send((session.to_string(), seq, class));
+            move |session: &str, alert: &Alert| {
+                let _ = watched_tx.send((session.to_string(), alert.seq, alert.kind));
             },
         );
         tokio::spawn(task);
@@ -976,7 +977,7 @@ mod tests {
         let received = tokio::time::timeout(Duration::from_secs(5), watched.recv());
         assert_eq!(
             received.await.unwrap().unwrap(),
-            ("s1".to_string(), 5, EventClass::Approval)
+            ("s1".to_string(), 5, AlertKind::Approval)
         );
 
         // 同一个会话不重复订阅：下一条客户端消息是界面发的，不是自动的。
@@ -1009,7 +1010,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         client
@@ -1050,7 +1051,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         client
@@ -1114,7 +1115,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         client
@@ -1180,7 +1181,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         let (stream, _) = listener.accept().await.unwrap();
@@ -1214,7 +1215,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         let input = |id: &str| ClientMsg::Input {
@@ -1278,7 +1279,7 @@ mod tests {
             move |event| {
                 let _ = events_tx.send(event);
             },
-            |_, _, _| {},
+            |_, _| {},
         );
         tokio::spawn(task);
         let mut server = accept_hub(&listener).await;

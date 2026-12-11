@@ -4,7 +4,7 @@ import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
-import { firstAsk, isResumeCommand, matchCommands, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
+import { firstAsk, isResumeCommand, matchCommands, needsYou, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
 import { isTouch, onFileDrop, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
@@ -49,8 +49,10 @@ function Activity({ store, session }: { store: Store; session: Session }) {
   const live = busy || background > 0;
   const hasTasks = [...thread.tasks.values()].some((task) => task.backgrounded);
   if (!text && !hasTasks) return <div className="activity empty" />;
+  // Claude 发了提醒、在等你动手：这一行用强调色，和卡片一样不能漏看。
+  const remind = busy && thread.reminder !== undefined && interruptAt == null;
   return (
-    <div className="activity">
+    <div className={remind ? "activity remind" : "activity"}>
       {ask || live ? <span className="pulse" style={ask ? { animation: "none" } : undefined} /> : null}
       <span className="activity-text">{text}</span>
       {busy && thread.turnStartedAt ? <time>· <Elapsed since={thread.turnStartedAt} /></time> : null}
@@ -436,7 +438,7 @@ export function Welcome({ store }: { store: Store }) {
   const { project, device } = describeCwd(store.cwd);
   const live = [...store.sessions.values()].filter((s) => !s.archived);
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
-  const waiting = live.filter((s) => firstAsk(s.thread)).length;
+  const waiting = live.filter((s) => needsYou(s.thread)).length;
   const recent = store.recentWorkspaces().slice(0, 4);
   // 打开新会话页时选一次，之后重画不变。
   const [hello] = useState(() => greeting(new Date().getHours()));

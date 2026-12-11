@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  activityText,
   allowLine,
   answerLine,
   apply,
@@ -22,6 +23,7 @@ import {
   markDelivered,
   markInterrupting,
   modelDisplayName,
+  needsYou,
   newThread,
   onProcessExit,
   matchCommands,
@@ -945,4 +947,136 @@ test("进程不在时选的模型 / 强度：重放 out 之后仍显示用户选
   applyPending(none, undefined);
   assert.equal(none.model, "claude-haiku-5-5");
   assert.equal(none.effort, "high");
+});
+
+// 进度更新：模型在工具调用之间写给人看的一两句话，以带文字的思考块到达，CLI 用 `narration_block_indexes` 标出；
+// `thinking_display` 为 `updates` 时推理块都是空的。格式照 12-11 的真实会话（短任务录不出来，见 record.py）。
+const narration = (id: string, text: string) => JSON.stringify({
+  type: "assistant",
+  parent_tool_use_id: null,
+  narration_block_indexes: [0],
+  thinking_display: "updates",
+  message: { id, model: "claude-opus-5-5", role: "assistant", content: [{ type: "thinking", thinking: text, signature: "" }] },
+});
+const progressTexts = (thread: Thread) => thread.items.flatMap((item) => (item.kind === "progress" ? [item.text] : []));
+
+test("进度更新：CLI 标出的思考块是写给你的话，单独成条，不折进思考过程", () => {
+  const thread = newThread();
+  apply(thread, narration("m1", "公司电脑上应该弹出了确认窗口，请您直接点击“应用修改”。"));
+  assert.deepEqual(thread.items.map((item) => item.kind), ["progress"]);
+  assert.deepEqual(progressTexts(thread), ["公司电脑上应该弹出了确认窗口，请您直接点击“应用修改”。"]);
+});
+
+test("进度更新：子任务记录（.jsonl）里没有块号标记，字段是 thinkingDisplay，同样认出来", () => {
+  const line = JSON.stringify({
+    type: "assistant",
+    isSidechain: true,
+    thinkingDisplay: "updates",
+    message: { id: "s1", role: "assistant", content: [{ type: "thinking", thinking: "接口文档读完了，接着跑测试。\n\n", signature: "" }] },
+  });
+  assert.deepEqual(parseTranscript(line).map((item) => item.kind === "progress" && item.text), ["接口文档读完了，接着跑测试。"]);
+});
+
+const userEcho = (uuid: string, text: string) => JSON.stringify({ type: "user", uuid, isReplay: true, message: { role: "user", content: text } });
+const bash = (id: string, command: string) => assistantLine([{ type: "tool_use", id, name: "Bash", input: { command } }], `m-${id}`);
+const toolDone = (id: string, content = "ok") => JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
+const turnEnd = (durationMs = 1000) => JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: durationMs, result: "完成" });
+
+test("状态行：按事件显示（思考中 / 正在运行 命令），不用 Claude 说的话（12-11 用户定）", () => {
+  const thread = newThread();
+  apply(thread, userEcho("u1", "看看吧"));
+  apply(thread, narration("m1", "请您直接点击“应用修改”，我在等结果。"));
+  assert.equal(activityText(thread), "思考中");
+  apply(thread, bash("t1", "timeout 330 pcrun \"& 'D:\\eda\\eda.exe' invoke\""));
+  assert.equal(activityText(thread), "正在运行 timeout 330 pcrun \"& 'D:\\eda\\eda.exe' invoke\"");
+});
+
+test("状态行：中途的正文也不上状态行，跑命令时仍是“正在运行 命令”", () => {
+  const thread = newThread();
+  apply(thread, userEcho("u1", "看看吧"));
+  apply(thread, narration("m1", "先打开副本。"));
+  apply(thread, assistantLine([{ type: "text", text: "导入成功了。\n\n接着看哪 4 个器件没导进来。" }], "m2"));
+  apply(thread, bash("t2", "python3 check.py"));
+  assert.equal(activityText(thread), "正在运行 python3 check.py");
+});
+
+const isPush = (line: string) => {
+  const event = JSON.parse(line);
+  return event.type === "assistant" && event.message.content.some((block: { name?: string }) => block.name === "PushNotification");
+};
+const reminders = (thread: Thread) => thread.items.flatMap((item) => (item.kind === "remind" ? [item.text] : []));
+
+test("提醒：Claude 调用 PushNotification 时单独显示一条提醒，不进工具行，会话进入“等你”", () => {
+  const thread = newThread();
+  replayUntil(thread, lines("push"), isPush);
+  assert.deepEqual(reminders(thread), ["Please resume the printer queue on the office PC."]);
+  assert.ok(!thread.items.some((item) => item.kind === "tool" && item.name === "PushNotification"));
+  assert.equal(needsYou(thread), true);
+  assert.equal(activityText(thread), "等你操作：Please resume the printer queue on the office PC.");
+});
+
+test("提醒：工具回的“没推送到手机”不显示；一轮结束后提醒还在，但不再等你", () => {
+  const thread = newThread();
+  for (const line of lines("push")) apply(thread, line);
+  assert.deepEqual(reminders(thread), ["Please resume the printer queue on the office PC."]);
+  assert.ok(!JSON.stringify(thread.items).includes("Mobile push not sent"));
+  assert.equal(needsYou(thread), false);
+});
+
+const push = (id: string, message: string) => assistantLine([{ type: "tool_use", id, name: "PushNotification", input: { message } }], `m-${id}`);
+
+test("提醒：Claude 等结果期间一直“等你”，它接着说了新的话、你发了消息、或这一轮结束就不再等", () => {
+  const said = newThread();
+  apply(said, userEcho("u1", "看看吧"));
+  apply(said, push("p1", "请在公司电脑上点“应用修改”"));
+  apply(said, toolDone("p1", "Mobile push not sent (Remote Control inactive)."));
+  apply(said, bash("t1", "timeout 330 wait-import"));
+  assert.equal(needsYou(said), true, "等结果的命令还在跑");
+  apply(said, toolDone("t1"));
+  apply(said, narration("m2", "导入成功了，接着核对焊点。"));
+  assert.equal(needsYou(said), false);
+
+  const wrote = newThread();
+  apply(wrote, push("p1", "请在公司电脑上点“应用修改”"));
+  apply(wrote, assistantLine([{ type: "text", text: "导入成功了。" }], "m3"));
+  assert.equal(needsYou(wrote), false, "中途的正文也算说了新的话");
+
+  const replied = newThread();
+  apply(replied, push("p1", "请在公司电脑上点“应用修改”"));
+  apply(replied, userEcho("u2", "点好了"));
+  assert.equal(needsYou(replied), false);
+
+  const ended = newThread();
+  apply(ended, push("p1", "请在公司电脑上点“应用修改”"));
+  apply(ended, turnEnd());
+  assert.equal(needsYou(ended), false);
+});
+
+test("提醒：子任务里的 PushNotification 和别的子任务内容一样折进父调用", () => {
+  const thread = newThread();
+  apply(thread, JSON.stringify({ type: "assistant", parent_tool_use_id: "a1", message: { id: "s1", content: [{ type: "tool_use", id: "p9", name: "PushNotification", input: { message: "子任务的提醒" } }] } }));
+  assert.deepEqual(reminders(thread), []);
+  assert.equal(needsYou(thread), false);
+});
+
+test("状态行：Claude 报用时这类旁白不会出现在状态行（12-11 真实会话里状态行一直是这句）", () => {
+  const thread = newThread();
+  apply(thread, userEcho("u1", "继续"));
+  apply(thread, assistantLine([{ type: "text", text: "这一轮从约 03:25（UTC）开始，到现在约 1 小时 40 分，其中约 20 分钟在等部署那条命令执行。写方案正本的结果，先确认文件没被别人动过：" }], "m1"));
+  apply(thread, bash("t1", "git status --short"));
+  assert.equal(activityText(thread), "正在运行 git status --short");
+  apply(thread, toolDone("t1"));
+  apply(thread, narration("m2", "不写名字时，现在选的是今天 01:52 的结果。接下来我先统计这一轮实际耗时，再写方案结果和交接。"));
+  apply(thread, bash("t2", "date -u +%H:%M:%S"));
+  assert.equal(activityText(thread), "正在运行 date -u +%H:%M:%S");
+});
+
+test("状态行：一轮结束后为空，下一轮从“思考中”开始", () => {
+  const thread = newThread();
+  apply(thread, userEcho("u1", "看看吧"));
+  apply(thread, narration("m1", "先打开副本。"));
+  apply(thread, turnEnd());
+  assert.equal(activityText(thread), "");
+  apply(thread, userEcho("u2", "再看看"));
+  assert.equal(activityText(thread), "思考中");
 });

@@ -2,20 +2,21 @@ use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 
-use cchub_protocol::EventClass;
+use cchub_client::Alert;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
-use crate::{notification_body, Hub};
+use crate::Hub;
 
 const MAIN: &str = "main";
 /// 只在回环上占用，用来保证单实例；连接它等于请求已有实例打开窗口。
 const INSTANCE_ADDR: &str = "127.0.0.1:47878";
 
-pub(crate) fn notify(app: &AppHandle, class: EventClass) {
+/// 标题是会话名，正文是要你做的事（见 `cchub_client::Alert`）。
+pub(crate) fn notify(app: &AppHandle, alert: &Alert) {
     // 窗口在前台时界面上已经能看到，不再打扰。
     let focused = app
         .get_webview_window(MAIN)
@@ -27,8 +28,8 @@ pub(crate) fn notify(app: &AppHandle, class: EventClass) {
     let _ = app
         .notification()
         .builder()
-        .title("CcHub")
-        .body(notification_body(class))
+        .title(&alert.title)
+        .body(&alert.body)
         .show();
 }
 

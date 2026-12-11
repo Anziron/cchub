@@ -3,8 +3,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cchub_client::{Cache, HubClient, Notifier};
-use cchub_protocol::{ClientMsg, ConnectionState, EventClass, UiEvent};
+use cchub_client::{Alert, Cache, HubClient, Notifier};
+use cchub_protocol::{ClientMsg, ConnectionState, UiEvent};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -187,9 +187,9 @@ impl Notifications {
         }
     }
 
-    fn observe(&self, session: &str, seq: u64, class: EventClass) -> bool {
+    fn observe(&self, session: &str, seq: u64) -> bool {
         let mut notifier = lock(&self.notifier);
-        if !notifier.observe(session, seq, class) {
+        if !notifier.observe(session, seq) {
             return false;
         }
         if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&*notifier)) {
@@ -199,13 +199,6 @@ impl Notifications {
             let _ = std::fs::write(path, text);
         }
         true
-    }
-}
-
-fn notification_body(class: EventClass) -> &'static str {
-    match class {
-        EventClass::Question => "有个问题等你决定",
-        _ => "有个操作等你批准",
     }
 }
 
@@ -221,17 +214,17 @@ fn hub_connect(app: AppHandle, hub: State<'_, Hub>, url: String) -> ConnectionSt
     #[cfg(desktop)]
     let handle = app.clone();
     let state = hub.state.clone();
-    // 提醒哪些事件由连接逻辑决定（历史里已经处理过的审批不提醒），这里只按水位去重后弹通知。
+    // 提醒哪些事件、写什么由连接逻辑决定（历史里已经处理过的审批不提醒），这里只按水位去重后弹通知。
     let on_attention = {
         let notifications = Notifications::load(&app);
         #[cfg(desktop)]
         let handle = app.clone();
-        move |session: &str, seq: u64, class: EventClass| {
-            if notifications.observe(session, seq, class) {
+        move |session: &str, alert: &Alert| {
+            if notifications.observe(session, alert.seq) {
                 #[cfg(desktop)]
-                desktop::notify(&handle, class);
+                desktop::notify(&handle, alert);
                 #[cfg(mobile)]
-                mobile::notify(session, class);
+                mobile::notify(session, alert);
             }
         }
     };

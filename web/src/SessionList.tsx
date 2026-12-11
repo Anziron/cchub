@@ -1,8 +1,8 @@
 import { Fragment, memo, useEffect, useState } from "react";
 import { pageVisible } from "./platform.ts";
-import { askHint, Dropdown, MenuItem, Meter, quotaPercent, rowState, sessionStatus, SessionMenu, STATE_ORDER, StateIcon } from "./Common.tsx";
+import { Dropdown, MenuItem, Meter, quotaPercent, rowState, sessionStatus, SessionMenu, STATE_ORDER, StateIcon, waitHint } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
-import { firstAsk, isWaiting } from "./model.ts";
+import { needsYou } from "./model.ts";
 import { deviceColorMap, deviceColorVars } from "./deviceColors.ts";
 import { DEVICE_STATE, deviceList, deviceOf, groupByDate, deviceRecent, groupDevices, orderProjects, saveOrder, SERVER_GROUP, type DeviceEntry } from "./sidebar.ts";
 import { describeCwd } from "./paths.ts";
@@ -37,17 +37,17 @@ function useStored<T extends string>(key: string, fallback: T, allowed: readonly
  * 用它判断要不要重画：任何事件都会让侧栏重渲染，没变的行跳过。
  */
 function rowDigest(store: Store, session: Session): string {
-  const waiting = isWaiting(session.thread);
-  return [session.title, rowState(session), sessionStatus(session), waiting ? askHint(firstAsk(session.thread)) : "", store.selected === session.id, session.running].join("\n");
+  const waiting = needsYou(session.thread);
+  return [session.title, rowState(session), sessionStatus(session), waiting ? waitHint(session.thread) : "", store.selected === session.id, session.running].join("\n");
 }
 
 function SessionRow(props: { store: Store; session: Session; project?: string }) {
   return <SessionRowView {...props} digest={rowDigest(props.store, props.session)} />;
 }
 
-/** 会话行只有一行：状态和标题。等你决定的会话多一行提示，这是不能漏看的。 */
+/** 会话行只有一行：状态和标题。等你的会话（卡片没回答、Claude 发了提醒）多一行提示，这是不能漏看的。 */
 const SessionRowView = memo(function SessionRowView({ store, session, project }: { store: Store; session: Session; project?: string; digest: string }) {
-  const waiting = isWaiting(session.thread);
+  const waiting = needsYou(session.thread);
   const current = store.selected === session.id;
   const status = sessionStatus(session);
   return (
@@ -56,7 +56,7 @@ const SessionRowView = memo(function SessionRowView({ store, session, project }:
         <StateIcon state={rowState(session)} />
         <span className="name">
           <span className="title">{session.title}{project ? <em>{project}</em> : null}</span>
-          {waiting ? <small>{askHint(firstAsk(session.thread))}</small> : null}
+          {waiting ? <small>{waitHint(session.thread)}</small> : null}
         </span>
       </button>
       <Dropdown className="row-more" fixed label={`${session.title} 的操作`} button={<Icon name="more" size={14} />}>
@@ -92,7 +92,7 @@ function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject
 }) {
   const [showAll, setShowAll] = useState(false);
   // 收起时整组藏起来，组标题右侧显示组里最要紧的状态，等你决定的不会被漏掉。
-  const shown = collapsed ? [] : sessions.filter((s, i) => showAll || i < VISIBLE_SESSIONS || s.id === store.selected || isWaiting(s.thread));
+  const shown = collapsed ? [] : sessions.filter((s, i) => showAll || i < VISIBLE_SESSIONS || s.id === store.selected || needsYou(s.thread));
   const hidden = collapsed ? 0 : sessions.length - shown.length;
   const state = collapsed ? STATE_ORDER.find((value) => value && sessions.some((s) => rowState(s) === value)) : undefined;
   return (
@@ -279,7 +279,7 @@ export function SessionsPane({ store }: { store: Store }) {
   };
   const all = [...store.sessions.values()].filter((s) => !s.archived);
   const devices = deviceList(store.devices, all);
-  const sessions = all.filter((s) => (filter === "all" || (filter === "wait" ? isWaiting(s.thread) : s.running)) && (!device || deviceOf(s.cwd) === device));
+  const sessions = all.filter((s) => (filter === "all" || (filter === "wait" ? needsYou(s.thread) : s.running)) && (!device || deviceOf(s.cwd) === device));
   // 只有两层：项目 → 会话。“全部设备”时同一设备的项目排在一起，设备之间一条带设备名的彩色分隔线；选了某台设备就不画。
   const [order, setOrderState] = useState<string[]>(() => {
     try {
@@ -339,7 +339,7 @@ export function SessionsPane({ store }: { store: Store }) {
             <>
               <div className="menu-title">显示</div>
               <MenuItem label="全部会话" checked={filter === "all"} onClick={() => { setFilter("all"); close(); }} />
-              <MenuItem label="等你决定" hint={String(all.filter((s) => isWaiting(s.thread)).length)} checked={filter === "wait"} onClick={() => { setFilter("wait"); close(); }} />
+              <MenuItem label="等你决定" hint={String(all.filter((s) => needsYou(s.thread)).length)} checked={filter === "wait"} onClick={() => { setFilter("wait"); close(); }} />
               <MenuItem label="运行中" hint={String(all.filter((s) => s.running).length)} checked={filter === "running"} onClick={() => { setFilter("running"); close(); }} />
               <div className="menu-sep" />
               <div className="menu-title">分组</div>
