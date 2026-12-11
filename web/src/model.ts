@@ -119,7 +119,7 @@ export interface Thread {
   phase: Phase;
   /** 正在运行的工具，用于状态行。 */
   activeTool?: string;
-  /** 这一轮最新说的话（进度更新，或正文的第一行），运行中代替“思考中 / 正在运行 …”显示在状态行；一轮开始、结束时清空。 */
+  /** 这一轮最新说的话里“正在做什么”那一句（进度更新或中途正文的最后一句，见 `statusLine`），运行中代替“思考中 / 正在运行 …”显示在状态行；一轮开始、结束时清空。 */
   progress?: string;
   /** Claude 最近一次 `PushNotification` 的原话，还在等你时有值：它接着说了新的话、你发了消息、一轮结束或进程结束就清空。 */
   reminder?: string;
@@ -667,10 +667,26 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
   thread.turnUsage = newTurnUsage();
 }
 
-/** 状态行只放一行：正文取第一个非空行，去掉 Markdown 的标题、引用、列表符号和加粗。 */
-function firstLine(text: string): string {
-  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-  return line.replace(/^(#+|>|[-*+]|\d+\.)\s+/, "").replaceAll("**", "");
+/**
+ * 状态行放一句“正在做什么”。中途的正文和进度更新大多是“上一步的结果（或用时这类旁白）。接下来做什么：”，
+ * 第一句常不是正在做的事（12-11 状态行曾一直显示“这一轮从约 03:25 开始…”），所以取最后一句。
+ * 跳过代码块、列表和表格行；只按句号、问号、感叹号断句，分号前后常是同一件事。
+ */
+function statusLine(text: string): string {
+  const lines: string[] = [];
+  let fenced = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("```")) fenced = !fenced;
+    else if (!fenced && line) lines.push(line);
+  }
+  const prose = lines.filter((line) => !/^([-*+]\s|\d+\.\s|\|)/.test(line));
+  const last = (prose[prose.length - 1] ?? lines[lines.length - 1] ?? "").replace(/^(#+|>)\s*/, "").replaceAll("**", "").replaceAll("`", "");
+  const sentences = last.split(/(?<=[。！？!?])|(?<=\.)\s+/).map((s) => s.trim()).filter(Boolean);
+  let sentence = sentences[sentences.length - 1] ?? last;
+  // 太短（如“好。”）的接上前一句。
+  if (sentence.length < 6 && sentences.length > 1) sentence = sentences[sentences.length - 2] + sentence;
+  return sentence.replace(/[：:。.\s]+$/, "");
 }
 
 /** 本地命令（`/context`、`/compact` 等）的输出是 CLI 合成的回复，不是模型说的。 */
@@ -732,8 +748,9 @@ function onAssistant(thread: Thread, event: Json): void {
       } else {
         thread.items.push({ kind: "text", id: `${message.id}:f${thread.items.length}`, text: block.text, live: false });
       }
-      if (message.model !== SYNTHETIC_MODEL && firstLine(String(block.text ?? ""))) {
-        thread.progress = firstLine(String(block.text));
+      const said = message.model === SYNTHETIC_MODEL ? "" : statusLine(String(block.text ?? ""));
+      if (said) {
+        thread.progress = said;
         thread.reminder = undefined;
       }
       thread.phase = "replying";
@@ -742,7 +759,7 @@ function onAssistant(thread: Thread, event: Json): void {
       if (block.thinking && isProgress(event, index)) {
         const text = String(block.thinking).trim();
         thread.items.push({ kind: "progress", id: `${message.id}:p${thread.items.length}`, text });
-        thread.progress = text;
+        thread.progress = statusLine(text) || text;
         thread.reminder = undefined;
       } else if (block.thinking) {
         thread.items.push({ kind: "thinking", id: `${message.id}:t${thread.items.length}`, text: block.thinking });
