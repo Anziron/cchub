@@ -137,7 +137,7 @@ const narration = (id: string, text: string) =>
   JSON.stringify({ type: "assistant", narration_block_indexes: [0], thinking_display: "updates", message: { id, model: "claude-opus-5-5", content: [{ type: "thinking", thinking: text, signature: "" }] } });
 
 /**
- * `?s=progress`：上一轮做完（进度更新浅色留在工具上方，结论正常字号），这一轮 Claude 发了提醒、正在等你在别的电脑上点确认框：
+ * `?s=progress`：上一轮做完（进度更新折成“进展”，结论照常显示），这一轮 Claude 发了提醒、正在等你在别的电脑上点确认框：
  * 对话里一条醒目提醒，侧栏“等你” + 提醒原话，状态行“等你操作：…”。
  */
 const progressLines = [

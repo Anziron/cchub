@@ -750,10 +750,6 @@ a.link:hover { text-decoration-thickness: 2px; }
 .show-earlier:hover { background: var(--hover); color: var(--text); }
 .turn { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .turn i { width: 5px; height: 5px; border-radius: 1px; background: var(--accent); opacity: .75; transform: rotate(45deg); }
-/* 进度更新：工具调用之间写给你的话。浅一号、小一号，紧贴下面那组工具；结论用正常字号，自然突出。 */
-.progress-note { margin: 10px 0 2px; }
-.progress-note .reply { margin: 0; color: var(--text-2); font-size: calc(var(--reply-size) - 1px); line-height: 1.7; }
-.progress-note .reply p { margin-bottom: 6px; }
 /* Claude 的提醒（要你动手）：和卡片一样不折叠、不能漏看。 */
 .remind-note { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13.5px; line-height: 1.6; }
 .remind-note > svg { flex: none; margin-top: 3px; color: var(--accent); }

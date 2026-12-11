@@ -77,7 +77,7 @@ export type Item =
   | { kind: "user"; id: string; text: string; images?: MessageImage[]; state?: UserState; error?: string; seq?: number }
   | { kind: "text"; id: string; text: string; live: boolean }
   | { kind: "thinking"; id: string; text: string }
-  /** 进度更新：工具调用之间写给用户的一两句话（服务器改写的摘要），直接显示，不当思考折叠。见 [`isProgress`]。 */
+  /** 进度更新：工具调用之间写给用户的一两句话（服务器改写的摘要），不是推理；界面折成一行“进展”（12-11 试过直接显示，长任务一轮多出十几段，用户嫌冗余）。见 [`isProgress`]。 */
   | { kind: "progress"; id: string; text: string }
   /** Claude 用 CLI 自带的 `PushNotification` 叫你（要你动手、它在等）：醒目显示，客户端另弹系统通知。`id` 是工具调用 ID。 */
   | { kind: "remind"; id: string; text: string }
@@ -119,8 +119,6 @@ export interface Thread {
   phase: Phase;
   /** 正在运行的工具，用于状态行。 */
   activeTool?: string;
-  /** 这一轮最新说的话里“正在做什么”那一句（进度更新或中途正文的最后一句，见 `statusLine`），运行中代替“思考中 / 正在运行 …”显示在状态行；一轮开始、结束时清空。 */
-  progress?: string;
   /** Claude 最近一次 `PushNotification` 的原话，还在等你时有值：它接着说了新的话、你发了消息、一轮结束或进程结束就清空。 */
   reminder?: string;
   turnStartedAt?: number;
@@ -200,15 +198,15 @@ export function firstAsk(thread: Thread): Ask | undefined {
 }
 
 /**
- * 运行中在做什么（状态行、侧栏悬停、标题栏共用的那一句里，审批和发送状态以外的部分）：这一轮说过话就显示最新那句，
- * 没说过按阶段显示“思考中 / 正在运行 …”；正在出正文时是“正在回复”；空闲时为空。
+ * 运行中在做什么（状态行、侧栏悬停、标题栏共用的那一句里，审批和发送状态以外的部分），按事件显示：
+ * “思考中 / 正在回复 / 正在运行 …”，Claude 发了提醒、在等你时是“等你操作：…”；空闲时为空。
+ * 不从 Claude 说的话里挑句子：试过（12-11），第一句常是用时这类旁白，挑哪句都靠不住。
  */
 export function activityText(thread: Thread, cwd?: string): string {
   if (thread.reminder !== undefined) return `等你操作：${thread.reminder}`;
   if (thread.phase === "replying") return "正在回复";
-  if (thread.phase !== "thinking" && thread.phase !== "tool") return "";
-  if (thread.progress) return thread.progress;
   if (thread.phase === "thinking") return "思考中";
+  if (thread.phase !== "tool") return "";
   const tool = thread.items.find((item) => item.kind === "tool" && item.id === thread.activeTool);
   if (tool?.kind !== "tool") return "正在执行";
   const { verb, target } = describeTool(tool, cwd);
@@ -660,33 +658,10 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
   }
   thread.phase = "thinking";
   thread.activeTool = undefined;
-  thread.progress = undefined;
   thread.reminder = undefined;
   const at = Date.parse(event.timestamp ?? "");
   thread.turnStartedAt = Number.isNaN(at) ? Date.now() : at;
   thread.turnUsage = newTurnUsage();
-}
-
-/**
- * 状态行放一句“正在做什么”。中途的正文和进度更新大多是“上一步的结果（或用时这类旁白）。接下来做什么：”，
- * 第一句常不是正在做的事（12-11 状态行曾一直显示“这一轮从约 03:25 开始…”），所以取最后一句。
- * 跳过代码块、列表和表格行；只按句号、问号、感叹号断句，分号前后常是同一件事。
- */
-function statusLine(text: string): string {
-  const lines: string[] = [];
-  let fenced = false;
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (line.startsWith("```")) fenced = !fenced;
-    else if (!fenced && line) lines.push(line);
-  }
-  const prose = lines.filter((line) => !/^([-*+]\s|\d+\.\s|\|)/.test(line));
-  const last = (prose[prose.length - 1] ?? lines[lines.length - 1] ?? "").replace(/^(#+|>)\s*/, "").replaceAll("**", "").replaceAll("`", "");
-  const sentences = last.split(/(?<=[。！？!?])|(?<=\.)\s+/).map((s) => s.trim()).filter(Boolean);
-  let sentence = sentences[sentences.length - 1] ?? last;
-  // 太短（如“好。”）的接上前一句。
-  if (sentence.length < 6 && sentences.length > 1) sentence = sentences[sentences.length - 2] + sentence;
-  return sentence.replace(/[：:。.\s]+$/, "");
 }
 
 /** 本地命令（`/context`、`/compact` 等）的输出是 CLI 合成的回复，不是模型说的。 */
@@ -748,18 +723,14 @@ function onAssistant(thread: Thread, event: Json): void {
       } else {
         thread.items.push({ kind: "text", id: `${message.id}:f${thread.items.length}`, text: block.text, live: false });
       }
-      const said = message.model === SYNTHETIC_MODEL ? "" : statusLine(String(block.text ?? ""));
-      if (said) {
-        thread.progress = said;
-        thread.reminder = undefined;
-      }
+      // Claude 接着说了话，就不再算在等你（本地命令的合成回复不算）。
+      if (message.model !== SYNTHETIC_MODEL && String(block.text ?? "").trim()) thread.reminder = undefined;
       thread.phase = "replying";
     } else if (block.type === "thinking") {
       // CLI 常发内容为空的思考块，没有东西可看，“思考中”由状态行显示。
       if (block.thinking && isProgress(event, index)) {
         const text = String(block.thinking).trim();
         thread.items.push({ kind: "progress", id: `${message.id}:p${thread.items.length}`, text });
-        thread.progress = statusLine(text) || text;
         thread.reminder = undefined;
       } else if (block.thinking) {
         thread.items.push({ kind: "thinking", id: `${message.id}:t${thread.items.length}`, text: block.thinking });
@@ -832,7 +803,6 @@ function onResult(thread: Thread, event: Json): void {
   if (thread.context && max) thread.context.max = max;
   thread.phase = "idle";
   thread.activeTool = undefined;
-  thread.progress = undefined;
   thread.reminder = undefined;
   thread.lastTurn = {
     durationMs: event.duration_ms,
@@ -1039,7 +1009,6 @@ export function onProcessExit(thread: Thread): void {
   clearAsks(thread);
   thread.phase = "idle";
   thread.activeTool = undefined;
-  thread.progress = undefined;
   thread.reminder = undefined;
   thread.interruptAt = undefined;
   for (const task of thread.tasks.values()) {

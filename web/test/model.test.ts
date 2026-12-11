@@ -982,21 +982,22 @@ const bash = (id: string, command: string) => assistantLine([{ type: "tool_use",
 const toolDone = (id: string, content = "ok") => JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
 const turnEnd = (durationMs = 1000) => JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: durationMs, result: "完成" });
 
-test("状态行：运行中显示这一轮最新的进度更新，跑工具时也不换成命令原文", () => {
+test("状态行：按事件显示（思考中 / 正在运行 命令），不用 Claude 说的话（12-11 用户定）", () => {
   const thread = newThread();
   apply(thread, userEcho("u1", "看看吧"));
   apply(thread, narration("m1", "请您直接点击“应用修改”，我在等结果。"));
-  apply(thread, bash("t1", "timeout 330 pcrun \"& 'D:\\lceda-pro\\lceda-pro.exe' invoke\""));
-  assert.equal(activityText(thread), "请您直接点击“应用修改”，我在等结果");
+  assert.equal(activityText(thread), "思考中");
+  apply(thread, bash("t1", "timeout 330 pcrun \"& 'D:\\eda\\eda.exe' invoke\""));
+  assert.equal(activityText(thread), "正在运行 timeout 330 pcrun \"& 'D:\\eda\\eda.exe' invoke\"");
 });
 
-test("状态行：这一轮中途的正文也算最新说的话", () => {
+test("状态行：中途的正文也不上状态行，跑命令时仍是“正在运行 命令”", () => {
   const thread = newThread();
   apply(thread, userEcho("u1", "看看吧"));
   apply(thread, narration("m1", "先打开副本。"));
   apply(thread, assistantLine([{ type: "text", text: "导入成功了。\n\n接着看哪 4 个器件没导进来。" }], "m2"));
   apply(thread, bash("t2", "python3 check.py"));
-  assert.equal(activityText(thread), "接着看哪 4 个器件没导进来");
+  assert.equal(activityText(thread), "正在运行 python3 check.py");
 });
 
 const isPush = (line: string) => {
@@ -1035,6 +1036,11 @@ test("提醒：Claude 等结果期间一直“等你”，它接着说了新的�
   apply(said, narration("m2", "导入成功了，接着核对焊点。"));
   assert.equal(needsYou(said), false);
 
+  const wrote = newThread();
+  apply(wrote, push("p1", "请在公司电脑上点“应用修改”"));
+  apply(wrote, assistantLine([{ type: "text", text: "导入成功了。" }], "m3"));
+  assert.equal(needsYou(wrote), false, "中途的正文也算说了新的话");
+
   const replied = newThread();
   apply(replied, push("p1", "请在公司电脑上点“应用修改”"));
   apply(replied, userEcho("u2", "点好了"));
@@ -1053,31 +1059,19 @@ test("提醒：子任务里的 PushNotification 和别的子任务内容一样�
   assert.equal(needsYou(thread), false);
 });
 
-test("状态行：中途的话先报结果或用时、后面才说接下来做什么时，显示后面那句（12-11 真实会话）", () => {
+test("状态行：Claude 报用时这类旁白不会出现在状态行（12-11 真实会话里状态行一直是这句）", () => {
   const thread = newThread();
   apply(thread, userEcho("u1", "继续"));
   apply(thread, assistantLine([{ type: "text", text: "这一轮从约 03:25（UTC）开始，到现在约 1 小时 40 分，其中约 20 分钟在等部署那条命令执行。写方案正本的结果，先确认文件没被别人动过：" }], "m1"));
-  apply(thread, bash("t1", "cd /root/designs/cchub && git status --short"));
-  assert.equal(activityText(thread), "写方案正本的结果，先确认文件没被别人动过");
+  apply(thread, bash("t1", "git status --short"));
+  assert.equal(activityText(thread), "正在运行 git status --short");
   apply(thread, toolDone("t1"));
-  apply(thread, narration("m2", "`show` 不写名字时，现在选的是今天 01:52 的深挖结果，不再用 `daily_auto`。接下来我先统计这一轮实际耗时，再写方案结果和交接。"));
+  apply(thread, narration("m2", "不写名字时，现在选的是今天 01:52 的结果。接下来我先统计这一轮实际耗时，再写方案结果和交接。"));
   apply(thread, bash("t2", "date -u +%H:%M:%S"));
-  assert.equal(activityText(thread), "接下来我先统计这一轮实际耗时，再写方案结果和交接");
+  assert.equal(activityText(thread), "正在运行 date -u +%H:%M:%S");
 });
 
-test("状态行：分号前后是同一件事，不拆开；结尾的列表和代码块不算“接下来做什么”", () => {
-  const thread = newThread();
-  apply(thread, userEcho("u1", "合并吧"));
-  apply(thread, assistantLine([{ type: "text", text: "先批准并合并 #35，然后我自己补优化：修悬停时图标跳动；设备只有一个项目时不显示「最近对话」。" }], "m1"));
-  apply(thread, bash("t1", "gh pr merge 35"));
-  assert.equal(activityText(thread), "先批准并合并 #35，然后我自己补优化：修悬停时图标跳动；设备只有一个项目时不显示「最近对话」");
-  apply(thread, toolDone("t1"));
-  apply(thread, assistantLine([{ type: "text", text: "两处都改好了。接着跑检查：\n\n- `cc-check`\n- `scroll-check`\n\n```\ncc-check web\n```" }], "m2"));
-  apply(thread, bash("t2", "cc-check web"));
-  assert.equal(activityText(thread), "接着跑检查");
-});
-
-test("状态行：一轮结束后不再显示这一轮的话，下一轮从“思考中”开始", () => {
+test("状态行：一轮结束后为空，下一轮从“思考中”开始", () => {
   const thread = newThread();
   apply(thread, userEcho("u1", "看看吧"));
   apply(thread, narration("m1", "先打开副本。"));

@@ -222,9 +222,12 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
   }
 });
 
-/** 进度更新：工具调用之间写给你的话，浅一号、小一号，排在它引出的那组工具上方，不折叠。 */
+/**
+ * 进度更新：工具调用之间写给你的话（查到了什么、接下来做什么），折成一行“进展”，点开看全文。
+ * 不叫“思考过程”：里面不是推理。12-11 试过直接显示，长任务一轮多出十几段，用户嫌冗余；要你动手的话靠 Claude 的提醒。
+ */
 function ProgressNote({ text }: { text: string }) {
-  return <div className="progress-note"><Markdown text={text} /></div>;
+  return <Step icon="think" label="进展"><div className="body"><Markdown text={text} /></div></Step>;
 }
 
 /** Claude 的提醒（`PushNotification`）：要你动手、它在等，醒目显示；系统通知由客户端另发。 */
