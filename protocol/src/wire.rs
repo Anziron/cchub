@@ -42,6 +42,10 @@ pub enum ClientMsg {
         /// 启动时用的模型，拼成 `--model`。进程已在运行时忽略（要用 `set_model`）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fork: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     /// 列出服务器上的会话。
     List,
@@ -125,6 +129,8 @@ pub struct SessionInfo {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub active: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// 服务器负载，回复 `HostLoad`。CPU 是距上一次统计的平均使用率，用千分比：整台机器所有核合计 1000。
@@ -423,6 +429,21 @@ pub fn client_version(query: Option<&str>) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_start_defaults_to_an_independent_session() {
+        let old = serde_json::json!({"type": "start", "session": "s1"});
+        let start: ClientMsg = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(
+            start,
+            ClientMsg::Start {
+                fork: false,
+                parent: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(start).unwrap(), old);
+    }
 
     #[test]
     fn version_query_round_trips() {

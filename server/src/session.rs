@@ -75,6 +75,38 @@ impl Sessions {
         fs::write(self.dir(session).join("cwd"), cwd.as_os_str().as_bytes())
     }
 
+    pub fn parent(&self, session: &str) -> Option<String> {
+        fs::read_to_string(self.dir(session).join("parent")).ok()
+    }
+
+    pub fn set_parent(&self, session: &str, parent: &str) -> io::Result<()> {
+        // 重连或另一台设备再发 Start 时，保留第一次分叉的归属。
+        match File::create_new(self.dir(session).join("parent")) {
+            Ok(mut file) => file.write_all(parent.as_bytes()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn prepare_start(
+        &self,
+        session: &str,
+        title: Option<&str>,
+        parent: Option<&str>,
+    ) -> io::Result<()> {
+        if parent.is_some_and(|id| !valid_id(id)) {
+            return Err(io::Error::other("主对话 ID 不合法"));
+        }
+        self.prepare(session)?;
+        if let Some(parent) = parent {
+            self.set_parent(session, parent)?;
+        }
+        if let Some(title) = title {
+            self.set_title(session, title)?;
+        }
+        self.set_archived(session, false)
+    }
+
     /// 关闭标记是会话目录里的空文件，手机端和桌面端看到的一致。
     pub fn set_archived(&self, session: &str, archived: bool) -> io::Result<()> {
         let path = self.dir(session).join("archived");
@@ -129,6 +161,7 @@ impl Sessions {
                 let active =
                     mtime_secs(&dir.join("active")).or_else(|| mtime_secs(&dir.join("cwd")));
                 SessionInfo {
+                    parent: self.parent(&id),
                     title: fs::read_to_string(dir.join("title")).ok(),
                     cwd: fs::read_to_string(dir.join("cwd")).ok(),
                     running: is_running(&id, &dir),
@@ -440,6 +473,17 @@ mod tests {
         assert_eq!(list[0].title.as_deref(), Some("修登录"));
         assert_eq!(list[0].cwd.as_deref(), Some("/work"));
         assert!(list[0].running);
+        assert_eq!(list[0].parent, None);
+        let error = sessions
+            .prepare_start("bad", None, Some("../a"))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "主对话 ID 不合法");
+        assert!(!sessions.dir("bad").exists());
+        sessions.set_parent("a", "main").unwrap();
+        sessions.set_parent("a", "other").unwrap();
+        assert_eq!(sessions.parent("a").as_deref(), Some("main"));
+        let list = sessions.list(|_, _| false);
+        assert_eq!(list[0].parent.as_deref(), Some("main"));
         fs::remove_dir_all(&root).unwrap();
     }
 

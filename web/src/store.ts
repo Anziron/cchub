@@ -3,7 +3,7 @@ import type { SessionInfo } from "./generated/SessionInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
-import { sortKey } from "./sidebar.ts";
+import { isMainSession, sortKey } from "./sidebar.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
@@ -59,6 +59,8 @@ import {
 
 export interface Session {
   id: string;
+  parent?: string;
+  forkedAt?: number;
   title: string;
   cwd?: string;
   running: boolean;
@@ -100,6 +102,7 @@ export interface BrowseState {
 export class Store {
   connection: ConnectionState | null = null;
   sessions = new Map<string, Session>();
+  private children = new Map<string, Set<Session>>();
   selected: string | null = null;
   memAvailableMb: number | null = null;
   error: string | null = null;
@@ -299,7 +302,28 @@ export class Store {
       };
       this.sessions.set(info.id, session);
     }
+    if (info.parent && !session.parent) {
+      session.parent = info.parent;
+      // active 和 updated 都会随续聊变化。新分叉把首条消息的时间保存在 ID 里，换设备仍能还原。
+      const stamp = /^side-(\d{13})-/.exec(info.id);
+      session.forkedAt = stamp ? Number(stamp[1]) / 1000 : info.active ?? info.updated ?? 0;
+      const siblings = this.children.get(info.parent) ?? new Set<Session>();
+      siblings.add(session);
+      this.children.set(info.parent, siblings);
+    }
     return session;
+  }
+
+  sideSession(parent: string): Session | undefined {
+    let latest: Session | undefined;
+    for (const side of this.children.get(parent) ?? []) {
+      if (!side.archived && (!latest || (side.forkedAt ?? 0) > (latest.forkedAt ?? 0))) latest = side;
+    }
+    return latest;
+  }
+
+  mainSessions(archived = false): Session[] {
+    return [...this.sessions.values()].filter((s) => isMainSession(s) && s.archived === archived);
   }
 
   /** 返回 `false` 表示这条事件没有改变界面要显示的东西。 */
@@ -629,14 +653,21 @@ export class Store {
     return withResume(session?.commands ?? this.commands);
   }
 
-  private attach(session: Session): void {
+  attach(session: Session): void {
     if (session.attached) return;
     session.attached = true;
+    // 首次打开已停止的分叉时，历史中的 init 可能还在路上，先等它再决定是否需要重新 fork。
+    if (session.parent && !session.running) session.syncing = true;
     void this.send({ type: "attach", session: session.id, after: 0 });
   }
 
   /** `fromHistory`：后退 / 前进触发的切换，不再记进历史。 */
   select(id: string | null, fromHistory = false): void {
+    const parent = id && this.sessions.get(id)?.parent;
+    if (parent) {
+      id = parent;
+      this.openPane("side");
+    }
     this.selected = id;
     if (!fromHistory) this.history.remember(id);
     this.showSettings = false;
@@ -827,8 +858,8 @@ export class Store {
       if (action.kind === "ignore") return;
       if (action.kind === "delivered") markDelivered(thread, id);
       else if (action.kind === "retry") {
-        this.resume(session);
-        this.deliverUser(session, id, line, true);
+        if (this.resume(session)) this.deliverUser(session, id, line, true);
+        else failUser(thread, id, this.error ?? undefined);
       } else {
         failUser(thread, id, action.reason);
         if (action.notice) this.error = action.notice;
@@ -838,18 +869,25 @@ export class Store {
   }
 
   /** 进程已回收：用记录的 ID 恢复，带上待定的模型、重发强度（`resumeChoice`）。 */
-  private resume(session: Session): void {
-    const choice = resumeChoice(this.takePending(session.id), session.thread.effort);
+  private resume(session: Session): boolean {
+    const parent = !session.thread.claudeSessionId && session.parent ? this.sessions.get(session.parent) : undefined;
+    if (session.parent && !session.thread.claudeSessionId && (session.syncing || !parent?.thread.claudeSessionId)) {
+      this.notify("对话记录还没同步好，请稍后再发一次");
+      return false;
+    }
+    const choice = resumeChoice(this.takePending(session.id), session.thread.effort ?? parent?.thread.effort);
     void this.send({
       type: "start",
       session: session.id,
-      resume: session.thread.claudeSessionId,
-      model: choice.model,
+      resume: session.thread.claudeSessionId ?? parent?.thread.claudeSessionId,
+      model: choice.model ?? (parent ? startModel(session.thread.model ?? parent.thread.model) : undefined),
+      ...(parent && { fork: true, parent: parent.id, cwd: parent.cwd ?? parent.thread.cwd }),
     });
     session.running = true;
     this.initialized.delete(session.id);
     this.requestInit(session);
     if (choice.effort) this.control(session, setEffortLine(choice.effort), "设置推理强度");
+    return true;
   }
 
   /** 进程不在时选的模型 / 强度存到本地，刷新、重启后照样显示，恢复进程时带上。 */
@@ -875,18 +913,33 @@ export class Store {
   }
 
   newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
-    const id = crypto.randomUUID();
+    this.startSession(text, cwd, model, effort, images);
+  }
+
+  forkSession(parent: Session, text: string, images: MessageImage[] = [], model = parent.thread.model, effort: string | null | undefined = parent.thread.effort): void {
+    if (!parent.thread.claudeSessionId || parent.archived || !isMainSession(parent)) return;
+    const existing = this.sideSession(parent.id);
+    if (existing) this.sendText(existing, text, images);
+    else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, parent);
+  }
+
+  private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
+    const now = Date.now();
+    const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
     const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
-    const session = this.session({ id, title, cwd, running: true, updated: null, active: Math.floor(Date.now() / 1000), archived: false });
+    const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });
     session.cwd = cwd;
     session.running = true;
     session.attached = true;
-    this.selected = id;
-    this.history.remember(id);
-    this.showDrawer = false;
+    if (!parent) {
+      this.selected = id;
+      this.history.remember(id);
+      this.showDrawer = false;
+    }
     // 第一条消息交给 hubd 在后台概括成标题（`/` 命令不概括），几秒后刷新列表拿到。
     const prompt = text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
-    void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model) });
+    const fork = parent && { resume: parent.thread.claudeSessionId, fork: true, parent: parent.id };
+    void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model), ...fork });
     if (prompt) for (const delay of TITLE_REFRESH_MS) setTimeout(() => this.refresh(), delay);
     void this.send({ type: "attach", session: id, after: 0 });
     this.requestInit(session);
@@ -906,7 +959,11 @@ export class Store {
       return;
     }
     // 进程已回收：先恢复，消息写进 FIFO 等它读。
-    if (!session.running) this.resume(session);
+    if (!session.running && !this.resume(session)) {
+      this.appendDraft(session.id, text);
+      this.restoreImages(session.id, images);
+      return;
+    }
     // `/model` 回复成功但不生效，要走控制消息。其他命令都原样交给 CLI。
     const model = images.length ? undefined : /^\/model\s+(\S+)\s*$/.exec(text)?.[1];
     if (model) {
@@ -1100,6 +1157,14 @@ export class Store {
   archive(session: Session): void {
     this.stopping = null;
     this.archiveAfterStop = false;
+    this.archiveOne(session);
+    for (const child of this.children.get(session.id) ?? []) {
+      if (!child.archived) this.archiveOne(child);
+    }
+    this.changed();
+  }
+
+  private archiveOne(session: Session): void {
     void this.send({ type: "archive", session: session.id, archived: true });
     if (session.running) {
       session.running = false;
@@ -1108,8 +1173,8 @@ export class Store {
       this.initialized.delete(session.id);
     }
     session.archived = true;
+    this.restoreQueue(session);
     if (this.selected === session.id) this.selected = null;
-    this.changed();
   }
 
   openResume(): void {
@@ -1132,7 +1197,7 @@ export class Store {
   }
 
   archivedSessions(): Session[] {
-    return [...this.sessions.values()].filter((s) => s.archived).sort((a, b) => sortKey(b) - sortKey(a));
+    return this.mainSessions(true).sort((a, b) => sortKey(b) - sortKey(a));
   }
 
   openPane(pane: PaneId): void {

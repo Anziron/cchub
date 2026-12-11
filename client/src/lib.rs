@@ -948,6 +948,7 @@ mod tests {
             updated: None,
             archived: false,
             active: None,
+            parent: None,
         };
         let list = Frame {
             session: None,

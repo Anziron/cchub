@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { recallImage, rememberImage } from "../src/imageCache.ts";
 import { ackReason, firstAsk, userState } from "../src/model.ts";
+import { sidebarStatusSource } from "../src/sidebar.ts";
 import { Store, type Session } from "../src/store.ts";
 
 const recording = (name: string) => readFileSync(new URL(`../../testdata/recordings/${name}/stream.jsonl`, import.meta.url), "utf8").trim().split("\n");
@@ -282,6 +283,81 @@ test("打开会话时重放的历史额度不盖掉实时额度；之后的实�
 });
 
 // ---- 新会话 ----
+
+test("会话栏、最近和归档筛掉侧边对话；窗格只取本主对话最新的未归档分叉", () => {
+  const { store, hub } = setup();
+  const sessions = [
+    sessionInfo("s2", false, { archived: true }),
+    sessionInfo("new", false, { parent: "s1", active: 200 }),
+    sessionInfo("old", true, { parent: "s1", active: 100 }),
+    sessionInfo("closed", false, { parent: "s1", active: 300, archived: true }),
+    sessionInfo("other", false, { parent: "s2", active: 400 }),
+  ];
+  hub.emit({ type: "sessions", sessions });
+  assert.deepEqual(store.mainSessions().map((s) => s.id), ["s1"]);
+  assert.deepEqual(store.archivedSessions().map((s) => s.id), ["s2"]);
+  assert.equal(store.sideSession("s1")?.id, "new");
+  assert.equal(store.sideSession("s2")?.id, "other");
+  assert.equal(store.sideSession("missing"), undefined);
+  hub.emit({ type: "sessions", sessions: [sessionInfo("old", true, { parent: "s1", active: 500 })] });
+  assert.equal(store.sideSession("s1")?.id, "new", "旧分叉续聊不会改变创建时间");
+});
+
+test("侧边等待审批时在主会话行加前缀，主会话自己的审批优先", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("side", true, { parent: "s1" })] });
+  const side = store.sideSession("s1")!;
+  const request = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
+  hub.emit(event(side.id, 1, request));
+  const source = sidebarStatusSource(session, side);
+  assert.equal(source.prefix, "侧边：");
+  assert.equal(firstAsk(source.session.thread)?.kind, "approval");
+  hub.emit(event(session.id, 1, request));
+  assert.deepEqual(sidebarStatusSource(session, side), { session, prefix: "" });
+});
+
+test("侧边首发继承目录、模型和强度；拿到自己的 Claude ID 之前重试分叉，之后普通续聊", () => {
+  const { store, hub, session } = setup(true, false);
+  store.select(session.id);
+  store.forkSession(session, "还不能分叉");
+  assert.equal(hub.of("start").length, 0);
+  hub.emit(event(session.id, 0, INIT));
+  session.thread.model = "sonnet";
+  session.thread.effort = "high";
+  store.forkSession(session, "侧边问题");
+  const side = store.sideSession(session.id)!;
+  assert.notEqual(side.id, session.id);
+  assert.equal(store.selected, session.id);
+  const fork = { type: "start", session: side.id, cwd: "/work", parent: session.id, fork: true, resume: session.thread.claudeSessionId, model: "sonnet" };
+  assert.deepEqual(hub.of("start"), [{ ...fork, title: "侧边问题", prompt: "侧边问题" }]);
+  assert.equal(hub.users()[0].session, side.id);
+  assert.equal(hub.controls("apply_flag_settings")[0].body.request.settings.effortLevel, "high");
+  hub.ack(hub.users()[0], "not_running");
+  assert.deepEqual(hub.of("start")[1], fork);
+  hub.emit({ type: "status", session: side.id, running: false });
+  store.sendText(side, "再问一次");
+  assert.deepEqual(hub.of("start")[2], fork);
+  hub.emit(event(side.id, 1, JSON.stringify({ type: "system", subtype: "init", session_id: "own-claude" })));
+  hub.emit({ type: "status", session: side.id, running: false });
+  store.sendText(side, "接着聊");
+  assert.deepEqual(hub.of("start")[3], { type: "start", session: side.id, resume: "own-claude", model: undefined });
+});
+
+test("归档主会话同时关闭其所有未归档侧边，恢复时只恢复主会话", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [
+    sessionInfo("a", true, { parent: session.id }), sessionInfo("b", false, { parent: session.id }),
+    sessionInfo("c", false, { parent: session.id, archived: true }), sessionInfo("d", true, { parent: "other" }),
+  ] });
+  store.archive(session);
+  assert.deepEqual(hub.of("archive").map((m) => [m.session, m.archived]), [["s1", true], ["a", true], ["b", true]]);
+  assert.equal(store.sessions.get("a")!.running, false);
+  assert.equal(store.sideSession("s1"), undefined);
+  assert.equal(store.sideSession("other")?.id, "d");
+  store.unarchive(session);
+  assert.deepEqual(hub.of("archive").slice(3), [{ type: "archive", session: "s1", archived: false }]);
+  assert.equal(store.sideSession("s1"), undefined);
+});
 
 test("新会话：启动、订阅、问模型、设强度、发第一条消息，几秒后刷新列表拿标题", () => {
   const hub = fakeHub();

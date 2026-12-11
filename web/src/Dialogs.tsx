@@ -106,7 +106,7 @@ export function WorkspaceDialog({ store }: { store: Store }) {
   const [manual, setManual] = useState("");
   const recent = store.recentWorkspaces();
   // 设备列表带在线状态和项目数（原来的设备弹窗并进这里）。
-  const states = new Map(deviceList(store.devices, [...store.sessions.values()].filter((s) => !s.archived)).map((d) => [d.name, d]));
+  const states = new Map(deviceList(store.devices, store.mainSessions()).map((d) => [d.name, d]));
   const close = () => store.closeWorkspace();
   const onServer = device === SERVER_DEVICE;
   const up = () => {

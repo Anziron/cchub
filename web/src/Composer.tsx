@@ -6,9 +6,9 @@ import { navigateHistory, threadHistory, type HistoryState } from "./history.ts"
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
-import { firstAsk, isResumeCommand, matchCommands, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
+import { firstAsk, isResumeCommand, matchCommands, newThread, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
-import { isTouch, onFileDrop, pageVisible } from "./platform.ts";
+import { isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
 import { recordSentHistory, sentHistory } from "./storage.ts";
 import type { Session, Store } from "./store.ts";
@@ -16,7 +16,7 @@ import type { Session, Store } from "./store.ts";
 const INTERRUPT_TIMEOUT_MS = 5000;
 
 /** 输入框上方的一行状态：正在做什么、用时、后台任务入口。 */
-function Activity({ store, session }: { store: Store; session: Session }) {
+function Activity({ store, session, onTasks }: { store: Store; session: Session; onTasks: () => void }) {
   const thread = session.thread;
   const ask = firstAsk(thread);
   const busy = !ask && thread.phase !== "idle";
@@ -59,7 +59,7 @@ function Activity({ store, session }: { store: Store; session: Session }) {
       {busy && thread.turnStartedAt ? <time>· <Elapsed since={thread.turnStartedAt} /></time> : null}
       {busy && turnTokens(thread) ? <span className="activity-tokens" title="这一轮的输出 token（含思考和子任务），生成中的部分是估算">· ↓ {formatTokens(turnTokens(thread))} tokens</span> : null}
       <span className="activity-right">
-        {hasTasks ? <button onClick={() => store.togglePane("tasks")}><Icon name="tasks" size={13} />后台任务{background ? ` ${background}` : ""}</button> : null}
+        {hasTasks ? <button onClick={onTasks}><Icon name="tasks" size={13} />后台任务{background ? ` ${background}` : ""}</button> : null}
         {unresponsive ? <button onClick={() => store.askStop(session)}>结束会话</button> : null}
         {busy && interruptAt == null && isTouch ? <span className="esc" role="button" onClick={() => store.interrupt(session)}>中断</span> : null}
       </span>
@@ -188,6 +188,7 @@ function useInput(store: Store, key: string, cwd: string | undefined, readHistor
   // 排队的消息被放回输入框时重读草稿。
   useEffect(() => setTextState(store.draft(key)), [store.draftRev, key, store]);
   useEffect(() => onFileDrop({
+    accepts: (target) => !ref.current?.disabled && ownsChatInput(key, store.selected, target),
     hover: setHover,
     drop: (paths) => {
       store.dropFiles(key, paths, cwd);
@@ -293,14 +294,19 @@ function QueueList({ store, session, onEdit }: { store: Store; session: Session;
   );
 }
 
-export function Composer({ store, session }: { store: Store; session: Session }) {
-  const thread = session.thread;
-  const input = useInput(store, session.id, session.cwd, () => threadHistory(thread));
+export function Composer({ store, session, newSide = false, onTasks }: { store: Store; session: Session; newSide?: boolean; onTasks?: () => void }) {
+  const [empty] = useState(newThread);
+  const [model, chooseModel] = useState<string>();
+  const [effort, chooseEffort] = useState<string | null>();
+  const thread = newSide ? empty : session.thread;
+  const draftKey = newSide ? `side:${session.id}` : session.id;
+  const disabled = newSide ? !session.thread.claudeSessionId : !!session.parent && !session.running && (!session.attached || session.syncing);
+  const input = useInput(store, draftKey, session.cwd, newSide ? sentHistory : () => threadHistory(thread));
   const { text, setText, ref } = input;
   const busy = thread.phase !== "idle" && !firstAsk(thread);
   /** 空闲时直接发；一轮进行中按 `mode` 排队（回车等结束，Ctrl+Enter 插入）。 */
   const send = (mode: "wait" | "insert" = "wait") => {
-    if (!input.hasContent) return;
+    if (disabled || !input.hasContent) return;
     // 有卡片等回复时，输入框里的话直接当卡片的回复（`/` 命令和带文件的消息照旧当普通消息发）。
     // 同步中的卡片可能早就回答过了，照常当普通消息发。
     const ask = session.syncing ? undefined : firstAsk(thread);
@@ -312,7 +318,9 @@ export function Composer({ store, session }: { store: Store; session: Session })
       return;
     }
     const full = input.take();
-    if (busy) store.enqueue(session, full.text, mode, full.images);
+    if (newSide && !full.images.length && isResumeCommand(full.text)) store.openResume();
+    else if (newSide) store.forkSession(session, full.text, full.images, model, effort);
+    else if (busy) store.enqueue(session, full.text, mode, full.images);
     else store.sendText(session, full.text, full.images);
   };
   const commands = useCommandMenu(store.commandsFor(session), text, input.setTextAtEnd);
@@ -324,29 +332,32 @@ export function Composer({ store, session }: { store: Store; session: Session })
   // 有卡片等决定时不抢焦点，回车和 Esc 留给卡片。
   useEffect(() => {
     // 触屏上聚焦会弹出键盘，挡住内容。
-    if (!isTouch && !firstAsk(session.thread)) ref.current?.focus();
-  }, [session, ref]);
+    if (isTouch || firstAsk(thread)) return;
+    const focused = document.activeElement?.closest<HTMLElement>("[data-chat-session]");
+    if (!focused || focused.dataset.chatSession === draftKey) ref.current?.focus();
+  }, [session, ref, draftKey, thread]);
   useEffect(() => {
     if (!busy) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") store.interrupt(session);
+      if (event.key === "Escape" && ownsChatInput(draftKey, store.selected)) store.interrupt(session);
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [busy, store, session]);
+  }, [busy, store, session, draftKey]);
   return (
     <footer className="dock">
-      <Activity store={store} session={session} />
+      {newSide ? null : <Activity store={store} session={session} onTasks={onTasks ?? (() => store.togglePane("tasks"))} />}
       <Box menu={commands.menu} onSubmit={() => send()}>
-        <QueueList store={store} session={session} onEdit={edit} />
+        {newSide ? null : <QueueList store={store} session={session} onEdit={edit} />}
         <div className={`box${input.hover ? " drop" : ""}`}>
-          <FileChips store={store} draftKey={session.id} files={input.files} images={input.images} />
+          <FileChips store={store} draftKey={draftKey} files={input.files} images={input.images} />
           <textarea
             ref={ref}
             rows={1}
-            aria-label="输入消息"
+            aria-label={newSide || session.parent ? "侧边对话输入框" : "输入消息"}
+            disabled={disabled}
             onPaste={input.onPaste}
-            placeholder={firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
+            placeholder={newSide ? (disabled ? "先在主对话发一条消息" : "在侧边对话里问一句，第一条发出时从主对话分叉") : firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
             value={text}
             onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
             onKeyDown={(event) => {
@@ -362,16 +373,16 @@ export function Composer({ store, session }: { store: Store; session: Session })
             <span className="grow" />
             <ModelMenu
               models={store.models}
-              model={thread.model}
+              model={newSide ? model ?? session.thread.model : thread.model}
               nextModel={!!thread.nextModel}
-              effort={thread.effort}
+              effort={newSide ? (effort === undefined ? session.thread.effort : effort ?? undefined) : thread.effort}
               defaultModel={store.defaultModel}
               defaultEffort={store.defaultEffort}
-              onChange={(value) => store.setModel(session, value)}
-              onEffort={(value) => store.setEffort(session, value)}
+              onChange={(value) => newSide ? chooseModel(value) : store.setModel(session, value)}
+              onEffort={(value) => newSide ? chooseEffort(value ?? null) : store.setEffort(session, value)}
               onDefaults={(change) => store.setDefaults(change)}
             />
-            <ContextRing session={session} />
+            {newSide ? null : <ContextRing session={session} />}
             {busy && !input.hasContent ? (
               <button type="button" className="send stop" aria-label="中断" title="中断（Esc）" onClick={() => store.interrupt(session)}><Icon name="stop" size={14} /></button>
             ) : busy ? (
@@ -380,7 +391,7 @@ export function Composer({ store, session }: { store: Store; session: Session })
                 <button className="send ready" aria-label="排队" title="等这一轮结束后发送（Enter）"><Icon name="enter" size={15} /></button>
               </>
             ) : (
-              <button className={`send${input.hasContent ? " ready" : ""}`} aria-label="发送" title="发送（Enter）"><Icon name="enter" size={15} /></button>
+              <button className={`send${input.hasContent ? " ready" : ""}`} aria-label="发送" disabled={disabled} title="发送（Enter）"><Icon name="enter" size={15} /></button>
             )}
           </div>
         </div>
@@ -461,7 +472,7 @@ export function Welcome({ store }: { store: Store }) {
   };
   const commands = useCommandMenu(store.commandsFor(), text, input.setTextAtEnd);
   const { project, device } = describeCwd(store.cwd);
-  const live = [...store.sessions.values()].filter((s) => !s.archived);
+  const live = store.mainSessions();
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
   const waiting = live.filter((s) => firstAsk(s.thread)).length;
   const recent = store.recentWorkspaces().slice(0, 4);

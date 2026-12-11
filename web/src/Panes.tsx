@@ -1,14 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatDuration, formatTokens, Meter } from "./Common.tsx";
+import { Composer } from "./Composer.tsx";
+import { Modal } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { backgroundTasks, collectChanges, findModel, groupChanges, isTranscript, latestPlan, parseTranscript, taskOutputPath, type ChangeGroup, type FileChange, type Task } from "./model.ts";
 import { pageVisible } from "./platform.ts";
-import { PANE_SIZING, Resizer } from "./Resizer.tsx";
+import { PANE_SIZING, Resizer, SIDE_PANE_SIZING } from "./Resizer.tsx";
 import { GLOBAL_PANES } from "./nav.ts";
 import { describeCwd } from "./paths.ts";
 import type { Session, Store } from "./store.ts";
-import { Diff, TranscriptView } from "./Thread.tsx";
+import { Diff, ThreadView, TranscriptView } from "./Thread.tsx";
 import { PANE_TITLES } from "./TopBar.tsx";
 import { ImagesPane } from "./ImagesPane.tsx";
 import { ServerPane } from "./ServerPane.tsx";
@@ -218,10 +220,49 @@ function InfoPane({ store, session }: { store: Store; session: Session }) {
   );
 }
 
+function SidePane({ store, main, side }: { store: Store; main: Session; side?: Session }) {
+  const [dialog, setDialog] = useState<"fork" | "tasks" | null>(null);
+  const draftKey = side?.id ?? `side:${main.id}`;
+  useEffect(() => { if (side) store.attach(side); }, [store, side]);
+  const time = side && new Date((side.forkedAt ?? 0) * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return (
+    <aside className="pane side-dialog" aria-label="侧边对话" data-chat-session={draftKey}>
+      <Resizer sizing={SIDE_PANE_SIZING} target="parent" label="调整侧边对话宽度" />
+      <header>
+        <span className="help first">{side ? `从主对话分叉 · 带着到 ${time} 为止的记忆` : "侧边对话还没开始"}</span>
+        <div className="side-dialog-actions">
+          {side ? <button type="button" className="btn quiet" onClick={() => setDialog("fork")}>重新分叉</button> : null}
+          <button type="button" className="btn quiet" onClick={() => store.closePane()}>关闭</button>
+        </div>
+      </header>
+      <div className="chat">
+        {side ? <ThreadView store={store} session={side} /> : <div className="stream-wrap" />}
+        <Composer store={store} session={side ?? main} newSide={!side} onTasks={() => setDialog("tasks")} />
+      </div>
+      {side && dialog === "fork" ? (
+        <Modal title="重新分叉" onClose={() => setDialog(null)}>
+          <p className="help first">重新分叉会关掉现在这个侧边对话，记录还在，可以在已归档里找到。继续吗？</p>
+          <div className="actions end">
+            <button className="btn quiet" autoFocus onClick={() => setDialog(null)}>取消</button>
+            <button className="btn solid" onClick={() => store.archive(side)}>重新分叉</button>
+          </div>
+        </Modal>
+      ) : null}
+      {side && dialog === "tasks" ? (
+        <Modal title="后台任务" onClose={() => setDialog(null)}><TasksPane store={store} session={side} /></Modal>
+      ) : null}
+    </aside>
+  );
+}
+
 export function PaneView({ store, session }: { store: Store; session?: Session }) {
   const pane = store.pane;
   // 新会话页只显示不依赖会话的窗格。
   if (!pane || (!session && !GLOBAL_PANES.includes(pane))) return null;
+  if (session && pane === "side") {
+    const side = store.sideSession(session.id);
+    return <SidePane key={side?.id ?? session.id} store={store} main={session} side={side} />;
+  }
   return (
     <aside className="pane" aria-label={PANE_TITLES[pane]}>
       <Resizer sizing={PANE_SIZING} target="parent" label="调整窗格宽度" />

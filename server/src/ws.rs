@@ -240,17 +240,19 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             continue;
         }
         // 建目录和写标题只碰本机磁盘，先做完，紧接着的列表请求才能看到这个会话。
-        if let ClientMsg::Start { title, prompt, .. } = &msg {
+        if let ClientMsg::Start {
+            title,
+            prompt,
+            parent,
+            ..
+        } = &msg
+        {
             let (id, title) = (session.clone(), title.clone());
-            let prompt = prompt.clone();
+            let (prompt, parent) = (prompt.clone(), parent.clone());
+            // 从 `/resume` 回来或在别处继续：重新启动就不再算关闭（见 `prepare_start`）。
             let prepared = blocking(&app, move |app| {
-                app.sessions.prepare(&id)?;
-                // 从 `/resume` 回来或在别处继续：重新启动就不再算关闭。
-                app.sessions.set_archived(&id, false)?;
-                match &title {
-                    Some(title) => app.sessions.set_title(&id, title),
-                    None => Ok(()),
-                }
+                app.sessions
+                    .prepare_start(&id, title.as_deref(), parent.as_deref())
             })
             .await;
             if let Err(message) = prepared {
@@ -330,7 +332,11 @@ async fn handle(
     let id = session.to_string();
     match msg {
         ClientMsg::Start {
-            resume, cwd, model, ..
+            resume,
+            cwd,
+            model,
+            fork,
+            ..
         } => {
             let cwd = cwd.map(PathBuf::from);
             if cwd.as_ref().is_some_and(|cwd| !cwd.is_absolute()) {
@@ -375,6 +381,7 @@ async fn handle(
                 };
                 let launch = Launch {
                     resume: resume.as_deref(),
+                    fork,
                     model: model.as_deref(),
                 };
                 let input = app.sessions.hold(&id)?;

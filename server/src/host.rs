@@ -17,6 +17,7 @@ use crate::session::HeldInput;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Launch<'a> {
     pub resume: Option<&'a str>,
+    pub fork: bool,
     /// 用 `--model` 启动，第一轮就是这个模型（启动后再发 `set_model` 偶尔没赶上第一轮）。
     pub model: Option<&'a str>,
 }
@@ -32,9 +33,10 @@ pub fn valid_model(model: &str) -> bool {
 /// 用 `<>` 打开 FIFO，进程自己持有写端，所以永远读不到 EOF。
 fn shell_command(claude_cmd: &str, dir: &Path, launch: Launch) -> String {
     let dir = shell_quote(&dir.to_string_lossy());
-    let resume = launch
-        .resume
-        .map_or(String::new(), |id| format!(" --resume {id}"));
+    let resume = launch.resume.map_or(String::new(), |id| {
+        let fork = if launch.fork { " --fork-session" } else { "" };
+        format!(" --resume {id}{fork}")
+    });
     let model = launch.model.map_or(String::new(), |model| {
         format!(" --model {}", shell_quote(model))
     });
@@ -256,6 +258,7 @@ mod tests {
     fn shell_command_opens_fifo_read_write_and_appends_output() {
         let launch = Launch {
             resume: Some("id1"),
+            fork: false,
             model: None,
         };
         let command = shell_command("claude -p", Path::new("/s/a"), launch);
@@ -269,12 +272,32 @@ mod tests {
     fn shell_command_passes_model() {
         let launch = Launch {
             resume: Some("id1"),
+            fork: false,
             model: Some("sonnet[1m]"),
         };
         let command = shell_command("claude -p", Path::new("/s/a"), launch);
         assert_eq!(
             command,
             "exec claude -p --resume id1 --model 'sonnet[1m]' <>'/s/a'/in >>'/s/a'/out 2>>'/s/a'/err"
+        );
+    }
+
+    #[test]
+    fn shell_command_forks_only_with_resume() {
+        let mut launch = Launch {
+            resume: Some("id1"),
+            fork: true,
+            model: None,
+        };
+        let dir = Path::new("/s/a");
+        assert_eq!(
+            shell_command("claude -p", dir, launch),
+            "exec claude -p --resume id1 --fork-session <>'/s/a'/in >>'/s/a'/out 2>>'/s/a'/err"
+        );
+        launch.resume = None;
+        assert_eq!(
+            shell_command("claude -p", dir, launch),
+            "exec claude -p <>'/s/a'/in >>'/s/a'/out 2>>'/s/a'/err"
         );
     }
 
