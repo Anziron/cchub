@@ -66,6 +66,8 @@ pub enum ClientMsg {
     Stop { session: String },
     /// 关闭会话：从侧边栏移走，进程在运行就一起结束；`archived: false` 时恢复。再次 `Start` 也会恢复。
     Archive { session: String, archived: bool },
+    /// 重命名会话。之后 `hubd` 不再用第一条消息自动生成的标题覆盖它。
+    Rename { session: String, title: String },
     /// 浏览设备目录。省略 `device` 时列设备，省略 `path` 时从设备的起始位置开始。
     Browse {
         #[serde(default, skip_serializing_if = "Option::is_none")]

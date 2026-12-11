@@ -131,6 +131,16 @@ impl Sessions {
         fs::write(self.dir(session).join("title"), title)
     }
 
+    /// 用户改的标题：先留标记，后台还没写完的自动标题看到标记就不再覆盖。
+    pub fn rename(&self, session: &str, title: &str) -> io::Result<()> {
+        fs::write(self.dir(session).join("renamed"), b"")?;
+        self.set_title(session, title)
+    }
+
+    pub fn renamed(&self, session: &str) -> bool {
+        self.dir(session).join("renamed").exists()
+    }
+
     /// 所有会话的 ID 和目录：目录名是合法 ID、建好了输入 FIFO 的。
     pub fn entries(&self) -> Vec<(String, PathBuf)> {
         let Ok(entries) = fs::read_dir(&self.root) else {
@@ -463,6 +473,10 @@ mod tests {
         fs::create_dir_all(root.join("not-ours")).unwrap();
         let sessions = Sessions::new(root.clone());
         sessions.prepare("a").unwrap();
+        sessions.set_title("a", "修登录").unwrap();
+        assert!(!sessions.renamed("a"));
+        sessions.rename("a", "改过的名字").unwrap();
+        assert!(sessions.renamed("a"));
         sessions.set_title("a", "修登录").unwrap();
         sessions.set_cwd("a", Path::new("/work")).unwrap();
 

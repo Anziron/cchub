@@ -236,6 +236,7 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             | ClientMsg::Attach { session, .. }
             | ClientMsg::Input { session, .. }
             | ClientMsg::Archive { session, .. }
+            | ClientMsg::Rename { session, .. }
             | ClientMsg::Stop { session } => session.clone(),
         };
         if !valid_id(&session) {
@@ -455,6 +456,10 @@ async fn handle(
                 app.sessions.set_archived(&id, archived)
             })
             .await?;
+        }
+        ClientMsg::Rename { title, .. } => {
+            let title = valid_title(&title)?;
+            blocking(app, move |app| app.sessions.rename(&id, &title)).await?;
         }
         ClientMsg::List
         | ClientMsg::Browse { .. }
@@ -693,9 +698,22 @@ fn summarize_title(app: &App, session: &str, prompt: &str) {
         prompt,
         TITLE_TIMEOUT,
     );
-    if let Some(summary) = summary {
+    // 概括要几秒，期间用户可能已经手动改了名字。
+    if let Some(summary) = summary.filter(|_| !app.sessions.renamed(session)) {
         let _ = app.sessions.set_title(session, &summary);
     }
+}
+
+/// 手动起的标题：去掉首尾空白，不能为空、不能换行，最多 100 个字。
+fn valid_title(title: &str) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("标题不能为空".to_string());
+    }
+    if title.contains(['\n', '\r']) || title.chars().count() > 100 {
+        return Err("标题只能是一行，最多 100 个字".to_string());
+    }
+    Ok(title.to_string())
 }
 
 fn mem_available_mb() -> Option<u64> {
@@ -879,8 +897,17 @@ async fn read_at(path: &std::path::Path, offset: u64, buffer: &mut [u8]) -> std:
 
 #[cfg(test)]
 mod tests {
-    use super::{has_room, version_mismatch};
+    use super::{has_room, valid_title, version_mismatch};
     use cchub_protocol::PROTOCOL_VERSION;
+
+    #[test]
+    fn manual_titles_are_one_trimmed_line() {
+        assert_eq!(valid_title("  修登录  ").unwrap(), "修登录");
+        assert_eq!(valid_title(" ").unwrap_err(), "标题不能为空");
+        assert!(valid_title("两\n行").is_err());
+        assert!(valid_title(&"字".repeat(100)).is_ok());
+        assert!(valid_title(&"字".repeat(101)).is_err());
+    }
 
     #[test]
     fn only_the_current_protocol_is_served() {

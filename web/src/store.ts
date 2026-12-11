@@ -130,6 +130,8 @@ export class Store {
   private history = new History();
   /** 等确认结束的会话。 */
   stopping: Session | null = null;
+  /** 正在重命名的会话（弹窗开着）。 */
+  renaming: Session | null = null;
   /** 确认结束后是关闭会话还是只结束进程。 */
   archiveAfterStop = false;
   /** `/resume` 弹窗。 */
@@ -1243,6 +1245,27 @@ export class Store {
   }
 
   /** 找回关闭的会话：回到侧边栏并打开，发消息时用 `--resume` 接着聊。 */
+  askRename(session: Session): void {
+    this.renaming = session;
+    this.changed();
+  }
+
+  cancelRename(): void {
+    this.renaming = null;
+    this.changed();
+  }
+
+  /** 先改本地标题；列表下次刷新时以 hubd 记的为准（hubd 拒绝时会回报错，标题随刷新变回去）。 */
+  rename(session: Session, title: string): void {
+    this.renaming = null;
+    const next = title.trim();
+    if (next && next !== session.title) {
+      session.title = next;
+      void this.send({ type: "rename", session: session.id, title: next });
+    }
+    this.changed();
+  }
+
   unarchive(session: Session): void {
     void this.send({ type: "archive", session: session.id, archived: false });
     session.archived = false;

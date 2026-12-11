@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { CachePanel } from "./CachePanel.tsx";
 import { Composer, Welcome } from "./Composer.tsx";
-import { ConfirmDialog, ConnectDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
+import { ConfirmDialog, ConnectDialog, RenameDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
 import { loadAppearance, resolveTheme, saveAppearance, type Appearance } from "./appearance.ts";
 import { Icon } from "./Icon.tsx";
 import type { Todo } from "./model.ts";
@@ -231,6 +231,7 @@ export function App({ store }: { store: Store }) {
       {store.showSettings ? <ConnectDialog store={store} /> : null}
       {store.showWorkspace ? <WorkspaceDialog store={store} /> : null}
       {store.stopping ? <ConfirmDialog store={store} session={store.stopping} /> : null}
+      {store.renaming ? <RenameDialog store={store} session={store.renaming} /> : null}
       {store.showResume ? <ResumeDialog store={store} /> : null}
       {store.cache.open ? <CachePanel store={store} /> : null}
     </div>

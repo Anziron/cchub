@@ -415,6 +415,9 @@ export const demoHub: Hub = {
       } else {
         SESSIONS.push({ id: msg.session, title: msg.title ?? "未命名会话", cwd: msg.cwd ?? undefined, parent: msg.parent ?? undefined, running: true, lines: [demoInit(crypto.randomUUID())] });
       }
+    } else if (msg.type === "rename") {
+      const session = SESSIONS.find((s) => s.id === msg.session);
+      if (session) session.title = msg.title;
     } else if (msg.type === "archive") {
       const session = SESSIONS.find((s) => s.id === msg.session);
       if (session) {

@@ -781,3 +781,16 @@ test("截图压不进一条消息（文字已经把一条消息占满）：这�
   const item = session.thread.items.find((i) => i.kind === "user");
   assert.equal(item?.kind === "user" && item.state, "failed");
 });
+
+test("重命名：去掉首尾空白后发给 hubd 并立即改本地标题，没变或为空时不发", () => {
+  const { store, hub, session } = setup(false, false);
+  store.askRename(session);
+  assert.equal(store.renaming, session);
+  store.rename(session, "  新标题  ");
+  assert.equal(store.renaming, null);
+  assert.equal(session.title, "新标题");
+  assert.deepEqual(hub.of("rename"), [{ type: "rename", session: "s1", title: "新标题" }]);
+  store.rename(session, "新标题");
+  store.rename(session, "   ");
+  assert.equal(hub.of("rename").length, 1);
+});
