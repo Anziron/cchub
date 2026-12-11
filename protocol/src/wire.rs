@@ -82,6 +82,7 @@ pub enum ClientMsg {
         #[serde(default)]
         tz_offset: i32,
     },
+    /// 读协同面板的选项（执行器、模型、强度、fast），`cwd` 是会话的项目目录。
     CollabOptions { cwd: String },
     /// 列出所有登记的设备和在线状态。
     Devices,
@@ -265,6 +266,7 @@ pub enum ServerMsg {
         stats: Option<String>,
         error: Option<String>,
     },
+    /// 回复 `CollabOptions`：`options` 是服务器命令输出的 JSON 原文，失败时为空、`error` 写原因。
     CollabOptions {
         cwd: String,
         options: Option<String>,

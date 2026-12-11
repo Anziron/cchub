@@ -14,3 +14,4 @@
 {"type":"devices"}
 {"type":"host_load"}
 {"type":"images","session":"s1","seq":1024}
+{"type":"collab_options","cwd":"/mnt/laptop/d/work"}

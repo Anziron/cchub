@@ -24,3 +24,4 @@
 {"session":"s1","type":"images","seq":2048,"images":[],"error":"这一行里没有图片"}
 {"type":"error","message":"无法解析消息：unknown variant `x`"}
 {"session":"s1","type":"error","message":"启动失败"}
+{"type":"collab_options","cwd":"/mnt/laptop/d/work","options":"{\"version\":1,\"device\":\"laptop\",\"executors\":[]}","error":null}
