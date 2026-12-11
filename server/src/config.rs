@@ -43,6 +43,7 @@ pub struct Config {
     pub title_memory_max_mb: u64,
     /// 统计整体用量的命令，协议见 `usage.rs`；为空时关闭。
     pub usage_cmd: String,
+    pub collab_cmd: String,
     /// 进程一直不读输入时，写一行最多等这么久，超过就回执 `stalled`。
     pub input_timeout: Duration,
 }
@@ -109,6 +110,7 @@ impl Config {
             title_cmd: var("HUBD_TITLE_CMD", DEFAULT_TITLE_CMD),
             title_memory_max_mb,
             usage_cmd: var("HUBD_USAGE_CMD", "cchub-usage"),
+            collab_cmd: var("HUBD_COLLAB_CMD", "cc-exec options"),
             allowed_users,
             retention: Duration::from_secs(retention_days * 24 * 60 * 60),
             session_memory_max_mb,

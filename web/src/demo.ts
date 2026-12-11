@@ -226,7 +226,8 @@ const photoLines = (() => {
   return lines;
 })();
 
-const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }[] = [
+const demoInit = (id: string) => JSON.stringify({ type: "system", subtype: "init", session_id: id });
+const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
   { id: "plan", title: "拆分账单模块", running: true, lines: [user("先出方案，确认后再写 hello.txt。"), ...until(plan, '"can_use_tool"')] },
   { id: "question", title: "选择登录入口", running: true, lines: [user("问我选哪个颜色。"), ...until(question, '"can_use_tool"')] },
@@ -257,6 +258,11 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }
     assistant("i3", [{ type: "text", text: "大图回传时数据被省掉了，本机没有这张，显示成占位。" }]),
   ] }] : []),
   ...["补充单元测试", "smoke test", "smoke test", "smoke test", "smoke test", "smoke test"].map((title, i) => ({ id: `old${i}`, title, running: false, lines: [user(title)] })),
+  { id: "approval-side", title: "登录提示的措辞", parent: "approval", running: false, lines: [
+    demoInit("demo-side"), user('两种登录失败用同一句提示，可以怎么写？\n\n<cc-collab executor="codex" model="auto" effort="xhigh" fast="on" />'),
+    assistant("side-answer", [{ type: "text", text: "可以写「账号或密码错误，请重新输入」。" }]),
+    JSON.stringify({ type: "result", subtype: "success" }),
+  ] },
 ];
 
 let emit: (event: UiEvent) => void = () => {};
@@ -270,6 +276,10 @@ const DEVICE_CWDS = ["/mnt/laptop/d/demo-api", "/mnt/mac-mini/Users/dev/cchub", 
 if (params.get("fold") === "1") localStorage.setItem("cchub.collapsedProjects", JSON.stringify([...new Set(DEVICE_CWDS)]));
 
 export function setupDemo(store: Store): void {
+  if (params.get("pane") === "side") {
+    if (!params.has("s")) store.select("approval");
+    store.openPane("side");
+  }
   // 「服务器」窗格的走势图：先放 10 分钟的记录，截图时不用真等。
   store.hostLoad.history = Array.from({ length: 119 }, (_, i) => {
     const load = demoHostLoad();
@@ -338,6 +348,21 @@ export const demoHub: Hub = {
         ? Array.from({ length: 400 }, (_, i) => `[${i}] ${"building module ".repeat(1 + (i % 12))}`).join("\n")
         : "tick 1\ntick 2\n构建完成\n";
       emit({ type: "task_output", path: msg.path, text, error: null });
+    } else if (msg.type === "collab_options") {
+      if (scene === "collab-old") {
+        emit({ type: "error", session: null, message: "无法解析消息：unknown variant `collab_options`, expected one of `start`, `list`" });
+      } else {
+        const device = msg.cwd.startsWith("/mnt/") ? "laptop" : null;
+        const detectedAt = "2026-12-11 02:02";
+        const options = { version: 1, device, executors: [
+          { id: "codex", name: "codex", available: !!device, note: "已登录 · codex-cli 0.169.0（桌面版自带）", detectedAt,
+            models: [{ id: "gpt-6.2-astra", note: "难档" }, { id: "gpt-6.2-sol", note: "一般档" }],
+            efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "xhigh", fast: true, defaultFast: true },
+          { id: "cursor", name: "cursor-agent", available: false, note: "未安装", detectedAt, models: [], efforts: [], defaultEffort: null, fast: false, defaultFast: false },
+        ] };
+        const error = scene === "collab-error" ? "协同选项命令没有安装，或运行超时" : null;
+        setTimeout(() => emit({ type: "collab_options", cwd: msg.cwd, options: error ? null : JSON.stringify(options), error }), 100);
+      }
     } else if (msg.type === "usage") {
       // 假统计：最近 120 天，工作日多、周末少，三个模型加一个零星的。
       const today = new Date();
@@ -382,6 +407,23 @@ export const demoHub: Hub = {
       }
     } else if (msg.type === "mount") {
       emit({ type: "mounted", device: msg.device, path: msg.path, cwd: `/mnt/${msg.device}/${msg.path[0].toLowerCase()}/${msg.path.slice(3).replaceAll("\\", "/")}`, error: null });
+    } else if (msg.type === "start") {
+      const existing = SESSIONS.find((s) => s.id === msg.session);
+      if (existing) {
+        existing.running = true;
+        existing.archived = false;
+      } else {
+        SESSIONS.push({ id: msg.session, title: msg.title ?? "未命名会话", cwd: msg.cwd ?? undefined, parent: msg.parent ?? undefined, running: true, lines: [demoInit(crypto.randomUUID())] });
+      }
+    } else if (msg.type === "rename") {
+      const session = SESSIONS.find((s) => s.id === msg.session);
+      if (session) session.title = msg.title;
+    } else if (msg.type === "archive") {
+      const session = SESSIONS.find((s) => s.id === msg.session);
+      if (session) {
+        session.archived = msg.archived;
+        if (msg.archived) session.running = false;
+      }
     } else if (msg.type === "input") {
       const request = JSON.parse(msg.line);
       // 和 hubd 一样对每条 input 回执，不然界面一直“发送中”。
@@ -417,7 +459,7 @@ export const demoHub: Hub = {
         type: "sessions",
         mem_available_mb: 412,
         // ?scene=devices：会话分到几台设备和服务器上，看侧栏的设备分段
-        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, cwd: scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api", running: s.running, updated: now - i * 60, active: now - i * 60, archived: false })),
+        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - i * 60, active: now - i * 60, archived: s.archived ?? false })),
       });
     } else if (msg.type === "attach") {
       // `?scene=syncing`：一直停在同步中（只回 attached、不回 synced），看锁住的卡片和底部提示。
@@ -452,6 +494,7 @@ export const demoHub: Hub = {
         many.slice(0, 15).forEach((task) => event({ type: "system", subtype: "task_notification", task_id: task.task_id, status: "completed", summary: "完成", output_file: `/tmp/claude-0/x/tasks/${task.task_id}.output` }));
       }
       if (scene === "offline") emit({ type: "device", session: msg.session, online: false });
+      if (session?.parent && scene !== "syncing") emit({ type: "synced", session: msg.session });
     }
   },
 };

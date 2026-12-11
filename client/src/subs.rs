@@ -584,6 +584,7 @@ mod tests {
             updated: None,
             archived: false,
             active: None,
+            parent: None,
         };
         let subs = Subs::new(Some(temp.cache()));
         // 空列表可能是服务器读目录失败，不动。

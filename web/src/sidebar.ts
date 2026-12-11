@@ -1,4 +1,13 @@
 // 侧边栏的分组、排序和相对时间：纯函数，不依赖 React。时间戳都是秒。
+import { isWaiting } from "./model.ts";
+import type { Session } from "./store.ts";
+
+export const isMainSession = (session: { parent?: string | null }) => !session.parent;
+
+export function sidebarStatusSource(main: Session, side?: Session) {
+  if (!isWaiting(main.thread) && side && isWaiting(side.thread)) return { session: side, prefix: "侧边：" };
+  return { session: main, prefix: "" };
+}
 
 export const SERVER_GROUP = "服务器";
 
