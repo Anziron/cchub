@@ -1,4 +1,5 @@
 //! 每个会话的订阅：接收位置、提醒、本机缓存和“同步中”。只处理消息，不碰网络（连接循环在 `lib.rs`）。
+//! bot 对话（键 `@<bot>`）走同一套，只有判断提醒不同（`Alerts`），缓存跟着 bot 列表清理（`listed`）。
 //!
 //! 一次订阅：界面要从头看（`after` 为 0）且本机有缓存时，先把缓存交给界面和提醒，再从缓存末尾向 `hubd` 续订。
 //! `hubd` 回的 `Attached` 里日志身份和缓存的一致才接着用；不一致（会话目录被清理后重建、旧版 `hubd` 不报身份）
@@ -11,10 +12,12 @@
 use std::collections::{HashMap, HashSet};
 
 use cchub_protocol::{
-    ClientMsg, ImageData, Inbound, InboundAction, ServerMsg, SessionInfo, UiEvent,
+    bot_name, BotInfo, ClientMsg, EventClass, ImageData, Inbound, InboundAction, ServerMsg,
+    SessionInfo, UiEvent,
 };
 
 use crate::attention::{Alert, Attention};
+use crate::bot_alerts::BotAlerts;
 use crate::cache::ServerCache;
 
 #[derive(Default)]
@@ -22,13 +25,13 @@ pub(crate) struct Subs {
     subs: HashMap<String, Sub>,
     /// 这个服务器的本机缓存；为空时和没有缓存之前的行为完全一样。
     cache: Option<ServerCache>,
-    /// 通知标题：会话 ID → “会话名 · 项目”，来自最近一次会话列表。
+    /// 通知标题：会话 ID → “会话名 · 项目”，bot 键 → bot 的显示名，来自最近一次列表。
     titles: HashMap<String, String>,
 }
 
 struct Sub {
     inbound: Inbound,
-    alerts: Attention,
+    alerts: Alerts,
     /// 偏移属于哪一份日志：来自缓存，或这次订阅的第一个 `Attached`；旧版 `hubd` 不报时为空。
     origin: Option<String>,
     /// 发出订阅、还没收到它的 `Attached`。
@@ -42,15 +45,60 @@ struct Sub {
 }
 
 impl Sub {
-    fn new(after: u64, watched: bool) -> Self {
+    fn new(key: &str, after: u64, watched: bool) -> Self {
         Self {
             inbound: Inbound::new(after),
-            alerts: Attention::default(),
+            alerts: Alerts::new(key),
             origin: None,
             awaiting: true,
             swallow_error: false,
             live: None,
             watched,
+        }
+    }
+}
+
+/// 提醒怎么判断：会话看审批和事件（`attention.rs`），bot 对话看每行的 `notify`（`bot_alerts.rs`）。
+enum Alerts {
+    Session(Attention),
+    Bot(BotAlerts),
+}
+
+impl Alerts {
+    fn new(key: &str) -> Self {
+        if bot_name(key).is_some() {
+            Self::Bot(BotAlerts::default())
+        } else {
+            Self::Session(Attention::default())
+        }
+    }
+
+    fn from_cache(key: &str) -> Self {
+        if bot_name(key).is_some() {
+            Self::Bot(BotAlerts::from_cache())
+        } else {
+            Self::Session(Attention::from_cache())
+        }
+    }
+
+    fn attached(&mut self, live: u64, expected: u64) -> Vec<Alert> {
+        match self {
+            Self::Session(alerts) => alerts.attached(live, expected),
+            Self::Bot(alerts) => alerts.attached(live, expected),
+        }
+    }
+
+    fn event(&mut self, seq: u64, class: EventClass, payload: &str, expected: u64) -> Vec<Alert> {
+        match self {
+            Self::Session(alerts) => alerts.event(seq, class, payload, expected),
+            Self::Bot(alerts) => alerts.event(seq, payload, expected),
+        }
+    }
+
+    fn advanced(&mut self, expected: u64) -> Vec<Alert> {
+        match self {
+            Self::Session(alerts) => alerts.advanced(expected),
+            Self::Bot(alerts) => alerts.advanced(expected),
         }
     }
 }
@@ -90,7 +138,7 @@ impl Subs {
         on_event: &impl Fn(UiEvent),
         on_attention: &impl Fn(&str, &Alert),
     ) -> ClientMsg {
-        let mut sub = Sub::new(after, watched);
+        let mut sub = Sub::new(session, after, watched);
         if let (Some(cache), 0) = (&self.cache, after) {
             if let Some(opened) = cache.open(session) {
                 // 历史边界先报缓存末尾，hubd 回了再报真的。
@@ -100,7 +148,7 @@ impl Subs {
                         live: opened.end,
                     });
                 }
-                sub.alerts = Attention::from_cache();
+                sub.alerts = Alerts::from_cache(session);
                 let titles = &self.titles;
                 let end = cache.replay(session, &opened, |record| {
                     let alerts =
@@ -192,7 +240,7 @@ impl Subs {
                 session: session.to_string(),
             });
         }
-        let mut sub = Sub::new(0, watched);
+        let mut sub = Sub::new(session, 0, watched);
         // 偏移超出日志末尾时，hubd 在 `Attached` 后面还会报一条“日志已被清理”。
         sub.swallow_error = beyond_end;
         self.subs.insert(session.to_string(), sub);
@@ -268,20 +316,37 @@ impl Subs {
             .is_some_and(|sub| std::mem::take(&mut sub.swallow_error))
     }
 
-    /// 收到完整的会话列表：记下通知标题；服务器已经清理掉的会话，本机缓存也删掉。
-    /// 空列表不动缓存：服务器读目录失败时也会是空的，缓存删了只能重下。
-    pub(crate) fn listed(&mut self, sessions: &[SessionInfo]) {
+    /// 收到完整的会话列表（配了 bot 的服务器还带 bot 列表）：记下通知标题；服务器上已经没有的会话、bot，
+    /// 本机缓存也删掉。会话列表只管会话的缓存，bot 列表只管 bot 的。
+    /// 空列表、没带 bot 列表（旧 hubd、没配 bot）不动对应的缓存：服务器读目录失败时也会是空的，删了只能重下。
+    pub(crate) fn listed(&mut self, sessions: &[SessionInfo], bots: Option<&[BotInfo]>) {
         for info in sessions {
             self.titles.insert(info.id.clone(), title_of(info));
+        }
+        for bot in bots.unwrap_or_default() {
+            self.titles.insert(bot.id.clone(), bot.title.clone());
         }
         let Some(cache) = &self.cache else {
             return;
         };
-        if sessions.is_empty() {
+        let sessions: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+        let bots: HashSet<&str> = bots
+            .unwrap_or_default()
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect();
+        if sessions.is_empty() && bots.is_empty() {
             return;
         }
-        let ids: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-        cache.retain(|id| ids.contains(id));
+        // 空的那一种不动。
+        cache.retain(|key| {
+            let listed = if bot_name(key).is_some() {
+                &bots
+            } else {
+                &sessions
+            };
+            listed.is_empty() || listed.contains(key)
+        });
     }
 
     /// 收完一批消息后把缓存落盘。
@@ -373,12 +438,13 @@ mod tests {
         }
     }
 
-    /// 发给界面的事件（简写）和提醒（位置、种类；标题另记）。
+    /// 发给界面的事件（简写）和提醒（位置、种类；标题、正文另记）。
     #[derive(Default)]
     struct Seen {
         ui: RefCell<Vec<String>>,
         alerts: RefCell<Vec<(u64, AlertKind)>>,
         titles: RefCell<Vec<String>>,
+        bodies: RefCell<Vec<String>>,
     }
 
     impl Seen {
@@ -399,6 +465,7 @@ mod tests {
             move |_, alert| {
                 self.alerts.borrow_mut().push((alert.seq, alert.kind));
                 self.titles.borrow_mut().push(alert.title.clone());
+                self.bodies.borrow_mut().push(alert.body.clone());
             }
         }
 
@@ -629,11 +696,44 @@ mod tests {
         }
         let mut subs = Subs::new(Some(temp.cache()));
         // 空列表可能是服务器读目录失败，不动。
-        subs.listed(&[]);
+        subs.listed(&[], None);
         assert!(temp.cache().open("s2").is_some());
-        subs.listed(&[info("s1")]);
+        subs.listed(&[info("s1")], None);
         assert!(temp.cache().open("s1").is_some());
         assert!(temp.cache().open("s2").is_none());
+    }
+
+    fn bot(id: &str) -> BotInfo {
+        BotInfo {
+            id: id.into(),
+            title: "示例".into(),
+            updated: None,
+            running: true,
+        }
+    }
+
+    #[test]
+    fn listed_keeps_bot_caches() {
+        let temp = Temp::new("bots-listed");
+        {
+            let cache = temp.cache();
+            for key in ["s1", "@demo-bot", "@demo-gone"] {
+                cache.create(key, "o1");
+                cache.push(key, 0, 5, Durable, "first");
+            }
+            cache.flush();
+        }
+        let kept = |key: &str| temp.cache().open(key).is_some();
+        let mut subs = Subs::new(Some(temp.cache()));
+        // 会话列表只管会话的缓存；旧 hubd、没配 bot 的服务器不带 bots，bot 的缓存不动。
+        subs.listed(&[info("s1")], None);
+        assert!(kept("@demo-bot") && kept("@demo-gone"));
+        // 空的 bot 列表可能是服务器读目录失败，不动。
+        subs.listed(&[info("s1")], Some(&[]));
+        assert!(kept("@demo-gone"));
+        subs.listed(&[info("s1")], Some(&[bot("@demo-bot")]));
+        assert!(kept("s1") && kept("@demo-bot"));
+        assert!(!kept("@demo-gone"), "服务器上已经没有的 bot");
     }
 
     #[test]
@@ -692,12 +792,219 @@ mod tests {
             cwd: Some("/mnt/pc-company/d/cchub/".into()),
             ..info("s2")
         };
-        subs.listed(&[titled, untitled]);
+        subs.listed(&[titled, untitled], None);
         for session in ["s1", "s2", "s3"] {
             subs.subscribe(session, 0, false, &ui, &alert);
             subs.attached(session, 0, Some("o".into()), &ui, &alert);
             subs.stream(session, event(0, 10, ASK), &ui, &alert);
         }
         assert_eq!(seen.titles.take(), ["删除焊盘评估 · jlc", "cchub", "CcHub"]);
+    }
+
+    const BOT: &str = "@demo-bot";
+    const HOUR: u64 = 3600;
+    const DAY: u64 = 24 * HOUR;
+
+    fn now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// bot 对话的一行（行格式见 testdata/bots/），`ago` 秒之前写的；`rest` 是 `kind` 和它的键。
+    fn bot_line(n: u64, ago: u64, rest: &str) -> String {
+        let at = cchub_protocol::format_utc(now() - ago);
+        format!(r#"{{"v":1,"n":{n},"at":"{at}","src":"t{n}",{rest}}}"#)
+    }
+
+    /// 一张要弹通知的卡片（等你批准），`expires_in` 秒后到期，负数是已经过期。
+    fn bot_card(n: u64, ago: u64, card: &str, title: &str, expires_in: i64) -> String {
+        let expires = cchub_protocol::format_utc(now().saturating_add_signed(expires_in));
+        let rest = format!(
+            r#""kind":"card","notify":true,"card":"{card}","title":"{title}","text":"理由","fields":[["标题","{title}"]],"hash":"h{n}","expires":"{expires}","actions":[["approve","批准"],["deny","拒绝"]]"#
+        );
+        bot_line(n, ago, &rest)
+    }
+
+    fn bot_notice(n: u64, ago: u64, title: &str) -> String {
+        let rest = format!(
+            r#""kind":"notice","notify":true,"level":"alert","title":"{title}","text":"详情""#
+        );
+        bot_line(n, ago, &rest)
+    }
+
+    fn bot_muted(n: u64, muted: bool) -> String {
+        bot_line(n, 0, &format!(r#""kind":"settings","muted":{muted}"#))
+    }
+
+    /// 把几行按顺序排进日志（每行占它的字节数加换行），从 `from` 开始；返回事件和排完后的日志长度。
+    /// 位置和行编号 `n` 故意不同，测得出提醒用的是哪个。
+    fn laid_out(from: u64, lines: &[String]) -> (Vec<ServerMsg>, u64) {
+        let mut seq = from;
+        let events = lines
+            .iter()
+            .map(|line| {
+                let next = seq + line.len() as u64 + 1;
+                let msg = event(seq, next, line);
+                seq = next;
+                msg
+            })
+            .collect();
+        (events, seq)
+    }
+
+    /// 订阅 bot，`history` 是订阅时日志里已有的行，`live` 是之后才写的。
+    fn follow_bot(subs: &mut Subs, seen: &Seen, history: &[String], live: &[String]) {
+        let (ui, alert) = (seen.ui(), seen.alert());
+        let (old, end) = laid_out(0, history);
+        let (new, _) = laid_out(end, live);
+        subs.subscribe(BOT, 0, false, &ui, &alert);
+        subs.attached(BOT, end, Some("o1".into()), &ui, &alert);
+        for msg in old.into_iter().chain(new) {
+            subs.stream(BOT, msg, &ui, &alert);
+        }
+    }
+
+    #[test]
+    fn bot_history_alerts_only_open_cards_and_recent() {
+        let seen = Seen::default();
+        let mut subs = Subs::new(None);
+        let history = [
+            bot_card(1, HOUR, "c1", "还在等你", 23 * HOUR as i64),
+            bot_card(2, HOUR, "c2", "已经批了", 23 * HOUR as i64),
+            bot_line(
+                3,
+                HOUR,
+                r#""kind":"card_state","card":"c2","state":"approved""#,
+            ),
+            bot_card(4, 2 * DAY, "c4", "过期了", -(DAY as i64)),
+            bot_notice(5, 7 * HOUR, "七小时前的提醒"),
+            bot_notice(6, HOUR, "一小时前的提醒"),
+            bot_line(7, HOUR, r#""kind":"report","title":"日报","result":{}"#),
+        ];
+        follow_bot(&mut subs, &seen, &history, &[]);
+        assert_eq!(
+            seen.alerts.take(),
+            [(1, AlertKind::Bot), (6, AlertKind::Bot)],
+            "还开着、没过期的卡片和 6 小时内的提醒；提醒记的是行编号"
+        );
+    }
+
+    #[test]
+    fn live_bot_lines_alert_when_marked() {
+        let seen = Seen::default();
+        let mut subs = Subs::new(None);
+        let live = [
+            bot_notice(1, 7 * HOUR, "实时到的就弹"),
+            bot_line(2, 0, r#""kind":"report","title":"日报","result":{}"#),
+            bot_card(3, 0, "c3", "新卡片", DAY as i64),
+        ];
+        follow_bot(&mut subs, &seen, &[], &live);
+        assert_eq!(
+            seen.alerts.take(),
+            [(1, AlertKind::Bot), (3, AlertKind::Bot)]
+        );
+    }
+
+    #[test]
+    fn muted_bot_alerts_nothing() {
+        // 静音之后：历史里还开着的卡片、实时来的提醒都不弹；取消静音后的照弹。
+        let seen = Seen::default();
+        let mut subs = Subs::new(None);
+        let history = [
+            bot_card(1, HOUR, "c1", "卡片", DAY as i64),
+            bot_muted(2, true),
+        ];
+        let live = [
+            bot_notice(3, 0, "静音时来的"),
+            bot_muted(4, false),
+            bot_notice(5, 0, "取消静音后来的"),
+        ];
+        follow_bot(&mut subs, &seen, &history, &live);
+        assert_eq!(seen.alerts.take(), [(5, AlertKind::Bot)]);
+
+        // 静音期间写的，取消静音以后也不补弹。
+        let seen = Seen::default();
+        let mut subs = Subs::new(None);
+        let history = [
+            bot_muted(1, true),
+            bot_card(2, HOUR, "c2", "静音时来的卡片", DAY as i64),
+            bot_muted(3, false),
+        ];
+        follow_bot(&mut subs, &seen, &history, &[]);
+        assert_eq!(seen.alerts.take(), []);
+    }
+
+    #[test]
+    fn bot_alerts_name_the_bot_and_say_what_it_wants() {
+        let seen = Seen::default();
+        let mut subs = Subs::new(None);
+        subs.listed(&[], Some(&[bot(BOT)]));
+        let live = [
+            bot_card(1, 0, "c1", "深挖 owner/repo", DAY as i64),
+            bot_line(
+                2,
+                0,
+                r#""kind":"card_state","notify":true,"card":"c1","state":"failed","text":"失败，可重新批准","actions":[["approve","重新批准"]]"#,
+            ),
+            bot_notice(3, 0, "每日热门 运行失败"),
+            bot_line(
+                4,
+                0,
+                r#""kind":"report","notify":true,"title":"深挖 owner/repo","result":{"summary":"值得用。\n第二行","items":[]}"#,
+            ),
+        ];
+        follow_bot(&mut subs, &seen, &[], &live);
+        assert_eq!(seen.titles.take(), ["示例"; 4], "标题是 bot 的显示名");
+        assert_eq!(
+            seen.bodies.take(),
+            [
+                "等你批准：深挖 owner/repo",
+                "深挖 owner/repo：失败，可重新批准",
+                "每日热门 运行失败：详情",
+                "深挖 owner/repo：值得用。",
+            ]
+        );
+    }
+
+    #[test]
+    fn bot_alerts_use_n_watermark_across_reset() {
+        // bot 服务整理日志会整份换文件：位置变小、行编号不变。通知水位（桌面端、手机端的 Notifier）按提醒的
+        // seq 记，bot 的 seq 是行编号：换文件后还开着的卡片不重弹，之后的新提醒照弹。
+        let fired = RefCell::new(Vec::new());
+        let notifier = RefCell::new(crate::Notifier::default());
+        let alert = |key: &str, alert: &Alert| {
+            if notifier.borrow_mut().observe(key, alert.seq) {
+                fired.borrow_mut().push(alert.seq);
+            }
+        };
+        let ui = |_: UiEvent| {};
+        let mut subs = Subs::new(None);
+        let report = |n| bot_line(n, DAY, r#""kind":"report","title":"日报","result":{}"#);
+        let card = bot_card(4, 0, "c4", "还在等你", DAY as i64);
+        let (old, end) = laid_out(0, &[report(1), report(2), report(3)]);
+        let (live, _) = laid_out(end, std::slice::from_ref(&card));
+        subs.subscribe(BOT, 0, false, &ui, &alert);
+        subs.attached(BOT, end, Some("o1".into()), &ui, &alert);
+        for msg in old.into_iter().chain(live) {
+            subs.stream(BOT, msg, &ui, &alert);
+        }
+        assert_eq!(fired.borrow().as_slice(), [4]);
+
+        // 整理后的新文件只剩卡片 4（还开着）：身份变了，清掉重订。
+        let (rewritten, end) = laid_out(0, &[card]);
+        let again = subs.attached(BOT, end, Some("o2".into()), &ui, &alert);
+        let from_zero = ClientMsg::Attach {
+            session: BOT.into(),
+            after: 0,
+        };
+        assert_eq!(again, [from_zero]);
+        subs.attached(BOT, end, Some("o2".into()), &ui, &alert);
+        let (live, _) = laid_out(end, &[bot_notice(5, 0, "整理后的新提醒")]);
+        for msg in rewritten.into_iter().chain(live) {
+            subs.stream(BOT, msg, &ui, &alert);
+        }
+        assert_eq!(fired.take(), [4, 5]);
     }
 }

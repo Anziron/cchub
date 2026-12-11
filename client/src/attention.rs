@@ -21,6 +21,8 @@ pub enum AlertKind {
     Remind,
     /// 一轮正常结束且超过 [`LONG_TURN_MS`]。只提醒实时的。
     Done,
+    /// bot 对话里标了要弹的一行（等你批准的卡片、你在等的结果、提醒），见 `bot_alerts.rs`。
+    Bot,
 }
 
 /// 超过这么久的一轮结束时通知（用户 12-11 定：3 分钟）。
@@ -39,7 +41,7 @@ pub struct Alert {
 }
 
 impl Alert {
-    fn new(seq: u64, kind: AlertKind, body: String) -> Self {
+    pub(crate) fn new(seq: u64, kind: AlertKind, body: String) -> Self {
         Self {
             seq,
             kind,
@@ -246,7 +248,7 @@ fn finished(seq: u64, event: &Value) -> Option<Alert> {
 }
 
 /// 第一个非空行。
-fn first_line(text: &str) -> &str {
+pub(crate) fn first_line(text: &str) -> &str {
     text.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
@@ -261,7 +263,8 @@ fn file_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn clip(text: String) -> String {
+/// 通知正文截到 [`MAX_BODY`] 个字。
+pub(crate) fn clip(text: String) -> String {
     if text.chars().count() <= MAX_BODY {
         return text;
     }

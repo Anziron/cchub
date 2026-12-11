@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod attention;
+mod bot_alerts;
 mod cache;
 mod subs;
 
@@ -15,8 +16,8 @@ use std::future::Future;
 use std::time::Duration;
 
 use cchub_protocol::{
-    is_user_message, with_deflate_query, with_version_query, ClientMsg, ConnectionState, Frame,
-    FrameDecoder, Outbox, ServerMsg, SessionInfo, UiEvent, PROTOCOL_VERSION,
+    is_user_message, with_deflate_query, with_version_query, BotInfo, ClientMsg, ConnectionState,
+    Frame, FrameDecoder, Outbox, ServerMsg, SessionInfo, UiEvent, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -50,7 +51,8 @@ impl HubClient {
         )
     }
 
-    /// 界面可能不在时用：定时取会话列表，自己订阅运行中的会话，这样别处新开的会话也能发通知。
+    /// 界面可能不在时用：定时取会话列表，自己订阅运行中的会话和所有 bot 对话，这样别处新开的会话、
+    /// bot 发来的卡片也能发通知。
     /// `hubd` 不主动推送列表，所以只能取。这些事件不进界面，只用来提醒，也写进本机缓存；
     /// 界面之后自己订阅时从缓存（没有缓存就从头）重放，不会显示两遍。
     pub fn watching(
@@ -407,8 +409,8 @@ impl State {
                 mem_available_mb,
                 bots,
             } => {
-                self.subs.listed(&sessions);
-                let attach = self.watch_running(&sessions, on_event, on_attention);
+                self.subs.listed(&sessions, bots.as_deref());
+                let attach = self.watch_listed(&sessions, bots.as_deref(), on_event, on_attention);
                 on_event(UiEvent::Sessions {
                     sessions,
                     mem_available_mb,
@@ -513,23 +515,24 @@ impl State {
         }
     }
 
-    /// 运行中但还没人订阅的会话，返回要发的订阅消息。
-    fn watch_running(
+    /// 运行中的会话和所有 bot 对话，还没人订阅的，返回要发的订阅消息。bot 不看它的服务在不在跑：
+    /// 卡片、提醒随时会来，服务停着时订上，恢复后发的照样能弹。
+    fn watch_listed(
         &mut self,
         sessions: &[SessionInfo],
+        bots: Option<&[BotInfo]>,
         on_event: &impl Fn(UiEvent),
         on_attention: &impl Fn(&str, &Alert),
     ) -> Vec<ClientMsg> {
         if self.watch.is_none() {
             return Vec::new();
         }
+        let running = sessions.iter().filter(|s| s.running).map(|s| s.id.as_str());
+        let bots = bots.unwrap_or_default().iter().map(|b| b.id.as_str());
         let mut attach = Vec::new();
-        for session in sessions {
-            if session.running && !self.subs.contains(&session.id) {
-                let msg = self
-                    .subs
-                    .subscribe(&session.id, 0, true, on_event, on_attention);
-                attach.push(msg);
+        for key in running.chain(bots) {
+            if !self.subs.contains(key) {
+                attach.push(self.subs.subscribe(key, 0, true, on_event, on_attention));
             }
         }
         attach
@@ -995,6 +998,96 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn watching_subscribes_all_bots() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (alerts_tx, mut alerts) = mpsc::unbounded_channel();
+        let (client, task) = HubClient::watching(
+            url,
+            Duration::from_millis(10),
+            Duration::from_secs(3600),
+            None,
+            move |event| {
+                let _ = events_tx.send(event);
+            },
+            move |key: &str, alert: &Alert| {
+                let _ = alerts_tx.send((key.to_string(), alert.seq, alert.body.clone()));
+            },
+        );
+        tokio::spawn(task);
+        let mut server = accept_hub(&listener).await;
+        assert_eq!(next_client_msg(&mut server).await, ClientMsg::List);
+
+        // bot 服务停着（running: false）也订：它恢复后发的卡片、提醒照样要弹。
+        let bot = |id: &str| cchub_protocol::BotInfo {
+            id: id.into(),
+            title: "示例".into(),
+            updated: None,
+            running: false,
+        };
+        let list = Frame {
+            session: None,
+            msg: ServerMsg::Sessions {
+                sessions: Vec::new(),
+                mem_available_mb: None,
+                bots: Some(vec![bot("@demo-bot"), bot("@demo-other")]),
+            },
+        };
+        let list = Message::Text(serde_json::to_string(&list).unwrap().into());
+        server.send(list.clone()).await.unwrap();
+        for key in ["@demo-bot", "@demo-other"] {
+            let attach = ClientMsg::Attach {
+                session: key.into(),
+                after: 0,
+            };
+            let sent = tokio::time::timeout(Duration::from_secs(5), next_client_msg(&mut server));
+            assert_eq!(sent.await.expect("没订阅 bot"), attach);
+        }
+
+        let to_bot = |msg| {
+            let frame = Frame {
+                session: Some("@demo-bot".into()),
+                msg,
+            };
+            Message::Text(serde_json::to_string(&frame).unwrap().into())
+        };
+        let card = r#"{"v":1,"n":7,"at":"2026-12-11T01:00:13Z","kind":"card","src":"c","notify":true,"card":"c1","title":"深挖 owner/repo","text":"理由","fields":[],"hash":"h","expires":"2099-01-01T00:00:00Z","actions":[]}"#;
+        let attached = ServerMsg::Attached {
+            live: 0,
+            origin: Some("o1".into()),
+        };
+        server.send(to_bot(attached)).await.unwrap();
+        let line = ServerMsg::Event {
+            seq: 0,
+            next: card.len() as u64 + 1,
+            class: EventClass::Durable,
+            payload: card.into(),
+        };
+        server.send(to_bot(line)).await.unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(5), alerts.recv());
+        let expected = (
+            "@demo-bot".to_string(),
+            7,
+            "等你批准：深挖 owner/repo".into(),
+        );
+        assert_eq!(received.await.unwrap().unwrap(), expected);
+
+        // 已经订了的不再订：第二次的列表处理完以后，下一条客户端消息是界面发的。
+        server.send(list).await.unwrap();
+        let mut lists = 0;
+        while lists < 2 {
+            let received = tokio::time::timeout(Duration::from_secs(5), events.recv());
+            if let UiEvent::Sessions { .. } = received.await.unwrap().unwrap() {
+                lists += 1;
+            }
+        }
+        client.send(ClientMsg::List).unwrap();
+        let sent = tokio::time::timeout(Duration::from_secs(5), next_client_msg(&mut server));
+        assert_eq!(sent.await.unwrap(), ClientMsg::List);
     }
 
     /// 界面靠 `live` 区分重放的历史和实时事件（历史里的旧额度不能当成最新的）。

@@ -11,7 +11,9 @@ pub mod sync;
 pub mod uplink;
 pub mod wire;
 
-pub use bots::{bot_key, bot_name, valid_bot_name, BotInfo, BOT_PREFIX, INPUT_LINE_MAX};
+pub use bots::{
+    bot_key, bot_name, format_utc, parse_utc, valid_bot_name, BotInfo, BOT_PREFIX, INPUT_LINE_MAX,
+};
 pub use codec::{
     wants_deflate, with_deflate_query, DecodeError, FrameDecoder, FrameEncoder, DEFLATE_QUERY,
 };

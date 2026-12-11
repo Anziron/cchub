@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cchub_protocol::{bot_key, valid_bot_name, AckError, BotInfo, Dedupe, INPUT_LINE_MAX};
+use cchub_protocol::{
+    bot_key, format_utc, valid_bot_name, AckError, BotInfo, Dedupe, INPUT_LINE_MAX,
+};
 
 use crate::session::Written;
 
@@ -119,7 +121,7 @@ impl Bots {
         let envelope = serde_json::json!({
             "v": 1,
             "id": id,
-            "at": utc_seconds(now.as_secs()),
+            "at": format_utc(now.as_secs()),
             "via": {"login": via.login, "node": via.node},
             "line": line,
         });
@@ -166,27 +168,6 @@ fn mtime_secs(path: &Path) -> Option<u64> {
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
-/// Unix 秒 → `2026-12-11T01:00:12Z`（UTC），和对话日志每行的 `at` 一个写法。
-fn utc_seconds(secs: u64) -> String {
-    let (days, rest) = (secs / 86_400, secs % 86_400);
-    // 公历日期：Howard Hinnant 的 civil_from_days（从 0000-03-01 起算的 400 年周期）。
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,14 +189,6 @@ mod tests {
             assert_eq!(cchub_protocol::bot_name(&key), Some(name));
         }
         assert_eq!(cchub_protocol::bot_name("session-1"), None);
-    }
-
-    #[test]
-    fn formats_utc_like_the_chat_log() {
-        assert_eq!(utc_seconds(0), "1970-01-01T00:00:00Z");
-        assert_eq!(utc_seconds(1_765_414_812), "2025-12-11T01:00:12Z");
-        assert_eq!(utc_seconds(1_709_210_096), "2024-02-29T12:34:56Z");
-        assert_eq!(utc_seconds(4_102_444_799), "2099-12-31T23:59:59Z");
     }
 
     #[test]

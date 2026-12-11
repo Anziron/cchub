@@ -1,6 +1,7 @@
 //! 本机缓存打开过的会话内容：重启、刷新网页、从托盘重开后，先显示本机已有的部分，再从缓存末尾向 `hubd` 续订。
 //!
-//! 布局：`<根>/<服务器地址转成的文件名>/<会话 ID>`，每会话一个文件。第一行是头 `cchub-cache\t<格式版本>\t<origin>`，
+//! 布局：`<根>/<服务器地址转成的文件名>/<会话 ID>`，每会话一个文件；bot 对话同样存，文件名是它的键 `@<bot>`。
+//! 第一行是头 `cchub-cache\t<格式版本>\t<origin>`，
 //! `origin` 是 `hubd` 报的日志身份（见 `ServerMsg::Attached`）。之后每行一条不可跳过的事件：
 //! `<from>\t<seq>\t<next>\t<class>\t<原文>`。`[seq, next)` 是它在 `out` 里的位置；`from` 是上一条的 `next`
 //! （第一条是 0），`[from, seq)` 里只有可跳过的逐字片段，没有存。
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use cchub_protocol::{EventClass, ImageData};
+use cchub_protocol::{bot_name, EventClass, ImageData};
 
 const MAGIC: &str = "cchub-cache";
 /// 行格式的版本：改了格式就加一，不认识的旧文件整份删掉重下。
@@ -687,12 +688,14 @@ fn dir_name(url: &str) -> String {
     name
 }
 
-/// 会话 ID 当文件名用：规则和 `hubd` 的一样（1～64 个字母、数字、`-`、`_`），拼不出别的路径。
+/// 会话 ID 或 bot 键当文件名用：会话 ID 的规则和 `hubd` 的一样（1～64 个字母、数字、`-`、`_`），
+/// bot 键是 `@` 加同样规则的名字（protocol 的 `bot_name`），都拼不出别的路径。
 fn valid_session(id: &str) -> bool {
-    (1..=64).contains(&id.len())
+    let session_id = (1..=64).contains(&id.len())
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    session_id || bot_name(id).is_some()
 }
 
 /// 一行日志的图片存在哪个文件里。会话 ID 里没有点，和事件文件不会撞名。
