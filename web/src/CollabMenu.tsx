@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dropdown, MenuItem } from "./Common.tsx";
-import { collabLabel, executorDefaults, validModelName, type CollabSetting, type Executor } from "./collab.ts";
+import { AUTO_EFFORT, collabLabel, executorDefaults, validModelName, type CollabSetting, type Executor } from "./collab.ts";
 import type { Store } from "./store.ts";
 
 interface Props {
@@ -78,8 +78,8 @@ function CollabPanel({ store, draftKey, cwd }: Props) {
           {!validModelName(value) && <small className="pane-error">模型名只能有字母、数字和 . _ -</small>}
         </label>}
         {!!executor?.efforts.length && <label className="field">强度
-          <select value={setting?.effort ?? executor.defaultEffort ?? ""} disabled={!executor.available} onChange={event => update({ effort: event.target.value || undefined })}>
-            {!executor.defaultEffort && <option value="">默认</option>}
+          <select value={setting?.effort ?? AUTO_EFFORT} disabled={!executor.available} onChange={event => update({ effort: event.target.value })}>
+            <option value={AUTO_EFFORT}>自动（Claude 按难易自己判断）</option>
             {executor.efforts.map(e => <option key={e}>{e}</option>)}
           </select>
         </label>}

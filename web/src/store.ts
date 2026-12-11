@@ -13,7 +13,7 @@ import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedCollab, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import { lastCollabTag, parseOptions, splitCollab, withCollab, type CollabSetting, type OptionsState } from "./collab.ts";
+import { AUTO_EFFORT, lastCollabTag, parseOptions, splitCollab, withCollab, type CollabSetting, type OptionsState } from "./collab.ts";
 import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import type { DeviceInfo } from "./generated/DeviceInfo.ts";
 import {
@@ -935,7 +935,7 @@ export class Store {
     const executor = state.executors.find(e => e.id === setting.executor);
     if (!executor) return setting;
     // 重新检测后，同一执行器可能已经换了支持的强度或速度选项。
-    const effort = setting.effort && executor.efforts.includes(setting.effort) ? setting.effort : executor.defaultEffort;
+    const effort = setting.effort === AUTO_EFFORT || (setting.effort && executor.efforts.includes(setting.effort)) ? setting.effort : AUTO_EFFORT;
     return { ...setting, effort: executor.efforts.length && effort ? effort : undefined,
       fast: executor.fast ? setting.fast ?? executor.defaultFast : undefined };
   }

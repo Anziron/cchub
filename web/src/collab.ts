@@ -40,9 +40,12 @@ export function parseOptions(raw: string | null): OptionsState {
   return { error: "协同选项的格式不对，请检查服务器上的 cc-exec" };
 }
 
+/** 强度「自动」：由 Claude 按任务难易定（规则在服务器的 CLAUDE.md），所以不出现在服务器给的 `efforts` 里。 */
+export const AUTO_EFFORT = "auto";
+
 export function executorDefaults(e: Executor): CollabSetting {
   return { enabled: true, executor: e.id, model: "auto",
-    ...(e.efforts.length && e.defaultEffort ? { effort: e.defaultEffort } : {}),
+    ...(e.efforts.length ? { effort: AUTO_EFFORT } : {}),
     ...(e.fast ? { fast: e.defaultFast } : {}) };
 }
 
@@ -61,7 +64,8 @@ export function collabTag(setting?: CollabSetting): string {
 
 export function collabLabel(setting?: CollabSetting): string {
   if (!setting?.enabled) return "已关闭";
-  return [setting.executor, setting.model === "auto" ? "自动" : setting.model, setting.effort,
+  const effort = setting.effort === AUTO_EFFORT ? "强度自动" : setting.effort;
+  return [setting.executor, setting.model === "auto" ? "自动" : setting.model, effort,
     setting.fast === undefined ? undefined : setting.fast ? "fast" : "标准速度"].filter(Boolean).join(" · ");
 }
 

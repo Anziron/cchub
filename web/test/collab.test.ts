@@ -56,10 +56,10 @@ test("自填模型名只接受 1 到 64 个指定字符", () => {
   for (const name of ["", "a".repeat(65), "模型", "part/name", "a b", 'a"', "a\n"]) assert.ok(!validModelName(name));
 });
 
-test("执行器的强度和 fast 默认值来自本次读取", () => {
+test("强度默认「自动」（有强度可选时），fast 默认值来自本次读取", () => {
   const executor = { id: "other", name: "other", available: true, detectedAt: "", note: "", models: [],
     efforts: ["mid"], defaultEffort: "mid", fast: true, defaultFast: false };
-  assert.deepEqual(executorDefaults(executor), { enabled: true, executor: "other", model: "auto", effort: "mid", fast: false });
+  assert.deepEqual(executorDefaults(executor), { enabled: true, executor: "other", model: "auto", effort: "auto", fast: false });
   assert.deepEqual(executorDefaults({ ...executor, efforts: [], fast: false }), { enabled: true, executor: "other", model: "auto" });
   assert.deepEqual(parseOptions(JSON.stringify({ executors: [executor] })), { executors: [executor] });
   assert.ok("error" in parseOptions('{"executors":[{}]}'));
@@ -141,4 +141,12 @@ test("重读发现执行器不再支持强度和 fast，已有设置也省略这
   hub.emit({ type: "collab_options", cwd: "/work", options: JSON.stringify({ executors: [executor] }), error: null });
   store.sendText(store.sessions.get("s")!, "继续");
   assert.equal(hub.users()[0].body.message.content, '继续\n\n<cc-collab executor="codex" model="auto" />');
+});
+
+test("强度自动：标签写 effort=\"auto\"，显示成「强度自动」", () => {
+  const auto = { enabled: true, executor: "codex", model: "auto", effort: "auto", fast: true };
+  const autoTag = '<cc-collab executor="codex" model="auto" effort="auto" fast="on" />';
+  assert.equal(collabTag(auto), autoTag);
+  assert.equal(collabLabel(auto), "codex · 自动 · 强度自动 · fast");
+  assert.deepEqual(splitCollab("做这个\n\n" + autoTag), { text: "做这个", tag: autoTag, label: "codex · 自动 · 强度自动 · fast" });
 });
