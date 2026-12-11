@@ -222,11 +222,12 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
 /** 用户的消息：文字气泡；带截图时图片在上、气泡在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
 function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user" }>; turn?: boolean; session?: string }) {
   const images = item.images?.length ? item.images : null;
-  const { text, label } = splitCollab(item.text);
+  // 末尾的协同设置是带给 Claude 的，不显示：开关状态只看输入框工具栏的「协同」按钮（用户 2026-12-11 定）。
+  const { text } = splitCollab(item.text);
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
       {images ? <MessageImages images={images} session={session} seq={item.seq} /> : null}
-      {item.text || !images ? <div className="user-text">{text}{label && <>{text && <br />}<small className="chip">协同：{label}</small></>}</div> : null}
+      {text || !images ? <div className="user-text">{text}</div> : null}
     </div>
   );
 }
