@@ -1158,3 +1158,26 @@ button.proc-row:hover { background: var(--hover); }
 .cache-limit .menu { min-width: 120px; }
 .cache-panel .actions .push { margin-left: auto; }
 .btn.solid.danger { background: var(--del); color: var(--on-solid); }
+
+/* 协同只在输入框里占一个工具按钮，窄屏的面板贴在视口内。 */
+.collab-trigger { min-width: 0; max-width: 38%; }
+.collab-trigger .dd-btn { max-width: 100%; }
+.collab-panel { width: 320px; padding: 10px 12px; }
+.collab-panel fieldset { min-width: 0; margin: 8px 0; padding: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.collab-panel fieldset:disabled { color: var(--faint); }
+.collab-panel .field { display: grid; grid-template-columns: 3.2em minmax(0, 1fr); align-items: center; margin: 7px 0; }
+.collab-panel .field select { min-width: 0; padding: 4px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface); }
+.collab-panel .pane-error { grid-column: 2; }
+.collab-panel .mi-hint { white-space: normal; text-align: right; }
+.collab-panel .menu-foot { margin: 8px 0 0; }
+.collab-panel .link-btn { flex: none; margin-left: auto; }
+.collab-choice { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 13px; }
+.collab-choice small { margin-left: auto; color: var(--faint); }
+.collab-choice input { appearance: none; flex: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 8px; background: var(--line-2); }
+.collab-choice input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.collab-choice input:checked { background: var(--accent); }
+.collab-choice input:checked::after { transform: translateX(12px); }
+.collab-panel :is(select, input):disabled { opacity: .55; }
+@media (max-width: 640px) {
+  .collab-panel { right: 12px !important; }
+}

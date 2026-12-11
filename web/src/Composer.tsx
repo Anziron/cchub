@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { commandInput, handleCommandMenuKey } from "./commandMenu.ts";
 import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
+import { CollabMenu } from "./CollabMenu.tsx";
 import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.tsx";
 import { navigateHistory, threadHistory, type HistoryState } from "./history.ts";
 import { Icon } from "./Icon.tsx";
@@ -371,6 +372,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
           <div className="tools">
             <ModeLabel mode={thread.permissionMode} />
             <span className="grow" />
+            <CollabMenu key={draftKey} store={store} draftKey={draftKey} cwd={session.cwd ?? session.thread.cwd} />
             <ModelMenu
               models={store.models}
               model={newSide ? model ?? session.thread.model : thread.model}
@@ -516,6 +518,7 @@ export function Welcome({ store }: { store: Store }) {
           <div className="tools">
             <ModeLabel />
             <span className="grow" />
+            <CollabMenu store={store} draftKey={NEW_DRAFT} cwd={store.cwd} />
             <ModelMenu
               models={store.models}
               model={model}

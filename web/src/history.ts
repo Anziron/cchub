@@ -1,4 +1,5 @@
 import type { Thread } from "./model.ts";
+import { splitCollab } from "./collab.ts";
 
 export interface HistoryState {
   draft: string;
@@ -19,7 +20,11 @@ interface HistoryInput {
 }
 
 export function threadHistory(thread: Thread): string[] {
-  return thread.items.flatMap((item) => item.kind === "user" && item.state !== "failed" && item.text.trim() ? [item.text] : []);
+  return thread.items.flatMap((item) => {
+    if (item.kind !== "user" || item.state === "failed") return [];
+    const { text } = splitCollab(item.text);
+    return text.trim() ? [text] : [];
+  });
 }
 
 /** 翻阅期间固定条目和草稿，收到新消息时才不会跳到别的位置。 */

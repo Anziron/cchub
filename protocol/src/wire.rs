@@ -82,6 +82,7 @@ pub enum ClientMsg {
         #[serde(default)]
         tz_offset: i32,
     },
+    CollabOptions { cwd: String },
     /// 列出所有登记的设备和在线状态。
     Devices,
     /// 查服务器负载：CPU、内存，以及各会话和其他进程的占用。
@@ -264,6 +265,11 @@ pub enum ServerMsg {
         stats: Option<String>,
         error: Option<String>,
     },
+    CollabOptions {
+        cwd: String,
+        options: Option<String>,
+        error: Option<String>,
+    },
     /// 回复 `Devices`。
     Devices {
         devices: Vec<DeviceInfo>,
@@ -370,6 +376,11 @@ pub enum UiEvent {
     },
     Usage {
         stats: Option<String>,
+        error: Option<String>,
+    },
+    CollabOptions {
+        cwd: String,
+        options: Option<String>,
         error: Option<String>,
     },
     Devices {

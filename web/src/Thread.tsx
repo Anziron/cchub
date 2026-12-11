@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AskCard } from "./AskCard.tsx";
+import { splitCollab } from "./collab.ts";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
 import { baseName, logItems, type GalleryItem } from "./logImages.ts";
@@ -221,10 +222,11 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
 /** 用户的消息：文字气泡；带截图时图片在上、气泡在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
 function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user" }>; turn?: boolean; session?: string }) {
   const images = item.images?.length ? item.images : null;
+  const { text, label } = splitCollab(item.text);
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
       {images ? <MessageImages images={images} session={session} seq={item.seq} /> : null}
-      {item.text || !images ? <div className="user-text">{item.text}</div> : null}
+      {item.text || !images ? <div className="user-text">{text}{label && <>{text && <br />}<small className="chip">协同：{label}</small></>}</div> : null}
     </div>
   );
 }
@@ -364,7 +366,7 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
     };
   }, [toBottom]);
   const thread = session.thread;
-  const turns = thread.items.flatMap((item) => (item.kind === "user" ? [{ id: item.id, text: item.text || (item.images?.length ? "[截图]" : "") }] : []));
+  const turns = thread.items.flatMap((item) => (item.kind === "user" ? [{ id: item.id, text: splitCollab(item.text).text || (item.images?.length ? "[截图]" : "") }] : []));
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const [current, setCurrent] = useState(-1);

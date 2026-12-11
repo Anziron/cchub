@@ -259,7 +259,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ] }] : []),
   ...["补充单元测试", "smoke test", "smoke test", "smoke test", "smoke test", "smoke test"].map((title, i) => ({ id: `old${i}`, title, running: false, lines: [user(title)] })),
   { id: "approval-side", title: "登录提示的措辞", parent: "approval", running: false, lines: [
-    demoInit("demo-side"), user("两种登录失败用同一句提示，可以怎么写？"),
+    demoInit("demo-side"), user('两种登录失败用同一句提示，可以怎么写？\n\n<cc-collab executor="codex" model="auto" effort="xhigh" fast="on" />'),
     assistant("side-answer", [{ type: "text", text: "可以写「账号或密码错误，请重新输入」。" }]),
     JSON.stringify({ type: "result", subtype: "success" }),
   ] },
@@ -348,6 +348,21 @@ export const demoHub: Hub = {
         ? Array.from({ length: 400 }, (_, i) => `[${i}] ${"building module ".repeat(1 + (i % 12))}`).join("\n")
         : "tick 1\ntick 2\n构建完成\n";
       emit({ type: "task_output", path: msg.path, text, error: null });
+    } else if (msg.type === "collab_options") {
+      if (scene === "collab-old") {
+        emit({ type: "error", session: null, message: "无法解析消息：unknown variant `collab_options`, expected one of `start`, `list`" });
+      } else {
+        const device = msg.cwd.startsWith("/mnt/") ? "zj-company" : null;
+        const detectedAt = "2026-12-11 02:02";
+        const options = { version: 1, device, executors: [
+          { id: "codex", name: "codex", available: !!device, note: "已登录 · codex-cli 0.169.0（桌面版自带）", detectedAt,
+            models: [{ id: "gpt-6.2-astra", note: "难档" }, { id: "gpt-6.2-sol", note: "一般档" }],
+            efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "xhigh", fast: true, defaultFast: true },
+          { id: "cursor", name: "cursor-agent", available: false, note: "未安装", detectedAt, models: [], efforts: [], defaultEffort: null, fast: false, defaultFast: false },
+        ] };
+        const error = scene === "collab-error" ? "协同选项命令没有安装，或运行超时" : null;
+        setTimeout(() => emit({ type: "collab_options", cwd: msg.cwd, options: error ? null : JSON.stringify(options), error }), 100);
+      }
     } else if (msg.type === "usage") {
       // 假统计：最近 120 天，工作日多、周末少，三个模型加一个零星的。
       const today = new Date();

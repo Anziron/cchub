@@ -22,6 +22,7 @@ use tokio::sync::mpsc;
 use tokio::task::{spawn_blocking, JoinHandle};
 
 use crate::auth;
+use crate::collab;
 use crate::device::{self, Probes, Subscription};
 use crate::host::{valid_model, Launch, ProcessHost};
 use crate::load;
@@ -51,6 +52,7 @@ pub struct App {
     pub title_memory_mb: u64,
     /// 用量统计命令，协议见 `usage.rs`；为空时关闭。
     pub usage_cmd: String,
+    pub collab_cmd: String,
     pub usage_lock: tokio::sync::Mutex<()>,
     /// 服务器负载：留着上一次采样，CPU 使用率靠两次相减。
     pub load: load::Sampler,
@@ -212,6 +214,10 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             }
             ClientMsg::Usage { tz_offset } => {
                 tokio::spawn(usage_stats(app.clone(), *tz_offset, tx.clone()));
+                continue;
+            }
+            ClientMsg::CollabOptions { cwd } => {
+                tokio::spawn(collab_options(app.clone(), cwd.clone(), tx.clone()));
                 continue;
             }
             ClientMsg::Devices => {
@@ -455,6 +461,7 @@ async fn handle(
         | ClientMsg::Mount { .. }
         | ClientMsg::TaskOutput { .. }
         | ClientMsg::Usage { .. }
+        | ClientMsg::CollabOptions { .. }
         | ClientMsg::Devices
         | ClientMsg::HostLoad
         | ClientMsg::Images { .. } => {}
@@ -560,6 +567,23 @@ async fn task_output(path: String, tx: mpsc::Sender<Frame>) {
         Err(error) => (None, Some(error)),
     };
     let msg = ServerMsg::TaskOutput { path, text, error };
+    let _ = tx.send(Frame { session: None, msg }).await;
+}
+
+async fn collab_options(app: Arc<App>, cwd: String, tx: mpsc::Sender<Frame>) {
+    let path = cwd.clone();
+    let result = spawn_blocking(move || collab::options(&app.collab_cmd, &path))
+        .await
+        .unwrap_or_else(|_| Err("没能读取协同选项，请重新读取".to_string()));
+    let (options, error) = match result {
+        Ok(text) => (Some(text), None),
+        Err(error) => (None, Some(error)),
+    };
+    let msg = ServerMsg::CollabOptions {
+        cwd,
+        options,
+        error,
+    };
     let _ = tx.send(Frame { session: None, msg }).await;
 }
 
