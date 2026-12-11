@@ -352,7 +352,7 @@ export const demoHub: Hub = {
       if (scene === "collab-old") {
         emit({ type: "error", session: null, message: "无法解析消息：unknown variant `collab_options`, expected one of `start`, `list`" });
       } else {
-        const device = msg.cwd.startsWith("/mnt/") ? "zj-company" : null;
+        const device = msg.cwd.startsWith("/mnt/") ? "laptop" : null;
         const detectedAt = "2026-12-11 02:02";
         const options = { version: 1, device, executors: [
           { id: "codex", name: "codex", available: !!device, note: "已登录 · codex-cli 0.169.0（桌面版自带）", detectedAt,
