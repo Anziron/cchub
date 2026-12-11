@@ -333,6 +333,8 @@ fn c_path(path: &Path) -> io::Result<CString> {
 pub struct LogStat {
     pub len: u64,
     pub origin: Option<String>,
+    /// 跟读 bot 日志时核对文件换没换（`follow.rs`）。
+    pub inode: u64,
 }
 
 /// 身份是 inode 加创建时间：会话目录被清理后同一 ID 重建，新的 `out` 可能复用旧 inode，但创建时间不同
@@ -346,8 +348,12 @@ pub fn stat_log(path: &Path) -> io::Result<LogStat> {
     let rc = unsafe { libc::statx(libc::AT_FDCWD, c.as_ptr(), 0, mask, buf.as_mut_ptr()) };
     if rc != 0 {
         // 老内核没有 statx、容器禁用了它：照常取长度，只是没有身份（客户端不用缓存）。
-        let len = fs::metadata(path)?.len();
-        return Ok(LogStat { len, origin: None });
+        let meta = fs::metadata(path)?;
+        return Ok(LogStat {
+            len: meta.len(),
+            origin: None,
+            inode: std::os::unix::fs::MetadataExt::ino(&meta),
+        });
     }
     // SAFETY: statx 成功时已写好整个结构；就算没写，清零的结构也是合法值。
     let stat = unsafe { buf.assume_init() };
@@ -358,6 +364,7 @@ pub fn stat_log(path: &Path) -> io::Result<LogStat> {
     Ok(LogStat {
         len: stat.stx_size,
         origin,
+        inode: stat.stx_ino,
     })
 }
 

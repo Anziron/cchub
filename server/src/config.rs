@@ -27,6 +27,10 @@ pub struct Config {
     pub claude_cmd: String,
     /// 允许连接的 Tailscale 账号。
     pub allowed_users: Vec<String>,
+    /// 只放行这些设备（Tailscale 的设备名）；空表示不限，只看账号。
+    pub allowed_nodes: Vec<String>,
+    /// bot 对话的目录（`bots.rs`）；不配就没有 bot，和以前完全一样。
+    pub bots_dir: Option<PathBuf>,
     /// 运行日志的保留时长。
     pub retention: Duration,
     /// 单个会话 unit 的 `MemoryMax`，0 表示不限制。
@@ -55,12 +59,16 @@ impl Config {
         let listen: SocketAddr = listen
             .parse()
             .map_err(|_| format!("HUBD_LISTEN 不是合法地址：{listen}"))?;
-        let allowed_users: Vec<String> = var("HUBD_ALLOWED_USERS", "")
-            .split(',')
-            .map(str::trim)
-            .filter(|user| !user.is_empty())
-            .map(str::to_string)
-            .collect();
+        let list = |name: &str| -> Vec<String> {
+            var(name, "")
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let allowed_users = list("HUBD_ALLOWED_USERS");
+        let allowed_nodes = list("HUBD_ALLOWED_NODES");
         // 连上 hubd 就等于能在服务器上执行命令，只能监听回环地址，或校验身份的 Tailscale 地址。
         if !listen.ip().is_loopback() {
             if !is_tailscale_ip(listen.ip()) {
@@ -77,6 +85,13 @@ impl Config {
                 "HUBD_STATE_DIR 必须是绝对路径：{}",
                 state_dir.display()
             ));
+        }
+        let bots_dir = env::var("HUBD_BOTS_DIR")
+            .ok()
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from);
+        if let Some(dir) = bots_dir.as_ref().filter(|dir| !dir.is_absolute()) {
+            return Err(format!("HUBD_BOTS_DIR 必须是绝对路径：{}", dir.display()));
         }
         let retention_days = var("HUBD_RETENTION_DAYS", "7");
         let retention_days: u64 = retention_days
@@ -110,6 +125,8 @@ impl Config {
             title_memory_max_mb,
             usage_cmd: var("HUBD_USAGE_CMD", "cchub-usage"),
             allowed_users,
+            allowed_nodes,
+            bots_dir,
             retention: Duration::from_secs(retention_days * 24 * 60 * 60),
             session_memory_max_mb,
             min_available_mb,

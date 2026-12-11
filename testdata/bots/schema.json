@@ -1,0 +1,162 @@
+{
+ "version": 1,
+ "common": {
+  "v": "int",
+  "n": "int",
+  "at": "time",
+  "kind": "str",
+  "src": "str"
+ },
+ "common_optional": {
+  "notify": "bool"
+ },
+ "kinds": {
+  "report": {
+   "required": {
+    "routine": "str",
+    "run": "str",
+    "title": "str",
+    "result": "object"
+   },
+   "optional": {
+    "item_actions": "pairs"
+   }
+  },
+  "card": {
+   "required": {
+    "card": "str",
+    "title": "str",
+    "text": "str",
+    "fields": "pairs",
+    "hash": "str",
+    "expires": "time",
+    "actions": "pairs"
+   },
+   "optional": {}
+  },
+  "card_state": {
+   "required": {
+    "card": "str",
+    "state": "card_state"
+   },
+   "optional": {
+    "text": "str",
+    "actions": "pairs",
+    "new_card": "str"
+   }
+  },
+  "user": {
+   "required": {
+    "id": "str",
+    "text": "str",
+    "seen": "count",
+    "via": "via"
+   },
+   "optional": {}
+  },
+  "reply": {
+   "required": {
+    "text": "str"
+   },
+   "optional": {
+    "for": "str"
+   }
+  },
+  "status": {
+   "required": {
+    "for": "str",
+    "state": "status",
+    "text": "str"
+   },
+   "optional": {}
+  },
+  "notice": {
+   "required": {
+    "level": "level",
+    "title": "str",
+    "text": "str"
+   },
+   "optional": {
+    "bot": "str",
+    "routine": "str",
+    "run": "str"
+   }
+  },
+  "settings": {
+   "required": {
+    "muted": "bool"
+   },
+   "optional": {
+    "hint": "str",
+    "links": "pairs"
+   }
+  }
+ },
+ "enums": {
+  "card_state": [
+   "approved",
+   "running",
+   "done",
+   "failed",
+   "denied",
+   "expired",
+   "todo",
+   "superseded"
+  ],
+  "status": [
+   "working",
+   "done",
+   "failed"
+  ],
+  "level": [
+   "info",
+   "warn",
+   "alert"
+  ]
+ },
+ "inbox": {
+  "file": "(\\d{1,16})-([A-Za-z0-9_-]{1,64})\\.json",
+  "envelope": {
+   "v": "int",
+   "id": "input_id",
+   "at": "time",
+   "via": "via",
+   "line": "str"
+  },
+  "inputs": {
+   "text": {
+    "required": {
+     "text": "str"
+    },
+    "optional": {
+     "seen": "count"
+    }
+   },
+   "action": {
+    "required": {
+     "action": "str"
+    },
+    "optional": {
+     "seen": "count",
+     "card": "str",
+     "hash": "str",
+     "item": "item"
+    }
+   },
+   "settings": {
+    "required": {
+     "muted": "bool"
+    },
+    "optional": {
+     "seen": "count"
+    }
+   }
+  },
+  "actions": {
+   "approve": "card",
+   "deny": "card",
+   "useful": "item",
+   "useless": "item"
+  }
+ }
+}

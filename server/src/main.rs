@@ -1,9 +1,13 @@
 #[cfg(unix)]
 mod auth;
 #[cfg(unix)]
+mod bots;
+#[cfg(unix)]
 mod config;
 #[cfg(unix)]
 mod device;
+#[cfg(unix)]
+mod follow;
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
@@ -133,6 +137,8 @@ async fn run(config: config::Config) -> std::io::Result<()> {
         sessions: session::Sessions::new(config.state_dir),
         host,
         allowed_users: config.allowed_users,
+        allowed_nodes: config.allowed_nodes,
+        bots: config.bots_dir.map(bots::Bots::new),
         listen: config.listen,
         min_available_mb: config.min_available_mb,
         probes: device::Probes::new(&config.workspace_cmd),

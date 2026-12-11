@@ -24,3 +24,8 @@
 {"session":"s1","type":"images","seq":2048,"images":[],"error":"这一行里没有图片"}
 {"type":"error","message":"无法解析消息：unknown variant `x`"}
 {"session":"s1","type":"error","message":"启动失败"}
+{"type":"sessions","sessions":[],"mem_available_mb":512,"bots":[{"id":"@demo-bot","title":"演示","updated":1764000000,"running":true},{"id":"@_system","title":"系统","updated":null,"running":false}]}
+{"session":"@demo-bot","type":"attached","live":1200,"origin":"1234-1764000000.000000001"}
+{"session":"@demo-bot","type":"event","seq":0,"next":120,"class":"durable","payload":"{\"v\":1,\"n\":1,\"at\":\"2026-12-11T01:00:12Z\",\"kind\":\"reply\",\"src\":\"r1\",\"text\":\"好的\"}"}
+{"session":"@demo-bot","type":"status","running":false}
+{"session":"@demo-bot","type":"ack","id":"in-9"}

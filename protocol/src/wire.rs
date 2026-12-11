@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bots::BotInfo;
 use crate::envelope::EventClass;
 
 /// 协议 1 起不兼容旧版（2026-11-19）：客户端连接地址带 `v=1`，`hubd` 第一帧发 `Hello`，
@@ -231,6 +232,9 @@ pub enum ServerMsg {
         sessions: Vec<SessionInfo>,
         #[cfg_attr(feature = "ts", ts(type = "number | null"))]
         mem_available_mb: Option<u64>,
+        /// bot 对话（见 `bots.rs`）：服务器配了 bot 目录才有，没配和旧版 `hubd` 都不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bots: Option<Vec<BotInfo>>,
     },
     /// 回复 `Browse`。`entries` 是设备名或子目录的完整路径。
     Browse {
@@ -343,6 +347,9 @@ pub enum UiEvent {
         sessions: Vec<SessionInfo>,
         #[cfg_attr(feature = "ts", ts(type = "number | null"))]
         mem_available_mb: Option<u64>,
+        /// 见 `ServerMsg::Sessions`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bots: Option<Vec<BotInfo>>,
     },
     Browse {
         device: Option<String>,

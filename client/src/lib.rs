@@ -404,12 +404,14 @@ impl State {
             ServerMsg::Sessions {
                 sessions,
                 mem_available_mb,
+                bots,
             } => {
                 self.subs.listed(&sessions);
                 let attach = self.watch_running(&sessions, on_event, on_attention);
                 on_event(UiEvent::Sessions {
                     sessions,
                     mem_available_mb,
+                    bots,
                 });
                 attach
             }
@@ -954,6 +956,7 @@ mod tests {
             msg: ServerMsg::Sessions {
                 sessions: vec![info("s1", true), info("ended", false)],
                 mem_available_mb: None,
+                bots: None,
             },
         };
         let list = Message::Text(serde_json::to_string(&list).unwrap().into());

@@ -1028,6 +1028,7 @@ async fn lists_started_sessions_with_title_and_memory() {
                     ServerMsg::Sessions {
                         sessions,
                         mem_available_mb,
+                        ..
                     },
                 ..
             }) = serde_json::from_str(text.as_str())

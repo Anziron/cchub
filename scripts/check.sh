@@ -162,6 +162,13 @@ unredacted() {
         testdata | grep -vE ':(user@example\.com|100\.64\.0\.1|/home/user)$'
 }
 
+# bot 键（`@` 加 bot 名，protocol/src/bots.rs）：仓库是公开的，测试、演示、样本里只许示例名。
+# 服务器的设备名 @server（workspace.rs）和“系统”对话 @_system 不是私有的，放行。
+bot_keys() {
+    git grep --untracked -noE "[\"']@[A-Za-z0-9_][A-Za-z0-9_-]*[\"']" -- . ':!web/src/generated' |
+        grep -vE "[\"']@(demo-[A-Za-z0-9_-]*|example-[A-Za-z0-9_-]*|server|_system)[\"']$"
+}
+
 step_rules() {
     RULE_COUNT=0
     RULE_BAD=0
@@ -198,6 +205,9 @@ step_rules() {
     rule ".ps1 存成带 BOM 的 UTF-8" \
         "加上 BOM：设备上的 PowerShell 5 把无 BOM 的 .ps1 按 GBK 读，中文注释以全角标点结尾时会吞掉下一行" \
         ps1_without_bom
+    rule "bot 键只用示例名（@demo-…、@example-…）" \
+        "测试、演示、样本里的 bot 写成 @demo-xxx 或 @example-xxx：仓库是公开的，真 bot 名不进来" \
+        bot_keys
     rule "录制里没有没脱敏的内容（邮箱、令牌、Tailscale 地址、本机路径）" \
         "用 tools/record/record.py 重录，或照它的规则替换：邮箱 → user@example.com，Tailscale 地址 → 100.64.0.1，家目录 → /home/user，项目目录 → /work" \
         unredacted

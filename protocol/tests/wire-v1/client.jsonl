@@ -14,3 +14,5 @@
 {"type":"devices"}
 {"type":"host_load"}
 {"type":"images","session":"s1","seq":1024}
+{"type":"attach","session":"@demo-bot","after":0}
+{"type":"input","session":"@demo-bot","id":"in-9","line":"{\"kind\":\"text\",\"text\":\"第 3 条没用\",\"seen\":42}"}

@@ -1,7 +1,6 @@
 //! WebSocket 连接：每个订阅的会话一个读日志任务，经有界通道汇到一个发送任务。
 
 use std::collections::HashMap;
-use std::io::SeekFrom;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,27 +11,25 @@ use axum::extract::{ConnectInfo, RawQuery, State, WebSocketUpgrade};
 use axum::http::{header::ORIGIN, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cchub_protocol::{
-    client_version, is_user_message, line_images, wants_deflate, ClientMsg, DeviceInfo, Frame,
-    FrameEncoder, LineSplitter, Outbound, OutboundLimits, ServerMsg, PROTOCOL_VERSION,
+    bot_name, client_version, is_user_message, line_images, wants_deflate, ClientMsg, DeviceInfo,
+    Frame, FrameEncoder, ServerMsg, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
-use inotify::{Inotify, WatchMask};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc;
 use tokio::task::{spawn_blocking, JoinHandle};
 
 use crate::auth;
-use crate::device::{self, Probes, Subscription};
+use crate::bots::{Bots, Via};
+use crate::device::{self, Probes};
+use crate::follow::{follow, Target};
 use crate::host::{valid_model, Launch, ProcessHost};
 use crate::load;
-use crate::session::{read_line_at, stat_log, valid_id, Sessions, Written};
+use crate::session::{read_line_at, valid_id, Sessions, Written};
 use crate::title;
 use crate::usage;
 use crate::workspace;
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
-const STATUS_EVERY: Duration = Duration::from_secs(5);
-const READ_CHUNK: usize = 64 * 1024;
 const CHANNEL_FRAMES: usize = 16;
 /// 压缩连接一批最多合并这么多字节的帧原文。
 const BATCH_BYTES: usize = 256 * 1024;
@@ -42,6 +39,10 @@ pub struct App {
     pub sessions: Sessions,
     pub host: Box<dyn ProcessHost>,
     pub allowed_users: Vec<String>,
+    /// 只放行这些设备；空表示只看账号（见 `auth`）。
+    pub allowed_nodes: Vec<String>,
+    /// bot 对话的目录（`bots.rs`）；没配时没有 bot，`@` 键一律报错。
+    pub bots: Option<Bots>,
     /// 监听地址。监听 Tailscale 地址时，来自本机的连接一律拒绝（见 `auth`）。
     pub listen: SocketAddr,
     pub min_available_mb: u64,
@@ -75,16 +76,23 @@ pub async fn upgrade(
         return StatusCode::FORBIDDEN.into_response();
     }
     let users = app.clone();
-    let allowed =
-        spawn_blocking(move || auth::is_allowed(peer, users.listen, &users.allowed_users))
-            .await
-            .unwrap_or(false);
-    if !allowed {
+    let who = spawn_blocking(move || {
+        auth::identify(
+            peer,
+            users.listen,
+            &users.allowed_users,
+            &users.allowed_nodes,
+        )
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(who) = who else {
         return StatusCode::FORBIDDEN.into_response();
-    }
+    };
     let deflate = wants_deflate(query.as_deref());
     let version = client_version(query.as_deref());
-    ws.on_upgrade(move |socket| serve(app, socket, deflate, version))
+    ws.on_upgrade(move |socket| serve(app, socket, deflate, version, who))
 }
 
 /// 协议版本不一致时给对方看的话；一致时为空。旧客户端不带版本，只认得 `Error`。
@@ -100,7 +108,9 @@ fn version_mismatch(client: Option<u32>) -> Option<&'static str> {
 
 /// `deflate`：客户端要求压缩（见 `cchub_protocol::codec`）。这时把已经就绪的帧合成一批，
 /// 压缩后作为一条二进制消息发出；回放长会话时消息数和字节数都大幅减少。
-async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<u32>) {
+/// `who`：建连接时认的人，写进 bot 收件的 `via`。
+async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<u32>, who: Via) {
+    let who = Arc::new(who);
     let (mut sink, mut stream) = socket.split();
     // 第一帧总是文本：版本不对就说明原因后断开；对了就发 `Hello`，客户端收到才开始收发。
     let first = match version_mismatch(version) {
@@ -232,9 +242,19 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             | ClientMsg::Archive { session, .. }
             | ClientMsg::Stop { session } => session.clone(),
         };
-        if !valid_id(&session) {
-            let message = "会话 ID 不合法".to_string();
-            if send_error(&tx, None, message).await.is_err() {
+        // bot 对话（`@` 加 bot 名）只能订阅和发消息；没配 bot 目录时没有 bot。
+        let refused = match bot_name(&session) {
+            Some(_) if app.bots.is_none() => Some("这台服务器没有配置 bot"),
+            Some(_) if !matches!(msg, ClientMsg::Attach { .. } | ClientMsg::Input { .. }) => {
+                Some("bot 对话只能订阅和发消息")
+            }
+            Some(_) => None,
+            None if !valid_id(&session) => Some("会话 ID 不合法"),
+            None => None,
+        };
+        if let Some(message) = refused {
+            let target = bot_name(&session).is_some().then(|| session.clone());
+            if send_error(&tx, target, message.to_string()).await.is_err() {
                 break;
             }
             continue;
@@ -275,6 +295,7 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
                 session.clone(),
                 messages,
                 tx.clone(),
+                who.clone(),
             ));
             queue
         });
@@ -301,11 +322,15 @@ async fn session_worker(
     session: String,
     mut messages: mpsc::UnboundedReceiver<ClientMsg>,
     tx: mpsc::Sender<Frame>,
+    who: Arc<Via>,
 ) {
     let mut reader = None;
     // 启动失败后进程不在，紧跟着的输入会被回执 `not_running`，不会留在 FIFO 里。
     while let Some(msg) = messages.recv().await {
-        let result = handle(&app, &session, msg, &tx, &mut reader).await;
+        let result = match bot_name(&session) {
+            Some(name) => handle_bot(&app, &session, name, msg, &tx, &mut reader, &who).await,
+            None => handle(&app, &session, msg, &tx, &mut reader).await,
+        };
         if let Err(message) = result {
             if send_error(&tx, Some(session.clone()), message)
                 .await
@@ -386,7 +411,13 @@ async fn handle(
             if let Some(old) = reader.take() {
                 old.abort();
             }
-            *reader = Some(tokio::spawn(follow(app.clone(), id, after, tx.clone())));
+            *reader = Some(tokio::spawn(follow(
+                app.clone(),
+                id,
+                Target::Session,
+                after,
+                tx.clone(),
+            )));
         }
         ClientMsg::Input {
             id: input, line, ..
@@ -451,6 +482,51 @@ async fn handle(
         | ClientMsg::Devices
         | ClientMsg::HostLoad
         | ClientMsg::Images { .. } => {}
+    }
+    Ok(())
+}
+
+/// bot 对话（`@<bot>`）：订阅跟读它的对话日志，输入写成收件（`bots.rs`）。别的操作在分派时已经拒了。
+async fn handle_bot(
+    app: &Arc<App>,
+    key: &str,
+    name: &str,
+    msg: ClientMsg,
+    tx: &mpsc::Sender<Frame>,
+    reader: &mut Option<JoinHandle<()>>,
+    who: &Arc<Via>,
+) -> Result<(), String> {
+    match msg {
+        ClientMsg::Attach { after, .. } => {
+            if let Some(old) = reader.take() {
+                old.abort();
+            }
+            let target = Target::Bot(name.to_string());
+            *reader = Some(tokio::spawn(follow(
+                app.clone(),
+                key.to_string(),
+                target,
+                after,
+                tx.clone(),
+            )));
+        }
+        ClientMsg::Input { id, line, .. } => {
+            let (host, name, who) = (app.clone(), name.to_string(), who.clone());
+            let input = id.clone();
+            let written = spawn_blocking(move || match &host.bots {
+                Some(bots) => bots.spool(&name, &input, &line, &who),
+                None => Err(cchub_protocol::AckError::Invalid),
+            })
+            .await
+            .map_err(|_| "写入收件失败".to_string())?;
+            let msg = ServerMsg::Ack {
+                id,
+                error: written.err(),
+            };
+            let session = Some(key.to_string());
+            let _ = tx.send(Frame { session, msg }).await;
+        }
+        _ => return Err("bot 对话只能订阅和发消息".to_string()),
     }
     Ok(())
 }
@@ -634,8 +710,11 @@ async fn images(app: &App, session: String, seq: u64, tx: &mpsc::Sender<Frame>) 
 
 async fn list(app: Arc<App>, tx: mpsc::Sender<Frame>) {
     let host = app.clone();
-    let Ok(sessions) =
-        spawn_blocking(move || host.sessions.list(|id, dir| host.host.is_running(id, dir))).await
+    let Ok((sessions, bots)) = spawn_blocking(move || {
+        let sessions = host.sessions.list(|id, dir| host.host.is_running(id, dir));
+        (sessions, host.bots.as_ref().map(Bots::list))
+    })
+    .await
     else {
         return;
     };
@@ -644,6 +723,7 @@ async fn list(app: Arc<App>, tx: mpsc::Sender<Frame>) {
         msg: ServerMsg::Sessions {
             sessions,
             mem_available_mb: mem_available_mb(),
+            bots,
         },
     };
     let _ = tx.send(frame).await;
@@ -688,162 +768,6 @@ async fn blocking(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
-}
-
-/// 从偏移开始跟读日志。积压时 `Outbound` 跳过逐字片段或暂停读取，内存有上限。
-/// 日志有变化才读，空闲时只有定时的状态检查。
-async fn follow(app: Arc<App>, session: String, after: u64, tx: mpsc::Sender<Frame>) {
-    let frame = |msg| Frame {
-        session: Some(session.clone()),
-        msg,
-    };
-    let path = app.sessions.out_path(&session);
-    // 先建监听再读，订阅期间写入的内容不会漏。
-    let (mut changes, replay_until, origin) = match watch(&path).await {
-        Ok(watching) => watching,
-        Err(message) => {
-            let _ = tx.send(frame(ServerMsg::Error { message })).await;
-            return;
-        }
-    };
-
-    // 先于这次订阅的任何事件：告诉客户端历史到哪里为止、日志是哪一个文件。
-    let attached = ServerMsg::Attached {
-        live: replay_until,
-        origin,
-    };
-    if tx.send(frame(attached)).await.is_err() {
-        return;
-    }
-    // 偏移超出日志末尾时客户端已经能从 `Attached` 看出接不上（新客户端据此从头重订），这条错误给旧客户端。
-    if after > replay_until {
-        let message = "日志已被清理，无法从该位置继续".to_string();
-        let _ = tx.send(frame(ServerMsg::Error { message })).await;
-        return;
-    }
-
-    let mut splitter = LineSplitter::new(after);
-    let mut queue = Outbound::new(OutboundLimits::default());
-    // 订阅时已有的内容是回放：写完整的消息不再需要它的逐字片段。
-    queue.set_replay_until(replay_until);
-    let mut buffer = vec![0; READ_CHUNK];
-    let mut status = tokio::time::interval(STATUS_EVERY);
-    let mut last_running = None;
-    let mut device: Option<(PathBuf, Subscription)> = None;
-
-    if let Err(message) = fill(&path, &mut splitter, &mut queue, &mut buffer).await {
-        let _ = tx.send(frame(ServerMsg::Error { message })).await;
-        return;
-    }
-
-    loop {
-        let filled = tokio::select! {
-            permit = tx.reserve(), if !queue.is_empty() => {
-                let Ok(permit) = permit else { return };
-                let was_full = !queue.wants_more();
-                if let Some(msg) = queue.pop() {
-                    permit.send(frame(msg));
-                }
-                // 之前因为队列满暂停了读取，腾出空间后要接着读。
-                if was_full && queue.wants_more() {
-                    fill(&path, &mut splitter, &mut queue, &mut buffer).await
-                } else {
-                    Ok(())
-                }
-            }
-            change = changes.next() => {
-                if !matches!(change, Some(Ok(_))) {
-                    let message = "监听日志失败".to_string();
-                    let _ = tx.send(frame(ServerMsg::Error { message })).await;
-                    return;
-                }
-                fill(&path, &mut splitter, &mut queue, &mut buffer).await
-            }
-            online = async { device.as_mut().expect("条件已保证").1.changed().await }, if device.is_some() => {
-                if let Some(online) = online {
-                    if tx.send(frame(ServerMsg::Device { online })).await.is_err() {
-                        return;
-                    }
-                }
-                Ok(())
-            }
-            _ = status.tick() => {
-                let (host, id) = (app.clone(), session.clone());
-                let running = spawn_blocking(move || host.host.is_running(&id, &host.sessions.dir(&id)))
-                    .await
-                    .unwrap_or(false);
-                if last_running != Some(running) {
-                    last_running = Some(running);
-                    if tx.send(frame(ServerMsg::Status { running })).await.is_err() {
-                        return;
-                    }
-                }
-                // 项目目录可能在订阅后才记下或变化：每次检查，变了就换订阅。
-                if let Some(cwd) = app.sessions.cwd(&session) {
-                    if device.as_ref().is_none_or(|(current, _)| *current != cwd) {
-                        let mut subscription = app.probes.subscribe(&cwd);
-                        let known = subscription.current();
-                        device = Some((cwd, subscription));
-                        if let Some(online) = known {
-                            if tx.send(frame(ServerMsg::Device { online })).await.is_err() {
-                                return;
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            }
-        };
-        if let Err(message) = filled {
-            let _ = tx.send(frame(ServerMsg::Error { message })).await;
-            return;
-        }
-    }
-}
-
-/// 返回日志的变化流、订阅时日志的长度（回放边界）和日志的身份。
-async fn watch(
-    path: &std::path::Path,
-) -> Result<(inotify::EventStream<[u8; 1024]>, u64, Option<String>), String> {
-    let owned = path.to_path_buf();
-    let stat = spawn_blocking(move || stat_log(&owned))
-        .await
-        .map_err(|error| format!("读取日志失败：{error}"))?
-        .map_err(|error| format!("读取日志失败：{error}"))?;
-    let failed = |error: std::io::Error| format!("监听日志失败：{error}");
-    let inotify = Inotify::init().map_err(failed)?;
-    inotify
-        .watches()
-        .add(path, WatchMask::MODIFY)
-        .map_err(failed)?;
-    let changes = inotify.into_event_stream([0; 1024]).map_err(failed)?;
-    Ok((changes, stat.len, stat.origin))
-}
-
-async fn fill(
-    path: &std::path::Path,
-    splitter: &mut LineSplitter,
-    queue: &mut Outbound,
-    buffer: &mut [u8],
-) -> Result<(), String> {
-    while queue.wants_more() {
-        let count = read_at(path, splitter.read_offset(), buffer)
-            .await
-            .map_err(|error| format!("读取日志失败：{error}"))?;
-        if count == 0 {
-            break;
-        }
-        for (seq, next, line) in splitter.feed(&buffer[..count]) {
-            queue.push(seq, next, line);
-        }
-    }
-    Ok(())
-}
-
-async fn read_at(path: &std::path::Path, offset: u64, buffer: &mut [u8]) -> std::io::Result<usize> {
-    let mut file = tokio::fs::File::open(path).await?;
-    file.seek(SeekFrom::Start(offset)).await?;
-    file.read(buffer).await
 }
 
 #[cfg(test)]

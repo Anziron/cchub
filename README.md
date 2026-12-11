@@ -45,6 +45,7 @@ curl -fsSL https://github.com/Anziron/cchub/releases/latest/download/install-ser
 |---|---|---|
 | `HUBD_LISTEN` | `127.0.0.1:7878` | 监听地址，只允许回环或 Tailscale 地址 |
 | `HUBD_ALLOWED_USERS` | 空 | 允许连接的 Tailscale 账号，逗号分隔；监听 Tailscale 地址时必填 |
+| `HUBD_ALLOWED_NODES` | 空 | 只放行这些设备（Tailscale 后台显示的设备名），逗号分隔；空表示只看账号 |
 | `HUBD_STATE_DIR` | `/var/lib/hubd` | 会话目录 |
 | `HUBD_RETENTION_DAYS` | `7` | 进程已结束的会话日志保留天数 |
 | `HUBD_CLAUDE_CMD` | `claude -p …` | 启动命令。要用 API Key 时在 `hubd` 的环境里设置 `ANTHROPIC_API_KEY` |
@@ -53,6 +54,7 @@ curl -fsSL https://github.com/Anziron/cchub/releases/latest/download/install-ser
 | `HUBD_IDLE_MINUTES` | `10` | 会话空闲这么久就结束进程，下次发消息自动恢复；`0` 表示不回收 |
 | `HUBD_WORKSPACE_CMD` | `cc-workspace` | 工作区命令，见下 |
 | `HUBD_USAGE_CMD` | `cchub-usage` | 使用情况统计命令，为空时关闭 |
+| `HUBD_BOTS_DIR` | 空 | bot 对话的目录（绝对路径），见下；为空时没有 bot |
 
 ### 工作区命令
 
@@ -67,6 +69,19 @@ curl -fsSL https://github.com/Anziron/cchub/releases/latest/download/install-ser
 | `ensure <服务器上的路径>` | 不用输出；确认这个目录还挂着，没挂上就补挂，成功时退出码为 0。启动会话前和打开会话发现目录不通时调用 |
 
 失败时退出码非 0，stderr 的最后一行会作为原因显示给用户。
+
+### bot 对话
+
+`HUBD_BOTS_DIR` 指向一个由 bot 服务维护的目录时，界面多出 bot 对话：每个 bot 一份只追加的对话日志，`hubd` 跟读它，你说的话和点的按钮由 `hubd` 写进那个 bot 的收件目录，bot 服务取走处理。`hubd` 不解析对话内容，也不连 bot 服务。
+
+```text
+.alive        bot 服务定时碰一下；超过 60 秒没动，界面提示 bot 服务停了（发的话照样收下）
+<bot>/title   显示名，一行
+<bot>/out     对话日志，一行一个 JSON 对象；整理时整份换成新文件
+<bot>/in/     收件，hubd 写 <毫秒>-<编号>.json
+```
+
+行和收件的格式（“bot 目录约定 v1”，只加不改）见 `testdata/bots/` 的样本和 `schema.json`，收件的写法见 `server/src/bots.rs` 开头。
 
 ### 网络慢
 
