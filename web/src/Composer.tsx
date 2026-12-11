@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { commandInput, handleCommandMenuKey } from "./commandMenu.ts";
 import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
 import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.tsx";
+import { navigateHistory, threadHistory, type HistoryState } from "./history.ts";
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
@@ -8,6 +10,7 @@ import { firstAsk, isResumeCommand, matchCommands, runningTasks, turnTokens, typ
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
 import { isTouch, onFileDrop, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
+import { recordSentHistory, sentHistory } from "./storage.ts";
 import type { Session, Store } from "./store.ts";
 
 const INTERRUPT_TIMEOUT_MS = 5000;
@@ -65,30 +68,16 @@ function Activity({ store, session }: { store: Store; session: Session }) {
 }
 
 /** 输入框的 `/` 菜单：和 CLI 一样，输入 `/` 就列命令，列表直接来自 CLI。 */
-function useCommandMenu(commands: SlashCommand[], text: string, setText: (text: string) => void, submit: (text: string) => void) {
+function useCommandMenu(commands: SlashCommand[], text: string, setText: (text: string) => void) {
   const [index, setIndex] = useState(0);
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const matches = closedFor === text ? [] : matchCommands(commands, text);
   const selected = Math.min(index, Math.max(0, matches.length - 1));
   useEffect(() => setIndex(0), [text]);
-  const choose = (command: SlashCommand, run: boolean) => {
-    // 需要参数的命令先填进去，等用户写完。
-    if (run && !command.argumentHint) submit(`/${command.name}`);
-    else setText(`/${command.name} `);
-  };
-  const onKeyDown = (event: ReactKeyboardEvent): boolean => {
-    if (!matches.length) return false;
-    if (event.key === "ArrowDown") setIndex((selected + 1) % matches.length);
-    else if (event.key === "ArrowUp") setIndex((selected - 1 + matches.length) % matches.length);
-    else if (event.key === "Tab") choose(matches[selected], false);
-    else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) choose(matches[selected], true);
-    else if (event.key === "Escape") { event.stopPropagation(); setClosedFor(text); }
-    else return false;
-    event.preventDefault();
-    return true;
-  };
-  const menu = matches.length ? <CommandMenu commands={matches} selected={selected} onChoose={(command) => choose(command, true)} /> : null;
-  return { menu, onKeyDown };
+  const choose = (command: SlashCommand) => setText(commandInput(command));
+  const onKeyDown = (event: ReactKeyboardEvent) => handleCommandMenuKey(event, matches, selected, { select: setIndex, choose, close: () => setClosedFor(text) });
+  const menu = matches.length ? <CommandMenu commands={matches} selected={selected} onChoose={choose} /> : null;
+  return { menu, onKeyDown, setClosedFor };
 }
 
 const MODES: Record<string, string> = {
@@ -154,13 +143,47 @@ function Box({ children, menu, onSubmit }: { children: ReactNode; menu: ReactNod
 }
 
 /** 输入框的文字、拖进来的文件、粘贴的截图和拖放高亮。`key` 是草稿键（会话 ID 或新会话）。 */
-function useInput(store: Store, key: string, cwd: string | undefined) {
+function useInput(store: Store, key: string, cwd: string | undefined, readHistory: () => string[]) {
   const [text, setTextState] = useState(() => store.draft(key));
   const [hover, setHover] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const history = useRef<HistoryState | null>(null);
+  const moveCaret = useRef(false);
   const setText = (next: string) => {
     setTextState(next);
     store.setDraft(key, next);
+  };
+  const setTextAtEnd = (next: string) => {
+    if (next === text) {
+      ref.current?.setSelectionRange(next.length, next.length);
+      return;
+    }
+    moveCaret.current = true;
+    setText(next);
+  };
+  // 先等 React 写入新值，避免光标位置被旧值的长度截断。
+  useLayoutEffect(() => {
+    if (!moveCaret.current) return;
+    moveCaret.current = false;
+    ref.current?.setSelectionRange(text.length, text.length);
+  }, [text]);
+  const resetHistory = () => { history.current = null; };
+  const onHistoryKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>, closeMenuFor: (text: string) => void) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const { value, selectionStart, selectionEnd } = event.currentTarget;
+    const result = navigateHistory(!history.current && event.key === "ArrowUp" ? readHistory() : [], history.current, {
+      key: event.key, text: value, selectionStart, selectionEnd,
+      shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing,
+    });
+    if (!result) return;
+    event.preventDefault();
+    history.current = result.state;
+    if (result.text !== undefined) {
+      // 翻到 / 命令时不弹菜单，否则下一次方向键会被菜单接走。
+      closeMenuFor(result.text);
+      setTextAtEnd(result.text);
+    }
+    return true;
   };
   // 排队的消息被放回输入框时重读草稿。
   useEffect(() => setTextState(store.draft(key)), [store.draftRev, key, store]);
@@ -196,12 +219,16 @@ function useInput(store: Store, key: string, cwd: string | undefined) {
     });
   };
   /** 取走文字、文件和截图，拼成要发的消息。 */
-  const take = (message: string) => {
+  const take = () => {
     const paths = store.takeFiles(key).map((f) => f.path);
+    const message = mentionText(paths, text);
+    const images = store.takeImages(key);
+    resetHistory();
+    if (images.length || !isResumeCommand(message)) recordSentHistory(text);
     setText("");
-    return { text: mentionText(paths, message), images: store.takeImages(key) };
+    return { text: message, images };
   };
-  return { text, setText, ref, hover, files, images, onPaste, take, hasContent: !!text.trim() || files.length > 0 || images.length > 0 };
+  return { text, setText, setTextAtEnd, resetHistory, onHistoryKeyDown, ref, hover, files, images, onPaste, take, hasContent: !!text.trim() || files.length > 0 || images.length > 0 };
 }
 
 const MAX_INPUT_HEIGHT = 220;
@@ -267,27 +294,28 @@ function QueueList({ store, session, onEdit }: { store: Store; session: Session;
 }
 
 export function Composer({ store, session }: { store: Store; session: Session }) {
-  const input = useInput(store, session.id, session.cwd);
-  const { text, setText, ref } = input;
   const thread = session.thread;
+  const input = useInput(store, session.id, session.cwd, () => threadHistory(thread));
+  const { text, setText, ref } = input;
   const busy = thread.phase !== "idle" && !firstAsk(thread);
   /** 空闲时直接发；一轮进行中按 `mode` 排队（回车等结束，Ctrl+Enter 插入）。 */
-  const submit = (message: string, mode: "wait" | "insert" = "wait") => {
-    if (!message.trim() && !input.files.length && !input.images.length) return;
+  const send = (mode: "wait" | "insert" = "wait") => {
+    if (!input.hasContent) return;
     // 有卡片等回复时，输入框里的话直接当卡片的回复（`/` 命令和带文件的消息照旧当普通消息发）。
     // 同步中的卡片可能早就回答过了，照常当普通消息发。
     const ask = session.syncing ? undefined : firstAsk(thread);
-    if (ask && message.trim() && !message.trimStart().startsWith("/") && !input.files.length && !input.images.length) {
+    if (ask && text.trim() && !text.trimStart().startsWith("/") && !input.files.length && !input.images.length) {
+      input.resetHistory();
+      recordSentHistory(text);
       setText("");
-      store.deny(session, ask, `用户没有选选项，而是回复：${message}`, message.trim());
+      store.deny(session, ask, `用户没有选选项，而是回复：${text}`, text.trim());
       return;
     }
-    const full = input.take(message);
+    const full = input.take();
     if (busy) store.enqueue(session, full.text, mode, full.images);
     else store.sendText(session, full.text, full.images);
   };
-  const send = (mode?: "wait" | "insert") => submit(text, mode);
-  const commands = useCommandMenu(store.commandsFor(session), text, setText, (message) => submit(message));
+  const commands = useCommandMenu(store.commandsFor(session), text, input.setTextAtEnd);
   // 修改排队的消息：放回输入框，接在已有文字后面。
   const edit = (queued: string) => {
     setText(text.trim() ? `${text.trimEnd()}\n\n${queued}` : queued);
@@ -320,9 +348,9 @@ export function Composer({ store, session }: { store: Store; session: Session })
             onPaste={input.onPaste}
             placeholder={firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 send(event.ctrlKey || event.metaKey ? "insert" : "wait");
@@ -408,31 +436,30 @@ export function AppMark() {
 }
 
 export function Welcome({ store }: { store: Store }) {
-  const input = useInput(store, NEW_DRAFT, store.cwd);
+  const input = useInput(store, NEW_DRAFT, store.cwd, sentHistory);
   const { text, setText } = input;
   // 没动过就跟着默认走（默认改了、模型列表晚到都跟着变）；刷新后回到默认，不回到 CLI 的 “Default”。
   const [chosenModel, setModel] = useState<string>();
   const [chosenEffort, setEffort] = useState<{ value?: string }>();
   const model = chosenModel ?? store.defaultModel;
   const effort = chosenEffort ? chosenEffort.value : store.defaultEffort;
-  const submit = (message: string) => {
-    if (!message.trim() && !input.files.length && !input.images.length) return;
-    if (!input.images.length && isResumeCommand(message)) {
+  const send = () => {
+    if (!input.hasContent) return;
+    if (!input.images.length && isResumeCommand(text)) {
+      input.resetHistory();
       setText("");
       store.openResume();
       return;
     }
     // 还没选工作区时先选，文字留在输入框里。
     if (!store.cwd) {
-      setText(message);
       store.openWorkspace();
       return;
     }
-    const full = input.take(message);
+    const full = input.take();
     store.newSession(full.text, store.cwd, model ?? "", effort, full.images);
   };
-  const send = () => submit(text);
-  const commands = useCommandMenu(store.commandsFor(), text, setText, submit);
+  const commands = useCommandMenu(store.commandsFor(), text, input.setTextAtEnd);
   const { project, device } = describeCwd(store.cwd);
   const live = [...store.sessions.values()].filter((s) => !s.archived);
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
@@ -466,9 +493,9 @@ export function Welcome({ store }: { store: Store }) {
             onPaste={input.onPaste}
             placeholder="描述任务，它会在后台持续运行，需要你时再叫你；可以拖入文件或粘贴截图"
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 send();

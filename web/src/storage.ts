@@ -57,11 +57,32 @@ export const saved = {
   limits: json<RateLimits>("cchub.limits", {}),
   /** 草稿，按会话 ID（新会话页是空串）。 */
   drafts: json<Record<string, string>>("cchub.drafts", {}),
+  /** 新会话输入框能翻到的本机发送记录。 */
+  sentHistory: json<unknown>("cchub.sentHistory", []),
   /** 任务开始时间，见 `stampTaskTimes`。 */
   taskTimes: json<Record<string, number>>("cchub.taskTimes", {}),
   /** 上下文上限，模型 ID → token 数，见 `stampContextWindows`。 */
   contextWindows: json<Record<string, number>>("cchub.contextWindows", {}),
 };
+
+const MAX_SENT_HISTORY = 100;
+
+export function sentHistory(): string[] {
+  const history = saved.sentHistory.get();
+  return Array.isArray(history) && history.every((entry) => typeof entry === "string") ? history.slice(-MAX_SENT_HISTORY) : [];
+}
+
+export function recordSentHistory(text: string): void {
+  const entry = text.trim();
+  if (!entry) return;
+  const history = sentHistory();
+  if (history.at(-1) === entry) return;
+  try {
+    saved.sentHistory.set([...history, entry].slice(-MAX_SENT_HISTORY));
+  } catch {
+    // 本地存储写满时仍能发送消息。
+  }
+}
 
 /** 还没有任何会话返回过模型列表时用，只放 CLI 长期支持的别名。 */
 const FALLBACK_MODELS: ModelOption[] = [
