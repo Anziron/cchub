@@ -98,11 +98,11 @@ shot 2-list
 alive "连接后"
 not_blank 2b-list
 
-# 退到桌面后，审批请求要变成系统通知。
+# 退到桌面后，审批请求要变成系统通知，正文写清要做什么（录制里是运行 `echo hi > marker`）。
 adb shell input keyevent 3
 sleep 3
 session=$(start_session)
-wait_notification "有个操作等你批准"
+wait_notification "要运行：echo hi > marker"
 shot 3-notification
 alive "后台收到通知时"
 
