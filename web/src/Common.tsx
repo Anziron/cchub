@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMenuFit } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
-import { commandStatus, describeTool, firstAsk, formatDuration, isSending, isWaiting, runningTasks, type Ask } from "./model.ts";
+import { activityText, commandStatus, firstAsk, formatDuration, isSending, needsYou, runningTasks, type Ask, type Thread } from "./model.ts";
 import { pageVisible } from "./platform.ts";
 import { formatAgo } from "./sidebar.ts";
 import type { Session, Store } from "./store.ts";
@@ -14,11 +14,18 @@ export function askHint(ask?: Ask): string {
   return ask?.toolName === "Bash" ? "要运行一条命令" : "要你批准一个操作";
 }
 
+/** 侧栏“等你”的会话多出的那行提示：先说没回答的卡片，没有卡片时是 Claude 提醒的原话。 */
+export function waitHint(thread: Thread): string {
+  const ask = firstAsk(thread);
+  if (ask || thread.reminder === undefined) return askHint(ask);
+  return `提醒你：${thread.reminder}`;
+}
+
 export type RowState = "wait" | "busy" | "open" | "";
 
-/** 等你决定 > 正在运行（转圈）> 没结束但空闲（绿点）> 已结束（空心圈）。 */
+/** 等你（卡片或提醒）> 正在运行（转圈）> 没结束但空闲（绿点）> 已结束（空心圈）。 */
 export function rowState(session: Session): RowState {
-  if (isWaiting(session.thread)) return "wait";
+  if (needsYou(session.thread)) return "wait";
   if (!session.running) return "";
   return session.thread.phase !== "idle" || isSending(session.thread) ? "busy" : "open";
 }
@@ -59,14 +66,8 @@ export function sessionStatus(session: Session): string {
   if (command) return command;
   if (!ask && isSending(thread)) return session.deviceOnline ? (thread.claudeSessionId ? "正在发送" : "正在启动会话") : "设备离线，恢复后发送";
   if (ask) return ask.kind === "plan" ? "等待你确认方案" : ask.kind === "question" ? "等待你回答" : "等待你批准";
-  if (thread.phase === "thinking") return "思考中";
-  if (thread.phase === "replying") return "正在回复";
-  if (thread.phase === "tool") {
-    const tool = thread.items.find((item) => item.kind === "tool" && item.id === thread.activeTool);
-    if (tool?.kind !== "tool") return "正在执行";
-    const { verb, target } = describeTool(tool, session.cwd);
-    return `正在${verb} ${target}`;
-  }
+  const activity = activityText(thread, session.cwd);
+  if (activity) return activity;
   const background = runningTasks(thread).length;
   if (background) return `后台还有 ${background} 个任务`;
   return session.running ? "空闲" : "";

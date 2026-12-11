@@ -77,6 +77,10 @@ export type Item =
   | { kind: "user"; id: string; text: string; images?: MessageImage[]; state?: UserState; error?: string; seq?: number }
   | { kind: "text"; id: string; text: string; live: boolean }
   | { kind: "thinking"; id: string; text: string }
+  /** 进度更新：工具调用之间写给用户的一两句话（服务器改写的摘要），直接显示，不当思考折叠。见 [`isProgress`]。 */
+  | { kind: "progress"; id: string; text: string }
+  /** Claude 用 CLI 自带的 `PushNotification` 叫你（要你动手、它在等）：醒目显示，客户端另弹系统通知。`id` 是工具调用 ID。 */
+  | { kind: "remind"; id: string; text: string }
   | ToolItem
   | { kind: "ask"; id: string; requestId: string }
   | { kind: "interrupted"; id: string }
@@ -115,6 +119,10 @@ export interface Thread {
   phase: Phase;
   /** 正在运行的工具，用于状态行。 */
   activeTool?: string;
+  /** 这一轮最新说的话（进度更新，或正文的第一行），运行中代替“思考中 / 正在运行 …”显示在状态行；一轮开始、结束时清空。 */
+  progress?: string;
+  /** Claude 最近一次 `PushNotification` 的原话，还在等你时有值：它接着说了新的话、你发了消息、一轮结束或进程结束就清空。 */
+  reminder?: string;
   turnStartedAt?: number;
   /** 发出中断的时间，这一轮结束时清除。 */
   interruptAt?: number;
@@ -181,9 +189,30 @@ export function isWaiting(thread: Thread): boolean {
   return false;
 }
 
+/** 侧栏的“等你”：有没回答的审批 / 提问 / 方案，或 Claude 发了提醒、还在等你动手。 */
+export function needsYou(thread: Thread): boolean {
+  return isWaiting(thread) || thread.reminder !== undefined;
+}
+
 export function firstAsk(thread: Thread): Ask | undefined {
   for (const ask of thread.asks.values()) if (!ask.sent) return ask;
   return undefined;
+}
+
+/**
+ * 运行中在做什么（状态行、侧栏悬停、标题栏共用的那一句里，审批和发送状态以外的部分）：这一轮说过话就显示最新那句，
+ * 没说过按阶段显示“思考中 / 正在运行 …”；正在出正文时是“正在回复”；空闲时为空。
+ */
+export function activityText(thread: Thread, cwd?: string): string {
+  if (thread.reminder !== undefined) return `等你操作：${thread.reminder}`;
+  if (thread.phase === "replying") return "正在回复";
+  if (thread.phase !== "thinking" && thread.phase !== "tool") return "";
+  if (thread.progress) return thread.progress;
+  if (thread.phase === "thinking") return "思考中";
+  const tool = thread.items.find((item) => item.kind === "tool" && item.id === thread.activeTool);
+  if (tool?.kind !== "tool") return "正在执行";
+  const { verb, target } = describeTool(tool, cwd);
+  return `正在${verb} ${target}`;
 }
 
 type Json = Record<string, any>;
@@ -631,13 +660,32 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
   }
   thread.phase = "thinking";
   thread.activeTool = undefined;
+  thread.progress = undefined;
+  thread.reminder = undefined;
   const at = Date.parse(event.timestamp ?? "");
   thread.turnStartedAt = Number.isNaN(at) ? Date.now() : at;
   thread.turnUsage = newTurnUsage();
 }
 
+/** 状态行只放一行：正文取第一个非空行，去掉 Markdown 的标题、引用、列表符号和加粗。 */
+function firstLine(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  return line.replace(/^(#+|>|[-*+]|\d+\.)\s+/, "").replaceAll("**", "");
+}
+
 /** 本地命令（`/context`、`/compact` 等）的输出是 CLI 合成的回复，不是模型说的。 */
 const SYNTHETIC_MODEL = "<synthetic>";
+
+/**
+ * 这一条消息的第 `index` 块（有文字的思考块）是不是进度更新：模型在工具调用之间写给用户的话，不是推理。
+ * CLI 用 `narration_block_indexes` 标出；`thinking_display: "updates"` 时推理块都是空的，有文字的就是进度更新。
+ * `.jsonl`（子任务记录）里没有块号，字段名是 `thinkingDisplay`。
+ */
+function isProgress(event: Json, index: number): boolean {
+  const marked = event.narration_block_indexes;
+  const display = event.thinking_display ?? event.thinkingDisplay;
+  return (Array.isArray(marked) && marked.includes(index)) || display === "updates";
+}
 
 function onAssistant(thread: Thread, event: Json): void {
   const message: Json = event.message ?? {};
@@ -661,7 +709,7 @@ function onAssistant(thread: Thread, event: Json): void {
     const agents = thread.turnUsage.agents;
     agents.set(message.id, Math.max(agents.get(message.id) ?? 0, usage.output_tokens));
   }
-  for (const block of (message.content ?? []) as Json[]) {
+  for (const [index, block] of ((message.content ?? []) as Json[]).entries()) {
     if (parent) {
       // 子代理的内容折叠进父调用，只计数。
       if (block.type === "tool_use") {
@@ -684,14 +732,34 @@ function onAssistant(thread: Thread, event: Json): void {
       } else {
         thread.items.push({ kind: "text", id: `${message.id}:f${thread.items.length}`, text: block.text, live: false });
       }
+      if (message.model !== SYNTHETIC_MODEL && firstLine(String(block.text ?? ""))) {
+        thread.progress = firstLine(String(block.text));
+        thread.reminder = undefined;
+      }
       thread.phase = "replying";
     } else if (block.type === "thinking") {
       // CLI 常发内容为空的思考块，没有东西可看，“思考中”由状态行显示。
-      if (block.thinking) {
+      if (block.thinking && isProgress(event, index)) {
+        const text = String(block.thinking).trim();
+        thread.items.push({ kind: "progress", id: `${message.id}:p${thread.items.length}`, text });
+        thread.progress = text;
+        thread.reminder = undefined;
+      } else if (block.thinking) {
         thread.items.push({ kind: "thinking", id: `${message.id}:t${thread.items.length}`, text: block.thinking });
       }
       thread.phase = "thinking";
     } else if (block.type === "tool_use") {
+      // 提醒不进工具行；它的结果（`-p` 下是“Mobile push not sent”）找不到工具条目，自然不显示。
+      if (block.name === "PushNotification") {
+        const text = String(block.input?.message ?? "").trim();
+        if (text && findLast(thread, (item) => item.kind === "remind" && item.id === block.id) < 0) {
+          thread.items.push({ kind: "remind", id: block.id, text });
+          thread.reminder = text;
+        }
+        thread.phase = "tool";
+        thread.activeTool = undefined;
+        continue;
+      }
       if (block.name === "TodoWrite" && Array.isArray(block.input?.todos)) {
         thread.todos = block.input.todos;
         continue;
@@ -747,6 +815,8 @@ function onResult(thread: Thread, event: Json): void {
   if (thread.context && max) thread.context.max = max;
   thread.phase = "idle";
   thread.activeTool = undefined;
+  thread.progress = undefined;
+  thread.reminder = undefined;
   thread.lastTurn = {
     durationMs: event.duration_ms,
     outputTokens: event.usage?.output_tokens,
@@ -952,6 +1022,8 @@ export function onProcessExit(thread: Thread): void {
   clearAsks(thread);
   thread.phase = "idle";
   thread.activeTool = undefined;
+  thread.progress = undefined;
+  thread.reminder = undefined;
   thread.interruptAt = undefined;
   for (const task of thread.tasks.values()) {
     if (task.status === "running") {

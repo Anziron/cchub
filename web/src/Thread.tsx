@@ -200,6 +200,10 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
       return <Markdown text={item.text} live={item.live} />;
     case "thinking":
       return <Step icon="think" label="思考过程"><div className="body">{item.text}</div></Step>;
+    case "progress":
+      return <ProgressNote text={item.text} />;
+    case "remind":
+      return <Reminder text={item.text} />;
     case "tool":
       return <Tool tool={item} cwd={session.cwd} session={session.id} />;
     case "ask": {
@@ -217,6 +221,21 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
       return <TurnLine item={item} />;
   }
 });
+
+/** 进度更新：工具调用之间写给你的话，浅一号、小一号，排在它引出的那组工具上方，不折叠。 */
+function ProgressNote({ text }: { text: string }) {
+  return <div className="progress-note"><Markdown text={text} /></div>;
+}
+
+/** Claude 的提醒（`PushNotification`）：要你动手、它在等，醒目显示；系统通知由客户端另发。 */
+function Reminder({ text }: { text: string }) {
+  return (
+    <div className="remind-note" role="note">
+      <Icon name="bell" size={15} />
+      <span><b>提醒你</b>{linkify(text)}</span>
+    </div>
+  );
+}
 
 /** 用户的消息：文字气泡；带截图时图片在上、气泡在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
 function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user" }>; turn?: boolean; session?: string }) {
@@ -246,6 +265,10 @@ export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) 
             return <Markdown key={item.id} text={item.text} />;
           case "thinking":
             return <Step key={item.id} icon="think" label="思考过程"><div className="body">{item.text}</div></Step>;
+          case "progress":
+            return <ProgressNote key={item.id} text={item.text} />;
+          case "remind":
+            return <Reminder key={item.id} text={item.text} />;
           case "tool":
             return <Tool key={item.id} tool={item} cwd={cwd} />;
           case "interrupted":

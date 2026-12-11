@@ -6,11 +6,12 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use cchub_protocol::{ConnectionState, EventClass};
+use cchub_client::Alert;
+use cchub_protocol::ConnectionState;
 use tauri::{AppHandle, RunEvent, WindowEvent};
 use tauri_plugin_cchub_bridge::{Background, BridgeExt};
 
-use crate::{notification_body, Hub};
+use crate::Hub;
 
 /// 和 `hubd` 的心跳同频，网络本来就醒着，不额外耗电。
 /// 这也是别处新开的会话最晚多久能发出第一条通知。
@@ -87,11 +88,12 @@ pub(crate) fn connection_changed(state: ConnectionState) {
     });
 }
 
-pub(crate) fn notify(session: &str, class: EventClass) {
+/// 标题是会话名，正文是要你做的事（见 `cchub_client::Alert`）。
+pub(crate) fn notify(session: &str, alert: &Alert) {
     let session = session.to_owned();
+    let (title, body) = (alert.title.clone(), alert.body.clone());
     in_background(move || {
-        let body = notification_body(class);
-        let message = serde_json::json!({ "cmd": "notify", "session": session, "body": body });
+        let message = serde_json::json!({ "cmd": "notify", "session": session, "title": title, "body": body });
         report("notify", send_to_service(&message));
     });
 }

@@ -29,6 +29,10 @@ $shots = @(
   @("menu-pane", "/?s=rich&theme=light&pane=&click=.pane-menu%20.dd-btn", "1200,700"),
   @("menu-usage", "/?theme=light&pane=&click=.usage%20.dd-btn", "900,460"),
   @("turns", "/?s=turns&theme=light&pane=", "1200,800"),
+  # 进度更新（工具之间写给你的话）浅色显示在工具上方；Claude 的提醒醒目显示，侧栏“等你” + 原话，状态行“等你操作：…”
+  @("progress-light", "/?s=progress&theme=light&pane=&frame=custom", "1200,800"),
+  @("progress-dark", "/?s=progress&theme=dark&pane=&frame=custom", "1200,800"),
+  @("progress-small", "/?s=progress&theme=light&pane=", "900,460"),
   # 带截图的消息：图片在上、文字气泡在下；数据被省掉的显示「图片」占位；输入框里贴了两张
   @("images-light", "/?s=images&theme=light&pane=", "1200,800"),
   @("images-dark", "/?s=images&theme=dark&pane=", "1200,800"),

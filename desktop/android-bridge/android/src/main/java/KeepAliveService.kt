@@ -75,6 +75,9 @@ class KeepAliveService : Service() {
                 // 前台时界面上已经能看到，不再打扰。
                 if (inForeground) return
                 val session = message.getString("session")
+                // 标题是会话名、正文是要你做的事（Rust 端的 cchub_client::Alert）；旧版只发 body。
+                val title = message.optString("title").ifEmpty { "CcHub" }
+                val body = message.getString("body")
                 val id = NOTIFY_BASE + (session.hashCode() and 0xFFFF)
                 val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     Notification.Builder(this, ASK_CHANNEL)
@@ -86,8 +89,10 @@ class KeepAliveService : Service() {
                     id,
                     builder
                         .setSmallIcon(R.drawable.ic_cchub_status)
-                        .setContentTitle("CcHub")
-                        .setContentText(message.getString("body"))
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        // 展开后显示全文（收起时只有一行）。
+                        .setStyle(Notification.BigTextStyle().bigText(body))
                         .setAutoCancel(true)
                         .setContentIntent(openApp(this, session, id))
                         .build(),

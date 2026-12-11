@@ -11,10 +11,10 @@
 use std::collections::{HashMap, HashSet};
 
 use cchub_protocol::{
-    ClientMsg, EventClass, ImageData, Inbound, InboundAction, ServerMsg, SessionInfo, UiEvent,
+    ClientMsg, ImageData, Inbound, InboundAction, ServerMsg, SessionInfo, UiEvent,
 };
 
-use crate::attention::Attention;
+use crate::attention::{Alert, Attention};
 use crate::cache::ServerCache;
 
 #[derive(Default)]
@@ -22,6 +22,8 @@ pub(crate) struct Subs {
     subs: HashMap<String, Sub>,
     /// 这个服务器的本机缓存；为空时和没有缓存之前的行为完全一样。
     cache: Option<ServerCache>,
+    /// 通知标题：会话 ID → “会话名 · 项目”，来自最近一次会话列表。
+    titles: HashMap<String, String>,
 }
 
 struct Sub {
@@ -58,6 +60,7 @@ impl Subs {
         Self {
             subs: HashMap::new(),
             cache,
+            titles: HashMap::new(),
         }
     }
 
@@ -85,7 +88,7 @@ impl Subs {
         after: u64,
         watched: bool,
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) -> ClientMsg {
         let mut sub = Sub::new(after, watched);
         if let (Some(cache), 0) = (&self.cache, after) {
@@ -98,13 +101,12 @@ impl Subs {
                     });
                 }
                 sub.alerts = Attention::from_cache();
+                let titles = &self.titles;
                 let end = cache.replay(session, &opened, |record| {
                     let alerts =
                         sub.alerts
                             .event(record.seq, record.class, record.payload, record.next);
-                    for (seq, class) in alerts {
-                        on_attention(session, seq, class);
-                    }
+                    deliver(on_attention, titles, session, alerts);
                     if !watched {
                         on_event(UiEvent::Event {
                             session: session.to_string(),
@@ -148,7 +150,7 @@ impl Subs {
         live: u64,
         origin: Option<String>,
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) -> Vec<ClientMsg> {
         let Some(sub) = self.subs.get_mut(session) else {
             return Vec::new();
@@ -173,9 +175,8 @@ impl Subs {
                 live,
             });
         }
-        for (seq, class) in sub.alerts.attached(live, expected) {
-            on_attention(session, seq, class);
-        }
+        let alerts = sub.alerts.attached(live, expected);
+        deliver(on_attention, &self.titles, session, alerts);
         caught_up(session, sub, on_event);
         Vec::new()
     }
@@ -207,7 +208,7 @@ impl Subs {
         session: &str,
         msg: ServerMsg,
         on_event: &impl Fn(UiEvent),
-        on_attention: &impl Fn(&str, u64, EventClass),
+        on_attention: &impl Fn(&str, &Alert),
     ) -> Vec<ClientMsg> {
         let Some(sub) = self.subs.get_mut(session) else {
             return Vec::new();
@@ -229,9 +230,8 @@ impl Subs {
                 if let Some(cache) = &self.cache {
                     cache.push(session, seq, expected, class, &payload);
                 }
-                for (seq, class) in sub.alerts.event(seq, class, &payload, expected) {
-                    on_attention(session, seq, class);
-                }
+                let alerts = sub.alerts.event(seq, class, &payload, expected);
+                deliver(on_attention, &self.titles, session, alerts);
                 if !sub.watched {
                     on_event(UiEvent::Event {
                         session: session.to_string(),
@@ -245,9 +245,8 @@ impl Subs {
                 if let Some(cache) = &self.cache {
                     cache.skip(session, from, expected);
                 }
-                for (seq, class) in sub.alerts.advanced(expected) {
-                    on_attention(session, seq, class);
-                }
+                let alerts = sub.alerts.advanced(expected);
+                deliver(on_attention, &self.titles, session, alerts);
             }
             InboundAction::Resync { after } => {
                 sub.awaiting = true;
@@ -269,9 +268,12 @@ impl Subs {
             .is_some_and(|sub| std::mem::take(&mut sub.swallow_error))
     }
 
-    /// 收到完整的会话列表：服务器已经清理掉的会话，本机缓存也删掉。
-    /// 空列表不动：服务器读目录失败时也会是空的，缓存删了只能重下。
-    pub(crate) fn listed(&self, sessions: &[SessionInfo]) {
+    /// 收到完整的会话列表：记下通知标题；服务器已经清理掉的会话，本机缓存也删掉。
+    /// 空列表不动缓存：服务器读目录失败时也会是空的，缓存删了只能重下。
+    pub(crate) fn listed(&mut self, sessions: &[SessionInfo]) {
+        for info in sessions {
+            self.titles.insert(info.id.clone(), title_of(info));
+        }
         let Some(cache) = &self.cache else {
             return;
         };
@@ -290,6 +292,37 @@ impl Subs {
     }
 }
 
+/// 通知标题：“会话名 · 项目文件夹”；没有会话名（还没生成）时只用项目文件夹，都没有时 “CcHub”。
+fn title_of(info: &SessionInfo) -> String {
+    let project = info
+        .cwd
+        .as_deref()
+        .and_then(|cwd| cwd.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
+        .filter(|name| !name.is_empty());
+    match (info.title.as_deref().filter(|t| !t.is_empty()), project) {
+        (Some(title), Some(project)) => format!("{title} · {project}"),
+        (Some(title), None) => title.to_string(),
+        (None, Some(project)) => project.to_string(),
+        (None, None) => "CcHub".to_string(),
+    }
+}
+
+/// 把提醒交给回调前填上标题（会话名 · 项目）；列表里还没有这个会话时用 “CcHub”。
+fn deliver(
+    on_attention: &impl Fn(&str, &Alert),
+    titles: &HashMap<String, String>,
+    session: &str,
+    alerts: Vec<Alert>,
+) {
+    for mut alert in alerts {
+        alert.title = titles
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| "CcHub".to_string());
+        on_attention(session, &alert);
+    }
+}
+
 /// 追上了 `Attached` 时的日志长度：发一次 `Synced`。
 fn caught_up(session: &str, sub: &mut Sub, on_event: &impl Fn(UiEvent)) {
     if sub.live.is_some_and(|live| sub.inbound.expected() >= live) {
@@ -305,7 +338,9 @@ fn caught_up(session: &str, sub: &mut Sub, on_event: &impl Fn(UiEvent)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attention::AlertKind;
     use crate::cache::Cache;
+    use cchub_protocol::EventClass;
     use std::cell::RefCell;
     use std::path::PathBuf;
     use EventClass::{Approval, Durable};
@@ -338,11 +373,12 @@ mod tests {
         }
     }
 
-    /// 发给界面的事件（简写）和提醒。
+    /// 发给界面的事件（简写）和提醒（位置、种类；标题另记）。
     #[derive(Default)]
     struct Seen {
         ui: RefCell<Vec<String>>,
-        alerts: RefCell<Vec<(u64, EventClass)>>,
+        alerts: RefCell<Vec<(u64, AlertKind)>>,
+        titles: RefCell<Vec<String>>,
     }
 
     impl Seen {
@@ -359,8 +395,11 @@ mod tests {
             }
         }
 
-        fn alert(&self) -> impl Fn(&str, u64, EventClass) + '_ {
-            move |_, seq, class| self.alerts.borrow_mut().push((seq, class))
+        fn alert(&self) -> impl Fn(&str, &Alert) + '_ {
+            move |_, alert| {
+                self.alerts.borrow_mut().push((alert.seq, alert.kind));
+                self.titles.borrow_mut().push(alert.title.clone());
+            }
         }
 
         fn take(&self) -> Vec<String> {
@@ -374,6 +413,18 @@ mod tests {
             next,
             class: cchub_protocol::classify(payload),
             payload: payload.into(),
+        }
+    }
+
+    fn info(id: &str) -> SessionInfo {
+        SessionInfo {
+            id: id.into(),
+            title: None,
+            cwd: None,
+            running: false,
+            updated: None,
+            archived: false,
+            active: None,
         }
     }
 
@@ -576,16 +627,7 @@ mod tests {
             }
             cache.flush();
         }
-        let info = |id: &str| SessionInfo {
-            id: id.into(),
-            title: None,
-            cwd: None,
-            running: false,
-            updated: None,
-            archived: false,
-            active: None,
-        };
-        let subs = Subs::new(Some(temp.cache()));
+        let mut subs = Subs::new(Some(temp.cache()));
         // 空列表可能是服务器读目录失败，不动。
         subs.listed(&[]);
         assert!(temp.cache().open("s2").is_some());
@@ -609,7 +651,7 @@ mod tests {
         subs.subscribe("s1", 0, false, &ui, &alert);
         assert_eq!(seen.alerts.take(), [], "回放缓存时不提醒");
         subs.attached("s1", 10, Some("o1".into()), &ui, &alert);
-        assert_eq!(seen.alerts.take(), [(0, Approval)]);
+        assert_eq!(seen.alerts.take(), [(0, AlertKind::Approval)]);
 
         // 关着的时候在别处回答了：hubd 补来的历史里有结果，不提醒。
         let mut subs = Subs::new(Some(temp.cache()));
@@ -633,6 +675,29 @@ mod tests {
         assert_eq!(subs.subscribe("s1", 0, true, &ui, &alert), attach(10));
         subs.attached("s1", 10, Some("o1".into()), &ui, &alert);
         assert_eq!(seen.take(), Vec::<String>::new(), "界面没要，不发给界面");
-        assert_eq!(seen.alerts.take(), [(0, Approval)]);
+        assert_eq!(seen.alerts.take(), [(0, AlertKind::Approval)]);
+    }
+
+    #[test]
+    fn alerts_are_titled_with_the_session_name_and_project() {
+        let seen = Seen::default();
+        let (ui, alert) = (seen.ui(), seen.alert());
+        let mut subs = Subs::new(None);
+        let titled = SessionInfo {
+            title: Some("删除焊盘评估".into()),
+            cwd: Some("/mnt/pc-company/d/jlc".into()),
+            ..info("s1")
+        };
+        let untitled = SessionInfo {
+            cwd: Some("/mnt/pc-company/d/cchub/".into()),
+            ..info("s2")
+        };
+        subs.listed(&[titled, untitled]);
+        for session in ["s1", "s2", "s3"] {
+            subs.subscribe(session, 0, false, &ui, &alert);
+            subs.attached(session, 0, Some("o".into()), &ui, &alert);
+            subs.stream(session, event(0, 10, ASK), &ui, &alert);
+        }
+        assert_eq!(seen.titles.take(), ["删除焊盘评估 · jlc", "cchub", "CcHub"]);
     }
 }

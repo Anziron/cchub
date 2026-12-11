@@ -18,9 +18,10 @@ import time
 
 CMD = (
     "claude -p --input-format stream-json --output-format stream-json --verbose "
-    "--permission-prompt-tool stdio --permission-mode {mode} --model haiku "
+    "--permission-prompt-tool stdio --permission-mode {mode} --model {model} "
     "--include-partial-messages"
 )
+# 场景默认用 haiku；要录进度更新（工具调用之间带文字的思考块）得换会写它的模型，见 `progress`。
 SCENARIOS = {
     "approval": {
         "mode": "default",
@@ -58,10 +59,26 @@ SCENARIOS = {
         "mode": "default",
         "steps": [{"prompt": "Reply with just: ok"}, {"prompt": "/clear"}, {"prompt": "Reply with just: ok2"}],
     },
+    # CLI 自带的提醒工具 `PushNotification`（要先 ToolSearch 加载；`-p` 下回“Mobile push not sent”）。
+    # 进度更新（带文字、`narration_block_indexes` 标出的思考块）这种短任务录不出来：明确要它说话时
+    # sonnet、opus xhigh 写的都是普通正文；测试里照真实会话的格式手写。
+    "push": {
+        "mode": "default",
+        "model": "opus",
+        "effort": "xhigh",
+        "setup": ("notes.txt", "printer: office PC\nqueue: 3 jobs\nstatus: paused\n"),
+        "prompt": "Read notes.txt with the Read tool. Then run `wc -l notes.txt` with the Bash tool, "
+        "then `ls` with the Bash tool, one tool call at a time. Before each tool call after the "
+        "first, write one short sentence for me about what you found and what you will do next. "
+        "Then call the PushNotification tool with the message: Please resume the printer queue on "
+        "the office PC. Finally reply with one short sentence.",
+    },
 }
 DROP_LISTS = {
     "tools", "mcp_servers", "slash_commands", "terminal_slash_commands", "agents",
     "skills", "plugins", "capabilities", "memory_paths", "additional_directories",
+    # `system/commands_changed` 列出用户自己的技能和说明。
+    "commands",
 }
 # 压缩摘要会转述用户的全局 CLAUDE.md 等私人配置，正文只留第一段。
 SUMMARY_PREFIX = "This session is being continued from a previous conversation"
@@ -129,7 +146,9 @@ def main():
     if "setup" in scenario:
         with open(f"{work}/{scenario['setup'][0]}", "w") as f:
             f.write(scenario["setup"][1])
-    command = CMD.format(mode=scenario["mode"])
+    command = CMD.format(mode=scenario["mode"], model=scenario.get("model", "haiku"))
+    if "effort" in scenario:
+        command += f" --effort {scenario['effort']}"
     steps = scenario.get("steps")
     if steps:
         command += " --replay-user-messages"
