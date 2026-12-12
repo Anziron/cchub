@@ -14,6 +14,8 @@ import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
 import { asPane, History, type PaneId } from "./nav.ts";
+import { BotStore } from "./botStore.ts";
+import { isBotKey } from "./bots.ts";
 import type { DeviceInfo } from "./generated/DeviceInfo.ts";
 import {
   type MessageImage,
@@ -177,12 +179,19 @@ export class Store {
   private hub: Hub;
   /** 按需取被 hubd 省掉的图片（Claude 读过的图、粘贴的截图）。 */
   readonly imageFetcher: ImageFetcher;
+  /** bot 对话（键 `@<bot>`），见 `botStore.ts`。 */
+  readonly bots: BotStore;
 
   constructor(hub: Hub) {
     this.hub = hub;
     this.imageFetcher = new ImageFetcher((msg) => hub.send(msg));
     registerFetcher(this.imageFetcher);
     dropLegacyImages();
+    this.bots = new BotStore({
+      input: (key, line, onAck, id) => this.input({ id: key }, line, onAck, id),
+      attach: (key) => void this.send({ type: "attach", session: key, after: 0 }),
+      changed: () => this.changed(),
+    });
     void hub.onEvent((events) => {
       // 整批都是不影响界面的事件（如内容没变的任务输出轮询）时不刷新。
       let dirty = false;
@@ -213,7 +222,11 @@ export class Store {
     this.url = url;
     saved.url.set(url);
     // 窗口重建时连接还在，要主动问一次状态。
-    this.setConnection(await this.hub.connect(url));
+    const state = await this.hub.connect(url);
+    // 连接建好了才能订阅：bot 先按上次的列表订阅，连不上时也能从本机缓存看。
+    // 要在 setConnection 之前：它会要列表，列表可能马上就到。
+    this.bots.restore(url);
+    this.setConnection(state);
     this.changed();
   }
 
@@ -259,9 +272,9 @@ export class Store {
    * 所有 input 都从这里发：带 id，hubd 按 id 回执（`ack` 事件）。`onAck` 收到回执结果，
    * `null` 是已写给进程；连接层发送失败时收到 `send`，错误已记进 `this.error`。
    */
-  private input(session: Session, line: string, onAck?: (error: AckResult | null) => void, id: string = crypto.randomUUID()): void {
+  private input(target: { id: string }, line: string, onAck?: (error: AckResult | null) => void, id: string = crypto.randomUUID()): void {
     if (onAck) this.acks.set(id, onAck);
-    this.hub.send({ type: "input", session: session.id, id, line }).catch((error) => {
+    this.hub.send({ type: "input", session: target.id, id, line }).catch((error) => {
       this.acks.delete(id);
       this.error = String(error);
       onAck?.("send");
@@ -304,6 +317,8 @@ export class Store {
 
   /** 返回 `false` 表示这条事件没有改变界面要显示的东西。 */
   private onEvent(event: UiEvent): boolean | void {
+    // bot 对话（`@` 键）的事件交给 botStore；回执照旧在这里分派，出错照旧在顶部提示。
+    if ("session" in event && isBotKey(event.session) && event.type !== "ack" && event.type !== "error") return this.bots.onEvent(event);
     switch (event.type) {
       case "connection":
         this.setConnection(event.state);
@@ -340,6 +355,9 @@ export class Store {
           const session = running && this.sessions.get(running.id);
           if (session) this.requestInit(session);
         }
+        this.bots.setList(event.bots);
+        // 服务器不再有 bot（换了旧 hubd、去掉了配置）：回到会话。
+        if (!this.bots.available && this.view === "bots") this.setView("home");
         break;
       case "event": {
         const session = this.sessions.get(event.session);
@@ -635,8 +653,13 @@ export class Store {
     void this.send({ type: "attach", session: session.id, after: 0 });
   }
 
-  /** `fromHistory`：后退 / 前进触发的切换，不再记进历史。 */
+  /** `fromHistory`：后退 / 前进触发的切换，不再记进历史。bot 键（`@<bot>`，通知点开、后退前进）打开 bot 对话。 */
   select(id: string | null, fromHistory = false): void {
+    if (isBotKey(id)) {
+      this.openBot(id, fromHistory);
+      return;
+    }
+    this.setView("home");
     this.selected = id;
     if (!fromHistory) this.history.remember(id);
     this.showSettings = false;
@@ -650,8 +673,26 @@ export class Store {
     this.changed();
   }
 
-  /** 后退 / 前进能去的会话：还在、没关闭。 */
+  /** 打开一个 bot 的对话：切到 bot 视图。 */
+  openBot(key: string, fromHistory = false): void {
+    this.setView("bots");
+    this.bots.selected = key;
+    if (!fromHistory) this.history.remember(key);
+    this.showSettings = false;
+    this.showDrawer = false;
+    this.sideFloatOpen = false;
+    this.changed();
+  }
+
+  private setView(id: string): void {
+    if (this.view === id) return;
+    this.view = id;
+    saved.view.set(id);
+  }
+
+  /** 后退 / 前进能去的地方：还在、没关闭的会话，列表里还有的 bot。 */
   private isOpen = (id: string): boolean => {
+    if (isBotKey(id)) return this.bots.chats.has(id);
     const session = this.sessions.get(id);
     return !!session && !session.archived;
   };
@@ -668,10 +709,6 @@ export class Store {
 
   /** 图标栏的“首页”：回到首页视图并打开新会话页。 */
   goHome(): void {
-    if (this.view !== "home") {
-      this.view = "home";
-      saved.view.set("home");
-    }
     this.select(null);
   }
 
@@ -694,8 +731,7 @@ export class Store {
       if (floating) this.sideFloatOpen = !this.sideFloatOpen;
       else this.setSideCollapsed(!this.sideCollapsed);
     } else {
-      this.view = id;
-      saved.view.set(id);
+      this.setView(id);
       if (floating) this.sideFloatOpen = true;
       else this.setSideCollapsed(false);
     }
@@ -723,11 +759,15 @@ export class Store {
     if (this.stopping) this.cancelStop();
     else if (this.cache.open) this.closeCache();
     else if (this.showResume) this.closeResume();
-    else if (this.pane) this.closePane();
+    else if (this.pane && this.view === "home") this.closePane();
     else if (this.showWorkspace) this.closeWorkspace();
     else if (this.showSettings && this.url) this.toggleSettings();
     else if (!this.showDrawer) this.openDrawer();
-    else return false;
+    // bot 列表再按返回：回到会话列表，不直接退到后台。
+    else if (this.view !== "home") {
+      this.setView("home");
+      this.changed();
+    } else return false;
     return true;
   }
 

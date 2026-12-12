@@ -61,7 +61,16 @@ export const saved = {
   taskTimes: json<Record<string, number>>("cchub.taskTimes", {}),
   /** 上下文上限，模型 ID → token 数，见 `stampContextWindows`。 */
   contextWindows: json<Record<string, number>>("cchub.contextWindows", {}),
+  /** bot 对话已读到的行编号，bot 键 → n；每台设备各记各的（见 `bots.ts`）。 */
+  botRead: json<Record<string, number>>("cchub.botRead", {}),
+  /** 上次列表里的 bot，按服务器地址：连不上时也先订阅，从本机缓存显示。 */
+  bots: json<SavedBots>("cchub.bots", { url: "", bots: [] }),
 };
+
+export interface SavedBots {
+  url: string;
+  bots: { id: string; title: string }[];
+}
 
 /** 还没有任何会话返回过模型列表时用，只放 CLI 长期支持的别名。 */
 const FALLBACK_MODELS: ModelOption[] = [

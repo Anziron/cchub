@@ -1072,6 +1072,127 @@ button.proc-row:hover { background: var(--hover); }
 @keyframes pane-in { from { opacity: 0; transform: translateX(8px); } }
 
 /* 窄屏：会话列表和对话是两个页面；窗格盖满对话区 */
+/* ===== bot 对话（2026-12，第六阶段第 6 步）：图标栏角标、会话栏的 bot 列表、对话区（日报、卡片、你的话、提醒）。
+   bot 在左、你在右，不显示工具调用这些过程。窄屏没有图标栏，抽屉顶上一排 .view-tabs 切换视图。 */
+.rail-btn { position: relative; }
+.rail-badge { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font: 600 10px/16px var(--sans); text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--raised); pointer-events: none; }
+.view-tabs { display: none; }
+.side-warn { display: flex; align-items: flex-start; gap: 6px; margin: 2px 4px 8px; padding: 7px 10px; border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn); font-size: 12px; line-height: 1.5; }
+.side-warn svg { flex: none; margin-top: 2px; }
+.side-head.bot-side-head { margin-top: 4px; }
+.row.bot-row { align-items: flex-start; min-height: 46px; padding-top: 6px; padding-bottom: 6px; }
+.bot-row .title { display: flex; align-items: center; gap: 5px; overflow: hidden; color: var(--text); font-weight: 500; white-space: nowrap; }
+.bot-row .title > span { overflow: hidden; text-overflow: ellipsis; }
+.bot-row .bot-muted { flex: none; color: var(--faint); }
+.bot-row small { display: block; margin-top: 2px; overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.bot-row-side { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 1px; }
+.bot-row-side time { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.bot-badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--active); color: var(--text-2); font: 600 10.5px/17px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+.bot-badge.wait { background: var(--accent); color: #fff; }
+
+/* 对话区：同会话的消息列宽度，但不用 content-visibility（卡片状态、展开收起会改高度，占位高度会让贴底跳） */
+.bot-column { width: min(var(--column), calc(100% - 48px)); margin: 0 auto; padding: 12px 0 32px; }
+.bot-day { display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; color: var(--faint); font-size: 11.5px; }
+.bot-day::before, .bot-day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.bot-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.bot-head b { min-width: 0; font-size: 13px; font-weight: 600; }
+.bot-head time, .bot-reply > time, .bot-card-head time { flex: none; margin-left: auto; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.bot-msg { margin: 14px 0; }
+.bot-summary { margin: 0 0 8px; font: var(--reply-size)/1.8 var(--reply-font); letter-spacing: .01em; color: var(--text); text-wrap: pretty; }
+.bot-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.bot-chips span, .bot-item-meta span { padding: 1px 7px; border-radius: 6px; background: var(--hover); color: var(--muted); font-size: 11.5px; }
+.bot-items { margin: 6px 0 0; padding: 0; list-style: none; }
+.bot-item { position: relative; padding: 9px 0 9px 26px; border-top: 1px solid var(--line); }
+.bot-item:first-child { border-top: 0; }
+.bot-item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.bot-item-head .no { position: absolute; left: 2px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bot-item-head b, .bot-item-head a { font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+/* 条目标题是链接：一份日报十几条，条条带下划线太密，悬停才画 */
+.bot-item-head a.link { text-decoration: none; }
+.bot-item-head a.link:hover { text-decoration: underline; }
+.bot-item.hl .bot-item-head .no { color: var(--accent); font-weight: 600; }
+.bot-item .score { padding: 0 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: 600 11.5px/18px var(--sans); }
+.bot-item .tag { padding: 0 6px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: 11.5px; line-height: 18px; }
+.bot-item .text { margin: 4px 0 0; color: var(--text-2); font-size: 13.5px; line-height: 1.65; }
+.bot-item .note { margin: 3px 0 0; color: var(--faint); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.bot-item-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.bot-item-acts { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.bot-icon-btn, .bot-text-btn { display: inline-grid; place-items: center; height: 24px; border-radius: var(--r-sm); color: var(--faint); transition: background .12s var(--ease), color .12s var(--ease), opacity .12s var(--ease); }
+.bot-icon-btn { width: 26px; }
+.bot-text-btn { padding: 0 7px; font-size: 12px; }
+.bot-icon-btn:hover:not(:disabled), .bot-text-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.bot-icon-btn:disabled, .bot-text-btn:disabled { cursor: default; opacity: .45; }
+.bot-icon-btn.busy, .bot-text-btn.busy { color: var(--accent); opacity: 1; animation: breathe 1.2s ease-in-out infinite; }
+/* 鼠标悬停那一条才显示有用 / 没用（一份日报十几条，一直显示太吵）；触屏一直显示 */
+@media (hover: hover) {
+  .bot-item .bot-item-acts { opacity: 0; transition: opacity .12s var(--ease); }
+  .bot-item:hover .bot-item-acts, .bot-item .bot-item-acts:focus-within, .bot-item .bot-item-acts:has(.busy, .bot-pending) { opacity: 1; }
+}
+.bot-pending { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.bot-pending.failed { color: var(--del); }
+.bot-pending.waiting, .bot-pending.stuck { color: var(--warn); }
+.bot-item-acts .bot-pending { margin: 0 0 0 4px; }
+.bot-fold { margin-top: 4px; }
+.bot-fold > summary { display: inline-flex; align-items: center; gap: 6px; margin-left: -4px; padding: 4px 8px 4px 4px; border-radius: var(--r-md); color: var(--muted); font-size: 12.5px; cursor: pointer; list-style: none; }
+.bot-fold > summary::-webkit-details-marker { display: none; }
+.bot-fold > summary:hover { background: var(--hover); color: var(--text); }
+.bot-fold .chev { transition: transform .15s var(--ease); }
+.bot-fold[open] > summary .chev { transform: rotate(90deg); }
+.bot-doc .reply { margin: 6px 0 0; padding: 12px 16px; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line); font-size: 15px; }
+.bot-doc .reply > :first-child { margin-top: 0; }
+
+/* 卡片：等你批准的描强调色边；办完、过期的变淡 */
+.bot-card { margin: 16px 0; padding: 14px 18px 16px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+.bot-card.open { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), var(--shadow); }
+.bot-card-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
+.bot-card-head .label { color: var(--muted); font-weight: 500; letter-spacing: .02em; }
+.bot-card.open .label { color: var(--accent); }
+.bot-card.busy .label { color: var(--text-2); }
+.bot-card.done .label { color: var(--ok); }
+.bot-card.failed .label { color: var(--del); }
+.bot-card-head .remaining { color: var(--faint); }
+.bot-card h3 { margin: 7px 0 2px; font: 500 16.5px/1.5 var(--serif); letter-spacing: .012em; }
+.bot-card-text { margin: 2px 0 0; color: var(--text-2); font-size: 13.5px; line-height: 1.65; }
+.bot-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--code-bg); font-size: 12.5px; }
+.bot-fields dt { color: var(--faint); }
+.bot-fields dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bot-card .actions { margin-top: 14px; }
+.bot-card-hint { color: var(--faint); font-size: 12px; }
+.bot-card-next { display: block; margin-top: 8px; font-size: 12.5px; }
+.bot-card.closed, .bot-card.expired, .bot-card.done { box-shadow: 0 0 0 1px var(--line); }
+.bot-card.closed :is(h3, .bot-card-text, .bot-fields), .bot-card.expired :is(h3, .bot-card-text, .bot-fields) { opacity: .6; }
+
+/* 你的话、回话、提醒、开关变化 */
+.bot-user { margin: 18px 0; }
+.bot-user .user { margin: 0; }
+.bot-user-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px; color: var(--faint); font-size: 11.5px; }
+.bot-status { display: inline-flex; align-items: center; gap: 5px; }
+.bot-status .state { width: 10px; height: 10px; }
+.bot-status.failed { color: var(--del); }
+.bot-reply { display: flex; align-items: baseline; gap: 10px; }
+.bot-reply .reply { flex: 1; min-width: 0; margin: 0; }
+.bot-notice { margin: 14px 0; padding: 10px 14px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 3px 0 0 var(--line-2), 0 0 0 1px var(--line); }
+.bot-notice.warn { box-shadow: inset 3px 0 0 var(--warn), 0 0 0 1px var(--line); }
+.bot-notice.alert { box-shadow: inset 3px 0 0 var(--del), 0 0 0 1px var(--line); }
+.bot-notice .bot-head { margin-bottom: 2px; }
+.bot-notice p { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.bot-line { margin: 12px 0; color: var(--faint); font-size: 12px; text-align: center; }
+.bot-empty { margin: 40px 0; color: var(--faint); text-align: center; }
+.bot-none { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; color: var(--faint); text-align: center; }
+.bot-none p { max-width: 320px; margin: 0; font-size: 13px; }
+.icon.bot-bell.on { color: var(--accent); }
+.icon.bot-bell.busy { animation: breathe 1.2s ease-in-out infinite; }
+.bot-links .dd-btn { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 8px; border-radius: var(--r-md); color: var(--muted); }
+.bot-links .dd-btn:hover, .bot-links.open .dd-btn { background: var(--hover); color: var(--text); }
+@media (max-width: 860px) {
+  .view-tabs { display: flex; flex: none; gap: 4px; margin: 0 0 8px; padding: 3px; border-radius: var(--r-lg); background: var(--hover); }
+  .view-tabs button { position: relative; display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: 9px; color: var(--muted); font-size: 13px; }
+  .view-tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+  .view-tabs .rail-badge { position: static; box-shadow: none; }
+  .side-head.bot-side-head { display: none; }
+  .bot-column { width: calc(100% - 28px); }
+}
+
 @media (max-width: 860px) {
   .log-thumb, .log-thumb img { height: 96px; }
   .log-thumb img { max-width: 240px; }

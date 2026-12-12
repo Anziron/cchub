@@ -80,7 +80,24 @@ $shots = @(
   @("cache-limit-light", "/?s=rich&theme=light&pane=&frame=custom&click=.rail-gear%20.rail-btn&then=.menu%20.mi:last-child&then=.cache-limit%20.dd-btn", "1200,800"),
   @("cache-clear-dark", "/?s=rich&theme=dark&pane=&frame=custom&click=.rail-gear%20.rail-btn&then=.menu%20.mi:last-child&then=.cache-panel%20.actions%20.quiet", "1200,800"),
   @("sync-light", "/?s=approval&scene=syncing&theme=light&pane=", "1200,800"),
-  @("sync-dark", "/?s=approval&scene=syncing&theme=dark&pane=", "1200,800")
+  @("sync-dark", "/?s=approval&scene=syncing&theme=dark&pane=", "1200,800"),
+  # bot 对话（假 bot 在 web/src/demoBots.ts）：每日热门（日报、等你批准的卡片、失败可重新批准、提醒）、会话经验（全文、你的话和回话）、
+  # 样本（testdata/bots/ 每种行）、系统；bot 服务停了、同步中；点批准后（回显、执行中）和点了没下文（已送达，等 bot 处理）；窄屏的对话和抽屉
+  @("bots-light", "/?view=bots&theme=light&pane=&frame=custom", "1200,800"),
+  @("bots-dark", "/?view=bots&theme=dark&pane=&frame=custom", "1200,800"),
+  @("bots-tall", "/?view=bots&theme=light&pane=&click=.bot-fold%3Esummary", "1200,2400"),
+  @("bots-lessons", "/?view=bots&bot=@demo-lessons&theme=light&pane=&frame=custom&click=.bot-doc%3Esummary", "1200,1300"),
+  @("bots-sample", "/?view=bots&bot=@demo-sample&theme=light&pane=", "1200,1600"),
+  @("bots-system-dark", "/?view=bots&bot=@_system&theme=dark&pane=", "1200,700"),
+  @("bots-none", "/?view=bots&bot=&theme=light&pane=&frame=custom", "1200,700"),
+  @("bots-down", "/?view=bots&scene=bots-down&theme=light&pane=", "1200,800"),
+  @("bots-syncing", "/?view=bots&scene=syncing&theme=dark&pane=", "1200,800"),
+  @("bots-approve", "/?view=bots&theme=light&pane=&click=.bot-card.open%20.btn.solid", "1200,800"),
+  @("bots-pending", "/?view=bots&botreply=none&theme=light&pane=&click=.bot-card.open%20.btn.solid", "1200,800"),
+  @("bots-small", "/?view=bots&theme=light&pane=", "900,460"),
+  @("bots-narrow", "/?view=bots&theme=light&pane=", "600,900"),
+  @("bots-narrow-list", "/?view=bots&theme=dark&pane=&click=.drawer-open", "600,900"),
+  @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700")
 )
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }

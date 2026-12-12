@@ -13,10 +13,41 @@ import type { Store } from "./store.ts";
 export interface ViewDef {
   id: string;
   label: string;
+  /** 窄屏抽屉顶上那排切换里的字（没有图标栏时用），不给就用 `label`。 */
+  tab?: string;
   icon: string;
   side: ComponentType<{ store: Store }>;
   main?: ComponentType<{ store: Store }>;
   activate?: (store: Store) => void;
+  /** 什么时候显示（如服务器配了 bot），不给就一直显示。 */
+  shown?: (store: Store) => boolean;
+  /** 图标上的角标数（如等你批准的卡片），0 不显示；`badgeHint` 是悬停提示里数字后面的字。 */
+  badge?: (store: Store) => number;
+  badgeHint?: string;
+}
+
+/** 角标：超过 99 写 99+。 */
+function Badge({ count }: { count: number }) {
+  return count > 0 ? <span className="rail-badge">{count > 99 ? "99+" : count}</span> : null;
+}
+
+/** 窄屏（手机、窄窗口）没有图标栏：抽屉顶上一排切换视图。只有一个视图时不显示。 */
+export function ViewTabs({ store, views }: { store: Store; views: ViewDef[] }) {
+  if (views.length < 2) return null;
+  return (
+    <div className="view-tabs" role="tablist" aria-label="视图">
+      {views.map((v) => {
+        const badge = v.badge?.(store) ?? 0;
+        return (
+          <button key={v.id} type="button" role="tab" aria-selected={store.view === v.id} className={store.view === v.id ? "on" : undefined} onClick={() => { if (store.view !== v.id) store.clickView(v.id, false); }}>
+            <Icon name={v.icon} size={15} />
+            <span>{v.tab ?? v.label}</span>
+            <Badge count={badge} />
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 /** 点哪里都收起：按下就算（捕获阶段，不怕别处拦截冒泡，也赶在标题栏拖动之前）。 */
@@ -60,10 +91,11 @@ export function Rail({ store, views, floating, look, onLook }: {
             type="button"
             className={`rail-btn${store.view === v.id ? " on" : ""}`}
             aria-label={v.label}
-            title={v.label}
+            title={v.badge?.(store) ? `${v.label}（${v.badge(store)} ${v.badgeHint ?? ""}）` : v.label}
             onClick={() => (v.activate ? v.activate(store) : store.clickView(v.id, floating))}
           >
             <Icon name={v.icon} size={18} />
+            <Badge count={v.badge?.(store) ?? 0} />
           </button>
         ))}
       </div>

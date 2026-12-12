@@ -4,6 +4,7 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
+import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { Hub } from "./hub.ts";
@@ -303,6 +304,12 @@ const DEVICE_CWDS = ["/mnt/laptop/d/demo-api", "/mnt/mac-mini/Users/dev/cchub", 
 if (params.get("fold") === "1") localStorage.setItem("cchub.collapsedProjects", JSON.stringify([...new Set(DEVICE_CWDS)]));
 
 export function setupDemo(store: Store): void {
+  // `?view=bots`：打开 bot 视图，默认选每日热门（`&bot=<键>` 选别的，`&bot=` 不选）；假 bot 在 demoBots.ts。
+  if (params.get("view") === "bots") {
+    const bot = params.has("bot") ? params.get("bot") : "@demo-trending";
+    if (bot) store.openBot(bot);
+    else store.clickView("bots", false);
+  }
   // 「服务器」窗格的走势图：先放 10 分钟的记录，截图时不用真等。
   store.hostLoad.history = Array.from({ length: 119 }, (_, i) => {
     const load = demoHostLoad();
@@ -415,6 +422,8 @@ export const demoHub: Hub = {
       }
     } else if (msg.type === "mount") {
       emit({ type: "mounted", device: msg.device, path: msg.path, cwd: `/mnt/${msg.device}/${msg.path[0].toLowerCase()}/${msg.path.slice(3).replaceAll("\\", "/")}`, error: null });
+    } else if (msg.type === "input" && msg.session.startsWith("@")) {
+      demoBotInput(msg.session, msg.id, msg.line, emit);
     } else if (msg.type === "input") {
       const request = JSON.parse(msg.line);
       // 和 hubd 一样对每条 input 回执，不然界面一直“发送中”。
@@ -451,7 +460,10 @@ export const demoHub: Hub = {
         mem_available_mb: 412,
         // ?scene=devices：会话分到几台设备和服务器上，看侧栏的设备分段
         sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, cwd: scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api", running: s.running, updated: now - i * 60, active: now - i * 60, archived: false })),
+        bots: demoBots(scene),
       });
+    } else if (msg.type === "attach" && msg.session.startsWith("@")) {
+      demoBotAttach(msg.session, scene, emit);
     } else if (msg.type === "attach") {
       // `?scene=syncing`：一直停在同步中（只回 attached、不回 synced），看锁住的卡片和底部提示。
       if (scene === "syncing") emit({ type: "attached", session: msg.session, live: 1_000_000 });

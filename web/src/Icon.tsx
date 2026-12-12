@@ -1,3 +1,4 @@
+const THUMB = "M5.500 7 8 2.500c.900 0 1.500.700 1.300 1.600L9 6.200h3.500c.800 0 1.300.700 1.100 1.500l-1 4.300c-.200.900-.900 1.500-1.800 1.500H5.500zM2.500 7h3v6.500h-3z";
 const STAR = "M8 2.300 9.700 5.800l3.800.5-2.800 2.700.7 3.800L8 11l-3.400 1.800.7-3.800L2.500 6.300l3.800-.5z";
 
 const PATHS: Record<string, string> = {
@@ -44,6 +45,14 @@ const PATHS: Record<string, string> = {
   // 本机缓存：圆柱形的存储。
   disk: "M3 4.500c0-1.100 2.200-2 5-2s5 .900 5 2-2.200 2-5 2-5-.900-5-2ZM3 4.500v7c0 1.100 2.200 2 5 2s5-.900 5-2v-7M3 8c0 1.100 2.200 2 5 2s5-.900 5-2",
   star: STAR,
+  // bot 对话：小机器人的头（天线、两只眼睛）。
+  bot: "M5 5.500h6a2 2 0 0 1 2 2V11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7.500a2 2 0 0 1 2-2ZM8 5.500V3.400M8 2.500v.01M6.200 9.100v.01M9.800 9.100v.01",
+  // 静音：铃铛加一道斜线。
+  bellOff: "M4.300 10.800V7.200a3.700 3.700 0 0 1 7.400 0v3.600l1.300 1.400H3zM6.700 13.300a1.400 1.400 0 0 0 2.600 0M2.500 2.500l11 11",
+  // 日报条目的“有用”（“没用”是它倒过来）。
+  thumbUp: THUMB,
+  // 网页链接（bot 的运行记录面板）。
+  external: "M9.500 2.500h4v4M13.500 2.500 7.500 8.500M11.500 9.500v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3",
 };
 
 export function Icon({ name, size = 16, className }: { name: string; size?: number; className?: string }) {
@@ -52,6 +61,9 @@ export function Icon({ name, size = 16, className }: { name: string; size?: numb
   }
   if (name === "star-fill") {
     return <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true"><path d={STAR} fill="currentColor" stroke="currentColor" strokeWidth="1.250" strokeLinejoin="round" /></svg>;
+  }
+  if (name === "thumbDown") {
+    return <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true"><path d={THUMB} transform="rotate(180 8 8)" fill="none" stroke="currentColor" strokeWidth="1.250" strokeLinecap="round" strokeLinejoin="round" /></svg>;
   }
   if (name === "stop") {
     return <svg width={size} height={size} viewBox="0 0 16 16" className={className}><rect x="4" y="4" width="8" height="8" rx="1.600" fill="currentColor" /></svg>;

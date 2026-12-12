@@ -1,4 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { BotList } from "./BotList.tsx";
+import { BotMain } from "./BotThread.tsx";
 import { CachePanel } from "./CachePanel.tsx";
 import { Composer, Welcome } from "./Composer.tsx";
 import { ConfirmDialog, ConnectDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
@@ -7,7 +9,7 @@ import { Icon } from "./Icon.tsx";
 import type { Todo } from "./model.ts";
 import { PaneView } from "./Panes.tsx";
 import { customFrame, isAndroid, isNarrow, pageVisible, takeOpenedSession } from "./platform.ts";
-import { Rail, type ViewDef } from "./Rail.tsx";
+import { Rail, ViewTabs, type ViewDef } from "./Rail.tsx";
 import { currentWidth, initLayoutVars, LAYOUT_EVENT, PANE_SIZING, Resizer, SIDE_SIZING } from "./Resizer.tsx";
 import { SessionsPane, SideFooter } from "./SessionList.tsx";
 import { GLOBAL_PANES } from "./nav.ts";
@@ -99,7 +101,9 @@ function VersionBlock({ store, problem }: { store: Store; problem: { server: num
 
 /** 图标栏的视图。以后加插件、定时任务：各加一项（会话栏内容 + 主区域内容）。 */
 const VIEWS: ViewDef[] = [
-  { id: "home", label: "新会话", icon: "home", side: SessionsPane, main: HomeMain, activate: (store) => store.goHome() },
+  { id: "home", label: "新会话", tab: "会话", icon: "home", side: SessionsPane, main: HomeMain, activate: (store) => store.goHome() },
+  // 服务器配了 bot 才有；角标是所有 bot 里等你批准的卡片。
+  { id: "bots", label: "Bot", icon: "bot", side: BotList, main: BotMain, shown: (store) => store.bots.available, badge: (store) => store.bots.openCount(), badgeHint: "张卡片等你批准" },
 ];
 
 const RAIL_WIDTH = 48;
@@ -113,7 +117,8 @@ const PANE_OVERLAY_MAX = 1080;
  * 手动收起时也按“展开后”算，这样点图标展开时知道该走浮层。窄屏抽屉不走这条。
  */
 function useFloating(store: Store, session?: Session): boolean {
-  const pane = store.pane && (session || GLOBAL_PANES.includes(store.pane)) ? store.pane : null;
+  // 窗格只在会话视图里显示。
+  const pane = store.view === "home" && store.pane && (session || GLOBAL_PANES.includes(store.pane)) ? store.pane : null;
   const compute = () => {
     if (isNarrow()) return false;
     const docked = pane && innerWidth > PANE_OVERLAY_MAX ? currentWidth(PANE_SIZING) : 0;
@@ -205,7 +210,8 @@ export function App({ store }: { store: Store }) {
     return () => { removeEventListener("keydown", onKey); removeEventListener("mouseup", onMouse); };
   }, [store, floating]);
 
-  const view = VIEWS.find((v) => v.id === store.view) ?? VIEWS[0];
+  const views = VIEWS.filter((v) => !v.shown || v.shown(store));
+  const view = views.find((v) => v.id === store.view) ?? views[0];
   const Side = view.side;
   const Main = view.main ?? HomeMain;
   const classes = ["app"];
@@ -216,9 +222,10 @@ export function App({ store }: { store: Store }) {
   return (
     <div className={classes.join(" ")}>
       {customFrame() ? <TitleBar store={store} floating={floating} /> : null}
-      <Rail store={store} views={VIEWS} floating={floating} look={look} onLook={setLook} />
+      <Rail store={store} views={views} floating={floating} look={look} onLook={setLook} />
       <div className="panel">
         <aside className="side">
+          <ViewTabs store={store} views={views} />
           <div className="side-body"><Side store={store} /></div>
           <SideFooter store={store} />
         </aside>
