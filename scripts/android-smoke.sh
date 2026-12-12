@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在模拟器上验证手机端：连接、退到后台、审批通知、划掉任务后重开。
+# 在模拟器上验证手机端：连接、退到后台、审批通知、bot 卡片通知、划掉任务后重开。
 # 用法：android-smoke.sh <apk> <hubd> <fake-claude> <录制文件> <截图目录>
 set -euo pipefail
 
@@ -10,6 +10,11 @@ pkg=dev.anziron.cchub
 port=7878
 state=$(mktemp -d)
 work=$(mktemp -d)
+# bot 对话目录（格式见 testdata/bots/README.md）：一个空对话，后台时再往里写一张等你批准的卡片。
+bots=$(mktemp -d)
+mkdir -p "$bots/demo-smoke/in"
+echo "冒烟 bot" >"$bots/demo-smoke/title"
+: >"$bots/demo-smoke/out"
 mkdir -p "$shots"
 
 fail() {
@@ -64,6 +69,23 @@ body = image.crop((0, height // 10, width, height))
 sys.exit(0 if len(set(body.getdata())) > 20 else 1)
 EOF
 }
+# bot 服务写一张等你批准的卡片（行格式同 testdata/bots/lines.jsonl，到期在一天后）。
+bot_card() {
+python3 - "$bots/demo-smoke/out" <<'EOF'
+import json, sys
+from datetime import datetime, timedelta, timezone
+
+now = datetime.now(timezone.utc).replace(microsecond=0)
+stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+card = {"v": 1, "n": 1, "at": stamp(now), "kind": "card", "src": "card:smoke1:" + stamp(now), "notify": True,
+        "card": "smoke1", "title": "冒烟卡片", "text": "安卓冒烟测试写的卡片。",
+        "fields": [["种类", "手动"], ["标题", "冒烟卡片"], ["说明", "安卓冒烟测试写的卡片。"]],
+        "hash": "0" * 64, "expires": stamp(now + timedelta(days=1)),
+        "actions": [["approve", "批准"], ["deny", "拒绝"]]}
+with open(sys.argv[1], "a", encoding="utf-8") as out:
+    out.write(json.dumps(card, ensure_ascii=False) + "\n")
+EOF
+}
 notify_count() { adb logcat -d | grep -c "cchub-bridge: notify foreground=false" || true; }
 wait_more_notifies() {
   for _ in $(seq 1 40); do
@@ -73,10 +95,13 @@ wait_more_notifies() {
   fail "$2：等不到新的通知"
 }
 
-HUBD_LISTEN=127.0.0.1:$port HUBD_HOST=direct HUBD_STATE_DIR=$state \
+HUBD_LISTEN=127.0.0.1:$port HUBD_HOST=direct HUBD_STATE_DIR=$state HUBD_BOTS_DIR=$bots \
   HUBD_MIN_AVAILABLE_MB=0 HUBD_CLAUDE_CMD="$fake $recording 1" "$hubd" &
 hubd_pid=$!
-trap 'kill $hubd_pid 2>/dev/null || true' EXIT
+# bot 服务的心跳：.alive 超过 60 秒没更新，界面就显示 bot 服务停了。
+(while :; do touch "$bots/.alive"; sleep 20; done) &
+alive_pid=$!
+trap 'kill $hubd_pid $alive_pid 2>/dev/null || true' EXIT
 sleep 1
 
 adb install -r "$apk"
@@ -106,10 +131,22 @@ wait_notification "要运行：echo hi > marker"
 shot 3-notification
 alive "后台收到通知时"
 
+# bot 服务在后台时写来一张等你批准的卡片：手机端订阅了列表里的全部 bot，要弹通知，正文写清是哪张。
+bot_card
+wait_notification "等你批准：冒烟卡片"
+shot 3b-bot-notification
+alive "后台收到 bot 通知时"
+
 # 从通知进入等同于带会话 ID 启动，要直接看到审批卡片。
 adb shell am start -n "$pkg/.MainActivity" --es dev.anziron.cchub.SESSION "$session" -f 0x24000000 >/dev/null
 sleep 4
 shot 4-approval
+
+# 点 bot 的通知带的是 @ 键，要打开那个 bot 的对话、看到卡片（看截图 4b-bot）。
+adb shell am start -n "$pkg/.MainActivity" --es dev.anziron.cchub.SESSION "@demo-smoke" -f 0x24000000 >/dev/null
+sleep 4
+not_blank 4b-bot
+alive "打开 bot 后"
 
 # 划掉任务：Activity 被销毁，进程和通知要留下，重开不能崩溃。
 task=$(adb shell am stack list | grep -F "$pkg" | head -1 | sed -E 's/.*taskId=([0-9]+).*/\1/' | tr -d '\r')
