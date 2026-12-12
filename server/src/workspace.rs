@@ -355,10 +355,10 @@ mod tests {
     #[test]
     fn parses_device_status_lines() {
         assert_eq!(
-            parse_status("pc-company\tWindows\tonline\nmac\t\toffline\n\nbad\n"),
+            parse_status("desktop\tWindows\tonline\nmac\t\toffline\n\nbad\n"),
             vec![
                 DeviceInfo {
-                    name: "pc-company".into(),
+                    name: "desktop".into(),
                     os: Some("Windows".into()),
                     online: true
                 },

@@ -784,12 +784,12 @@ mod tests {
         let (ui, alert) = (seen.ui(), seen.alert());
         let mut subs = Subs::new(None);
         let titled = SessionInfo {
-            title: Some("删除焊盘评估".into()),
-            cwd: Some("/mnt/pc-company/d/jlc".into()),
+            title: Some("修登录页".into()),
+            cwd: Some("/mnt/desktop/d/shop".into()),
             ..info("s1")
         };
         let untitled = SessionInfo {
-            cwd: Some("/mnt/pc-company/d/cchub/".into()),
+            cwd: Some("/mnt/desktop/d/cchub/".into()),
             ..info("s2")
         };
         subs.listed(&[titled, untitled], None);
@@ -798,7 +798,7 @@ mod tests {
             subs.attached(session, 0, Some("o".into()), &ui, &alert);
             subs.stream(session, event(0, 10, ASK), &ui, &alert);
         }
-        assert_eq!(seen.titles.take(), ["删除焊盘评估 · jlc", "cchub", "CcHub"]);
+        assert_eq!(seen.titles.take(), ["修登录页 · shop", "cchub", "CcHub"]);
     }
 
     const BOT: &str = "@demo-bot";

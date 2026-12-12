@@ -169,6 +169,16 @@ bot_keys() {
         grep -vE "[\"']@(demo-[A-Za-z0-9_-]*|example-[A-Za-z0-9_-]*|server|_system)[\"']$"
 }
 
+# 私有名字（真实设备名、私有项目名、地址、账号）：仓库是公开的。名单只在服务器上（CC_PRIVATE_NAMES，
+# 默认 /etc/cc/private-names.txt，不入库），没有名单的地方（CI、别的机器）跳过。整词、不分大小写，# 开头是注释。
+private_names() {
+    local list=${CC_PRIVATE_NAMES:-/etc/cc/private-names.txt} words
+    [ -r "$list" ] || return 0
+    words=$(grep -vE '^[[:space:]]*(#|$)' "$list")
+    [ -n "$words" ] || return 0
+    git grep --untracked -I -n -i -w -F -f <(printf '%s\n' "$words") -- .
+}
+
 step_rules() {
     RULE_COUNT=0
     RULE_BAD=0
@@ -211,6 +221,9 @@ step_rules() {
     rule "录制里没有没脱敏的内容（邮箱、令牌、Tailscale 地址、本机路径）" \
         "用 tools/record/record.py 重录，或照它的规则替换：邮箱 → user@example.com，Tailscale 地址 → 100.64.0.1，家目录 → /home/user，项目目录 → /work" \
         unredacted
+    rule "不出现私有名字（真实设备名、私有项目名、地址、账号）" \
+        "换成中性写法：设备 desktop / laptop，项目 shop / app，地址 100.64.0.1，邮箱 user@example.com；照真实会话抄文字时也一样" \
+        private_names
     echo "规则 $RULE_COUNT 条，违反 $RULE_BAD 条"
     [ "$RULE_BAD" -eq 0 ]
 }
