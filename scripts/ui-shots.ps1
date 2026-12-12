@@ -99,8 +99,8 @@ $shots = @(
   @("bots-narrow-list", "/?view=bots&theme=dark&pane=&click=.drawer-open", "600,900"),
   @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700"),
   # 设备 / 智能体配置页（假数据在 web/src/demoAgents.ts）：自动指派、派活记录（展开一条、排队）、执行器详情（在线、离线未登录停用）、小窗和窄屏、旧 hubd、空登记表、保存出错、登记表读不出
-  @("agents-light", "/?view=agents&theme=light&pane=&frame=custom", "1200,800"),
-  @("agents-dark", "/?view=agents&theme=dark&pane=&frame=custom", "1200,800"),
+  @("agents-light", "/?view=agents&theme=light&pane=&frame=custom", "1200,1000"),
+  @("agents-dark", "/?view=agents&theme=dark&pane=&frame=custom", "1200,1000"),
   @("agents-log", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-rec:nth-child(3)%20.ag-rec-head", "1200,1100"),
   @("agents-log-dark", "/?view=agents&agent=log&theme=dark&pane=&frame=custom&click=.ag-rec:nth-child(4)%20.ag-rec-head", "1200,1000"),
   @("agents-detail", "/?view=agents&agent=laptop/codex&theme=light&pane=&frame=custom", "1200,1100"),
@@ -113,6 +113,10 @@ $shots = @(
   @("agents-empty", "/?view=agents&scene=agents-empty&theme=light&pane=&frame=custom", "1200,700"),
   @("agents-error", "/?view=agents&scene=agents-error&theme=light&pane=&frame=custom&click=.ag-switch", "1200,800"),
   @("agents-broken", "/?view=agents&scene=agents-broken&theme=dark&pane=&frame=custom", "1200,800"),
+  # 12-12 改版补的：总览里打开自动指派、派活记录按“失败”筛选、执行器详情的默认模型菜单
+  @("agents-auto-on", "/?view=agents&theme=light&pane=&frame=custom&click=.ag-auto%20.ag-switch", "1200,1000"),
+  @("agents-log-filter", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-filters%20button:nth-child(5)", "1200,900"),
+  @("agents-pick", "/?view=agents&agent=laptop/codex&theme=light&pane=&frame=custom&click=.ag-pick%20.dd-btn", "1200,900"),
   # 侧边对话（PR #36）：右侧窗格里的分叉对话；旧 hubd 不说支持分叉时提示升级、输入框锁住
   @("side-pane", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
   @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900"),

@@ -3,8 +3,9 @@ import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  agentFlags, agentPath, costText, durationText, effortOptions, expiryText, groupByDevice, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
-  parseAgentList, parseDailyCap, parseLog, parseQueue, parseSessionReply, recordsOf, reviewText, sessionSetBody, setBody, settingPath, statsText, statusText, statusTone,
+  agentFlags, agentPath, clockText, costText, dayGroups, defaultsText, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
+  usageRatio,
+  parseAgentList, parseDailyCap, parseLog, parseQueue, parseSessionReply, recordsOf, reviewText, sessionSetBody, setBody, settingPath, statTiles, statusText, statusTone,
   taskTitle, validSel, VERSION_MISMATCH, whenText, type AgentInfo,
 } from "../src/agents.ts";
 
@@ -82,9 +83,15 @@ test("耗时、费用、成绩", () => {
   assert.deepEqual([41, 60, 125, 3600, 3720, 7260].map(durationText), ["41 秒", "1 分", "2 分 5 秒", "1 小时", "1 小时 2 分", "2 小时 1 分"]);
   assert.equal(durationText(undefined), "");
   assert.deepEqual([costText(0.12), costText(0.004), costText(0), costText(1.4), costText(undefined)], ["$0.12", "<$0.01", "$0.00", "$1.40", ""]);
-  assert.equal(statsText({ total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }), "近 30 天没有派过活");
-  assert.equal(statsText({ total: 3, done: 2, failed: 1, review_pass: 1, review_fail: 0 }), "共 3 次 · 完成 2 · 失败 1 · 审查通过 1、不通过 0");
-  assert.equal(statsText({ total: 3, done: 3, failed: 0, review_pass: 0, review_fail: 0 }), "共 3 次 · 完成 3 · 失败 0");
+});
+
+test("近 30 天的数字卡片：派活、完成（占比）、失败（有就标红）、审查通过（审过的里通过几个，没审过写 —）", () => {
+  assert.deepEqual(statTiles({ total: 9, done: 6, failed: 1, review_pass: 4, review_fail: 1 }), [
+    { label: "派活", value: "9" }, { label: "完成", value: "6", hint: "67%" }, { label: "失败", value: "1", tone: "bad" }, { label: "审查通过", value: "4 / 5", hint: "80%" },
+  ]);
+  assert.deepEqual(statTiles({ total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }), [
+    { label: "派活", value: "0" }, { label: "完成", value: "0" }, { label: "失败", value: "0" }, { label: "审查通过", value: "—", hint: "没审查过" },
+  ]);
 });
 
 test("时间：今天、昨天、本年、跨年；作废时间", () => {
@@ -99,6 +106,42 @@ test("时间：今天、昨天、本年、跨年；作废时间", () => {
   assert.equal(expiryText({ expires: at(2026, 11, 13, 14, 0) }, now), "12-13 14:00 作废");
   assert.equal(expiryText({ expires: at(2026, 11, 13, 14, 0), expired: true }, now), "已作废");
   assert.equal(expiryText({}, now), "");
+});
+
+test("派活记录按天分组：今天、昨天、本年写月-日、跨年带年份；组内保持新的在前，时间读不懂的放最后", () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  const at = (y: number, mo: number, d: number, h: number) => new Date(y, mo, d, h, 0).toISOString();
+  const recs = [
+    { id: "a", agent: "x", at: at(2026, 11, 12, 14) }, { id: "b", agent: "x", at: at(2026, 11, 12, 9) }, { id: "c", agent: "x", at: at(2026, 11, 11, 23) },
+    { id: "f", agent: "x", at: "乱写的" }, { id: "d", agent: "x", at: at(2026, 11, 5, 8) }, { id: "e", agent: "x", at: at(2025, 11, 30, 8) },
+  ];
+  assert.deepEqual(dayGroups(recs, now).map((g) => [g.label, g.records.map((r) => r.id)]), [
+    ["今天", ["a", "b"]], ["昨天", ["c"]], ["12-05", ["d"]], ["2025-12-30", ["e"]], ["时间不明", ["f"]],
+  ]);
+  assert.equal(clockText(at(2026, 11, 12, 9)), "09:00");
+  assert.equal(clockText("乱写的"), "");
+});
+
+test("派活记录按状态筛选：进行中、排队、完成、失败、其他（过期、撤销、不认识的）；没有的状态不列", () => {
+  const recs = ["started", "queued", "done", "done", "failed", "expired", "cancelled", undefined, "weird"].map((status, i) => ({ id: String(i), agent: "x", at: "t", status }));
+  assert.deepEqual(recordFilters(recs), [
+    { key: "all", label: "全部", count: 9 }, { key: "started", label: "进行中", count: 1 }, { key: "queued", label: "排队", count: 1 },
+    { key: "done", label: "完成", count: 2 }, { key: "failed", label: "失败", count: 1 }, { key: "other", label: "其他", count: 4 },
+  ]);
+  assert.deepEqual(filterRecords(recs, "other").map((r) => r.id), ["5", "6", "7", "8"]);
+  assert.equal(filterRecords(recs, "all").length, 9);
+  assert.deepEqual(recordFilters([{ id: "1", agent: "x", at: "t", status: "done" }]).map((f) => f.key), ["all", "done"]);
+});
+
+test("执行器的默认模型和强度一行字（左栏、总览用）：都没设写“设备上的默认”", () => {
+  assert.equal(defaultsText({ model: "", effort: "" }), "设备上的默认");
+  assert.equal(defaultsText({ model: "gpt-6.1-mini", effort: "medium" }), "gpt-6.1-mini · medium");
+  assert.equal(defaultsText({ model: "", effort: "high" }), "默认模型 · high");
+  assert.equal(defaultsText({ model: "gpt-6.1-sol", effort: "" }), "gpt-6.1-sol");
+});
+
+test("今天自动派的进度条：超过上限算满；上限是 0 时用过就是满的", () => {
+  assert.deepEqual([usageRatio(3, 20), usageRatio(25, 20), usageRatio(0, 0), usageRatio(1, 0)], [0.15, 1, 0, 1]);
 });
 
 test("在线状态和执行器行上的标记", () => {

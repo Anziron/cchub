@@ -1,7 +1,8 @@
 /**
  * 设备 / 智能体登记表的配置页：纯逻辑。hubd 把 `{ type: "agents", op, body }` 原样交给服务器上的 `cc-agents hub <op>`，
- * 回来的是一行 JSON；这里负责解析和校验（不合格返回错误文字，不抛异常）、显示用的文字、按设备分组、组请求体。
- * 状态在 `agentsStore.ts`，组件在 `AgentsPane.tsx`。
+ * 回来的是一行 JSON；这里负责解析和校验（不合格返回错误文字，不抛异常）、显示用的文字（含数字卡片）、按设备分组、
+ * 派活记录按天分组和按状态筛选、组请求体。
+ * 状态在 `agentsStore.ts`；组件在 `AgentsPane.tsx`（左栏、总览）、`AgentDetail.tsx`（执行器）、`AgentsLog.tsx`（记录）、`AgentsParts.tsx`（零件）。
  */
 
 /** `cc-agents hub` 输出里的 `version`；不认识的版本界面提示“版本不匹配”。 */
@@ -414,21 +415,67 @@ export function whenText(iso: string | undefined, now: number = Date.now()): str
   return d.getFullYear() === today.getFullYear() ? `${date} ${clock}` : `${d.getFullYear()}-${date} ${clock}`;
 }
 
+/** 只写时分（按天分组的记录行用）；读不懂写空。 */
+export function clockText(iso: string | undefined): string {
+  const d = new Date(iso ?? "");
+  return Number.isNaN(d.getTime()) ? "" : `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** 按天分组（本地时区）：今天、昨天、本年写“月-日”、跨年带年份；保持原来的顺序（新的在前），时间读不懂的放最后。 */
+export function dayGroups<T extends { at: string }>(records: T[], now: number = Date.now()): { label: string; records: T[] }[] {
+  const groups = new Map<string, T[]>();
+  const unknown: T[] = [];
+  for (const r of records) {
+    if (!clockText(r.at)) {
+      unknown.push(r);
+      continue;
+    }
+    const label = whenText(r.at, now);
+    const day = label.slice(0, label.lastIndexOf(" "));
+    groups.set(day, [...(groups.get(day) ?? []), r]);
+  }
+  const out = [...groups.entries()].map(([label, items]) => ({ label, records: items }));
+  return unknown.length ? [...out, { label: "时间不明", records: unknown }] : out;
+}
+
 /** 排队的活：作废时间（已过就写已作废）。 */
 export function expiryText(item: Pick<QueueItem, "expires" | "expired">, now: number = Date.now()): string {
   if (item.expired) return "已作废";
   return item.expires ? `${whenText(item.expires, now)} 作废` : "";
 }
 
-/** 近 30 天的派活成绩，一句话。 */
-export function statsText(stats: AgentStats): string {
-  if (!stats.total) return "近 30 天没有派过活";
-  const review = stats.review_pass || stats.review_fail ? ` · 审查通过 ${stats.review_pass}、不通过 ${stats.review_fail}` : "";
-  return `共 ${stats.total} 次 · 完成 ${stats.done} · 失败 ${stats.failed}${review}`;
+/** 数字卡片：一个数、它的名字，可带小字（占比、说明）和颜色。 */
+export interface StatTile {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: Tone;
 }
 
-/** 自动指派一行字：今天已派几次 / 上限。 */
-export const usedText = (used: number, cap: number): string => `今天 ${used} / ${cap}`;
+const percent = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
+
+/** 近 30 天的派活成绩：派活、完成（占比）、失败（有就标红）、审查通过（审过的里通过几个）。 */
+export function statTiles(s: AgentStats): StatTile[] {
+  const reviewed = s.review_pass + s.review_fail;
+  return [
+    { label: "派活", value: String(s.total) },
+    { label: "完成", value: String(s.done), ...(s.total ? { hint: percent(s.done, s.total) } : {}) },
+    { label: "失败", value: String(s.failed), ...(s.failed ? { tone: "bad" as const } : {}) },
+    reviewed ? { label: "审查通过", value: `${s.review_pass} / ${reviewed}`, hint: percent(s.review_pass, reviewed) } : { label: "审查通过", value: "—", hint: "没审查过" },
+  ];
+}
+
+/** 今天自动派的进度（0～1）：超过上限算满；上限是 0 时用过就是满的。 */
+export function usageRatio(used: number, cap: number): number {
+  if (cap <= 0) return used > 0 ? 1 : 0;
+  return Math.min(1, used / cap);
+}
+
+/** 执行器的默认模型和强度，一行字（左栏、总览）：都没设写“设备上的默认”。 */
+export function defaultsText(a: Pick<AgentInfo, "model" | "effort">): string {
+  if (!a.model && !a.effort) return defaultChoice("");
+  return a.effort ? `${a.model || "默认模型"} · ${a.effort}` : a.model;
+}
 
 /** 在线状态的文字和样式（`.dot` 的类名）。 */
 export function onlineView(online: boolean | null): { text: string; dot: "online" | "offline" | "" } {
@@ -472,6 +519,23 @@ export function groupByDevice(agents: AgentInfo[]): DeviceGroup[] {
       const online = sorted.some((a) => a.online === true) ? true : sorted.every((a) => a.online === false) ? false : null;
       return { device, agents: sorted, online };
     });
+}
+
+/** 派活记录的筛选：全部、进行中、排队、完成、失败，其余（过期、撤销、不认识的）算“其他”。 */
+export type RecordFilter = "all" | "started" | "queued" | "done" | "failed" | "other";
+
+const FILTERS: [RecordFilter, string][] = [["all", "全部"], ["started", "进行中"], ["queued", "排队"], ["done", "完成"], ["failed", "失败"], ["other", "其他"]];
+
+const filterOf = (status?: string): RecordFilter =>
+  status === "started" || status === "queued" || status === "done" || status === "failed" ? status : "other";
+
+export function filterRecords<T extends Pick<LogRecord, "status">>(records: T[], filter: RecordFilter): T[] {
+  return filter === "all" ? records : records.filter((r) => filterOf(r.status) === filter);
+}
+
+/** 筛选按钮：“全部”总在，其余只列有记录的，带个数。 */
+export function recordFilters(records: Pick<LogRecord, "status">[]): { key: RecordFilter; label: string; count: number }[] {
+  return FILTERS.map(([key, label]) => ({ key, label, count: filterRecords(records, key).length })).filter((f) => f.key === "all" || f.count > 0);
 }
 
 /** 某个执行器最近的派活（`log` 里新的在前，保持顺序）。 */
