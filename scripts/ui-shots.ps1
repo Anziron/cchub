@@ -115,7 +115,13 @@ $shots = @(
   @("agents-broken", "/?view=agents&scene=agents-broken&theme=dark&pane=&frame=custom", "1200,800"),
   # 侧边对话（PR #36）：右侧窗格里的分叉对话；旧 hubd 不说支持分叉时提示升级、输入框锁住
   @("side-pane", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
-  @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900")
+  @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900"),
+  # 输入框的「协同」面板（对话里手动指定执行器，存在服务器上）：没指定、已指定 codex、暗色、旧 hubd、小窗
+  @("collab-off", "/?s=rich&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-on", "/?s=rich&theme=light&pane=&collab=codex&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-dark", "/?s=rich&theme=dark&pane=&collab=codex&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-old", "/?s=rich&scene=agents-old&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-small", "/?s=rich&theme=light&pane=&collab=codex&click=.collab-trigger%20.dd-btn", "900,460")
 )
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }

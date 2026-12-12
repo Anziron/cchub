@@ -72,6 +72,8 @@ export class AgentsStore {
   selected: AgentSel = "auto";
   private saves = new Map<string, SaveState>();
   private sessions = new Map<string, SessionState>();
+  /** 正在保存的指定改之前的值：保存失败时退回去。 */
+  private sessionBefore = new Map<string, SessionChoice | null>();
   private setQueue: { path: string; value: unknown }[] = [];
   private setActive: string | null = null;
   private open = false;
@@ -100,6 +102,21 @@ export class AgentsStore {
   refresh(): void {
     if (this.unsupported) return;
     for (const op of ["list", "log", "queue"] as const) this.read(op);
+    this.host.changed();
+  }
+
+  /** 「协同」面板要登记表：还没有、也没在读时读一次（不连带派活记录和排队）。 */
+  ensureList(): void {
+    if (!this.unsupported && !this.list.data && !this.list.loading) {
+      this.read("list");
+      this.host.changed();
+    }
+  }
+
+  /** 只重读登记表（「协同」面板的“重新读取”）。 */
+  refreshList(): void {
+    if (this.unsupported) return;
+    this.read("list");
     this.host.changed();
   }
 
@@ -208,8 +225,11 @@ export class AgentsStore {
       this.host.changed();
       return;
     }
-    this.patchSession(id, { saving: true, error: null });
-    this.transmit("session-set", sessionSetBody(id, value), (reason) => this.patchSession(id, { saving: false, error: reason }));
+    // 马上显示新的（下拉框不跳回去）；失败时退回改之前的。
+    const state = this.sessionChoice(id);
+    if (!this.sessionBefore.has(id)) this.sessionBefore.set(id, state.value);
+    this.patchSession(id, { saving: true, error: null, value });
+    this.transmit("session-set", sessionSetBody(id, value), (reason) => this.failSession(id, reason));
     this.host.changed();
   }
 
@@ -258,11 +278,23 @@ export class AgentsStore {
     const patch = (id: string, extra: Partial<SessionState>) => this.patchSession(id, { ...extra, [busy]: false });
     const parsed = this.reply(json, error, parseSessionReply);
     if (parsed.error === null) {
+      if (op === "session-set") this.sessionBefore.delete(parsed.value.session);
       patch(parsed.value.session, { value: parsed.value.value, loaded: true, error: null });
       return;
     }
     // 出错的回复没有 `session`：这个 op 所有在等的请求都报错。
-    for (const [id, state] of this.sessions) if (state[busy]) patch(id, { error: parsed.error });
+    for (const [id, state] of this.sessions) {
+      if (!state[busy]) continue;
+      if (op === "session-set") this.failSession(id, parsed.error);
+      else patch(id, { error: parsed.error });
+    }
+  }
+
+  /** 保存指定失败：退回改之前的值，记下原因。 */
+  private failSession(id: string, reason: string): void {
+    const before = this.sessionBefore.has(id) ? this.sessionBefore.get(id)! : this.sessionChoice(id).value;
+    this.sessionBefore.delete(id);
+    this.patchSession(id, { saving: false, error: reason, value: before });
   }
 
   /** 旧 hubd 的报错（`store.ts` 在通用错误处理之前问一次）；是就地处理掉，返回 true。 */
@@ -289,6 +321,9 @@ export class AgentsStore {
     this.setQueue = [];
     for (const [path, state] of this.saves) if (state.saving) this.saves.set(path, { saving: false, error: reason });
     this.setActive = null;
-    for (const [id, state] of this.sessions) if (state.loading || state.saving) this.patchSession(id, { loading: false, saving: false, error: reason });
+    for (const [id, state] of this.sessions) {
+      if (state.saving) this.failSession(id, reason);
+      if (state.loading) this.patchSession(id, { loading: false, error: reason });
+    }
   }
 }

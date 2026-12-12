@@ -12,8 +12,8 @@ import { isImagesUnsupported } from "./logImages.ts";
 import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
-import { saved, savedCollab, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import { AUTO_EFFORT, lastCollabTag, parseOptions, splitCollab, withCollab, type CollabSetting, type OptionsState } from "./collab.ts";
+import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
+import type { SessionChoice } from "./agents.ts";
 import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { BotStore } from "./botStore.ts";
 import { AgentsStore } from "./agentsStore.ts";
@@ -103,6 +103,9 @@ export interface BrowseState {
   loading: boolean;
 }
 
+/** 「协同」草稿的键：新会话页（`NEW_DRAFT`）、还没开始的侧边对话（`side:<主对话>`）。会话 ID 不会是这样。 */
+const isDraftKey = (key: string): boolean => key === NEW_DRAFT || key.startsWith("side:");
+
 /** 旧 hubd 不认 `Start` 的 `fork`，会把侧边对话写进主对话的记录（见 `features`）。 */
 const FORK_UNSUPPORTED = "服务器上的 hubd 版本较旧，不支持侧边对话（会写进主对话的记录），升级 hubd 后再用";
 
@@ -147,8 +150,8 @@ export class Store {
   taskOutput: { path: string; text: string | null; error: string | null } | null = null;
   /** 整体用量（使用情况窗格），打开窗格或点刷新时向服务器要一次。 */
   usage: { stats: UsageStats | null; error: string | null; loading: boolean } = { stats: null, error: null, loading: false };
-  collab = savedCollab();
-  collabOptions = new Map<string, OptionsState>();
+  /** 新会话页、还没开始的侧边对话里「协同」选的（还没有会话 ID），开会话时存到服务器，见 `collab.ts`。 */
+  private collabDrafts = new Map<string, SessionChoice>();
   /** 服务器负载（会话栏底部和「服务器」窗格）：随会话列表刷新，窗格开着时每 5 秒要一次。 */
   hostLoad: HostLoadState = emptyHostLoad();
   /** 设置里的「本机缓存」面板：位置和占用、正在做的操作、上一次的错误。 */
@@ -240,7 +243,6 @@ export class Store {
   }
 
   async connect(url: string): Promise<void> {
-    if (url !== this.url) this.collabOptions.clear();
     this.url = url;
     saved.url.set(url);
     // 窗口重建时连接还在，要主动问一次状态。
@@ -275,9 +277,6 @@ export class Store {
       this.requestDevices();
     } else {
       this.imageFetcher.disconnected();
-      for (const [cwd, state] of this.collabOptions) {
-        if ("loading" in state) this.collabOptions.set(cwd, { error: "连接断了，连上后请重新读取" });
-      }
       this.agents.disconnected();
     }
   }
@@ -493,9 +492,6 @@ export class Store {
         if (this.taskOutput?.path !== event.path || (this.taskOutput.text === event.text && this.taskOutput.error === event.error)) return false;
         this.taskOutput = { path: event.path, text: event.text, error: event.error };
         break;
-      case "collab_options":
-        this.collabOptions.set(event.cwd, event.error !== null ? { error: event.error } : parseOptions(event.options));
-        break;
       case "usage": {
         const stats = event.stats ? parseUsage(event.stats) : null;
         const error = event.error ?? (stats ? null : "统计结果的格式不对，服务器上的统计命令可能和桌面端版本不匹配");
@@ -520,12 +516,6 @@ export class Store {
         this.imageFetcher.receive(event.session, event.seq, event.images, event.error);
         return false;
       case "error":
-        if (!event.session && event.message.startsWith("无法解析消息：unknown variant `collab_options`")) {
-          for (const [cwd, state] of this.collabOptions) {
-            if ("loading" in state) this.collabOptions.set(cwd, { error: "服务器版本太旧，不支持协同设置，升级 hubd 后可用" });
-          }
-          break;
-        }
         // 旧 hubd 不认识 `agents`：配置页自己提示，不弹错误。
         if (!event.session && this.agents.onUnsupported(event.message)) break;
         // 旧 hubd 不认识顺带发的 `host_load`：不弹错误，之后不再问，会话栏照旧显示可用内存。
@@ -1007,33 +997,28 @@ export class Store {
     if (pending.effort !== undefined) this.setEffort(session, pending.effort ?? undefined);
   }
 
-  collabSetting(key: string, cwd?: string): CollabSetting | undefined {
-    const setting = this.collab[key];
-    const state = cwd && this.collabOptions.get(cwd);
-    if (!setting || !state || !("executors" in state)) return setting;
-    const executor = state.executors.find(e => e.id === setting.executor);
-    if (!executor) return setting;
-    // 重新检测后，同一执行器可能已经换了支持的强度或速度选项。
-    const effort = setting.effort === AUTO_EFFORT || (setting.effort && executor.efforts.includes(setting.effort)) ? setting.effort : AUTO_EFFORT;
-    return { ...setting, effort: executor.efforts.length && effort ? effort : undefined,
-      fast: executor.fast ? setting.fast ?? executor.defaultFast : undefined };
+  /**
+   * 「协同」里的指定（见 `collab.ts`）。`key` 是会话 ID，或草稿的键（新会话页 `NEW_DRAFT`、侧边对话 `side:<主对话>`）：
+   * 会话的存服务器、草稿的记在窗口里。
+   */
+  collabChoice(key: string): SessionChoice | null {
+    return isDraftKey(key) ? this.collabDrafts.get(key) ?? null : this.agents.sessionChoice(key).value;
   }
 
-  setCollab(key: string, setting: CollabSetting): void {
-    this.collab = { ...this.collab, [key]: setting };
-    saved.collab.set(this.collab);
+  setCollab(key: string, value: SessionChoice | null): void {
+    if (!isDraftKey(key)) {
+      this.agents.setSession(key, value);
+      return;
+    }
+    if (value) this.collabDrafts.set(key, value);
+    else this.collabDrafts.delete(key);
     this.changed();
   }
 
-  requestCollabOptions(cwd: string, refresh = false): void {
-    const cached = this.collabOptions.get(cwd);
-    if (cached && (!refresh || "loading" in cached)) return;
-    this.collabOptions.set(cwd, { loading: true });
-    this.changed();
-    void this.hub.send({ type: "collab_options", cwd }).catch(error => {
-      this.collabOptions.set(cwd, { error: String(error) });
-      this.changed();
-    });
+  /** 面板第一次看某个对话时去服务器读它的指定；读到过、正在读的不再问。 */
+  loadCollab(id: string): void {
+    const state = this.agents.sessionChoice(id);
+    if (!isDraftKey(id) && !state.loaded && !state.loading) this.agents.loadSession(id);
   }
 
   newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
@@ -1054,14 +1039,14 @@ export class Store {
   private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
     const now = Date.now();
     const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
-    const key = parent ? `side:${parent.id}` : NEW_DRAFT;
-    if (this.collab[key]) {
-      const { [key]: setting, ...rest } = this.collab;
-      this.collab = { ...rest, [id]: setting };
-      saved.collab.set(this.collab);
+    // 草稿里「协同」选的先存到新会话的 ID 上再启动：服务器上第一轮就用得上。
+    const draftKey = parent ? `side:${parent.id}` : NEW_DRAFT;
+    const choice = this.collabDrafts.get(draftKey);
+    if (choice) {
+      this.collabDrafts.delete(draftKey);
+      this.agents.setSession(id, choice);
     }
-    const plain = splitCollab(text).text;
-    const title = plain.trim() ? plain.split("\n")[0].slice(0, 40) : "截图";
+    const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
     const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });
     session.cwd = cwd;
     session.running = true;
@@ -1072,7 +1057,7 @@ export class Store {
       this.showDrawer = false;
     }
     // 第一条消息交给 hubd 在后台概括成标题（`/` 命令不概括），几秒后刷新列表拿到。
-    const prompt = plain.trimStart().startsWith("/") || !plain.trim() ? undefined : plain;
+    const prompt = text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
     const fork = parent && { resume: parent.thread.claudeSessionId, fork: true, parent: parent.id };
     void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model), ...fork });
     if (prompt) for (const delay of TITLE_REFRESH_MS) setTimeout(() => this.refresh(), delay);
@@ -1083,7 +1068,7 @@ export class Store {
       session.thread.effort = effort;
       this.control(session, setEffortLine(effort), "设置推理强度");
     }
-    this.sendUser(session, withCollab(text, this.collabSetting(id, cwd)), images);
+    this.sendUser(session, text, images);
     this.refresh();
     this.changed();
   }
@@ -1105,8 +1090,7 @@ export class Store {
       this.setModel(session, model);
       return;
     }
-    const setting = this.collabSetting(session.id, session.cwd ?? session.thread.cwd);
-    this.sendUser(session, withCollab(text, setting, lastCollabTag(session.thread)), images);
+    this.sendUser(session, text, images);
     this.changed();
   }
 
@@ -1120,19 +1104,17 @@ export class Store {
     // 队列里留原来的截图（带 id 和尺寸），放回输入框时标签照旧。
     const queuedImages = images.length ? { images } : {};
     if (mode === "insert" && !text.trimStart().startsWith("/")) {
-      const setting = this.collabSetting(session.id, session.cwd ?? session.thread.cwd);
-      const tagged = withCollab(text, setting, lastCollabTag(session.thread));
       session.queue = [...session.queue, { id, text, ...queuedImages, mode }];
       session.updated = session.active = Math.floor(Date.now() / 1000);
       const insert = (fitted: MessageImage[]) =>
-        this.input(session, userLine(tagged, id, fitted), (error) => {
+        this.input(session, userLine(text, id, fitted), (error) => {
           session.queue = settleInsert(session.queue, id, !error);
           // 进程不在时 status 事件会把队列放回输入框，不另外提示。
           const notice = inputNotice(error);
           if (notice) this.error = notice;
           this.changed();
         }, id);
-      this.sendInOrder(session, tagged, sent, insert, (reason) => {
+      this.sendInOrder(session, text, sent, insert, (reason) => {
         // 压不下：转成等结束，留着让用户删图或改。
         session.queue = settleInsert(session.queue, id, false);
         this.error = reason;
@@ -1210,7 +1192,7 @@ export class Store {
     const item = session.thread.items.find((i) => i.kind === "user" && i.id === id);
     const images = item?.kind === "user" ? item.images ?? [] : [];
     removeItem(session.thread, id);
-    this.sendText(session, splitCollab(text).text, images);
+    this.sendText(session, text, images);
   }
 
   /**

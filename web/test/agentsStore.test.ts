@@ -102,6 +102,31 @@ test("对话里的指定：按回复里的 session 对应；出错时这个 op �
   assert.equal(agents.sessionChoice("s1").value, null);
 });
 
+test("改对话里的指定：马上显示新的（下拉框不跳回去），保存失败时退回原来的并说原因", async () => {
+  const { hub, agents } = await setup();
+  const codex = { exec: "codex", model: "", effort: "", fast: false };
+  agents.setSession("s1", codex);
+  assert.deepEqual(agents.sessionChoice("s1").value, codex);
+  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: codex })));
+  agents.setSession("s1", { ...codex, effort: "high" });
+  assert.equal(agents.sessionChoice("s1").value!.effort, "high");
+  hub.emit(reply("session-set", null, "cc-agents: 强度不对：'high'"));
+  assert.deepEqual(agents.sessionChoice("s1").value, codex);
+  assert.equal(agents.sessionChoice("s1").error, "cc-agents: 强度不对：'high'");
+});
+
+test("ensureList：还没有登记表时读一次；有了、正在读的不再问；refreshList 只重读登记表", async () => {
+  const { hub, agents } = await setup();
+  agents.ensureList();
+  agents.ensureList();
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list"]);
+  hub.emit(reply("list", list()));
+  agents.ensureList();
+  assert.equal(hub.of("agents").length, 1);
+  agents.refreshList();
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "list"]);
+});
+
 test("旧 hubd：不弹全局错误，标成版本较旧，之后不再问；重连后再试", async () => {
   const { store, hub, agents } = await setup();
   agents.refresh();

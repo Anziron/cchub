@@ -1,5 +1,4 @@
 import type { Thread } from "./model.ts";
-import { splitCollab } from "./collab.ts";
 
 export interface HistoryState {
   draft: string;
@@ -22,8 +21,7 @@ interface HistoryInput {
 export function threadHistory(thread: Thread): string[] {
   return thread.items.flatMap((item) => {
     if (item.kind !== "user" || item.state === "failed") return [];
-    const { text } = splitCollab(item.text);
-    return text.trim() ? [text] : [];
+    return item.text.trim() ? [item.text] : [];
   });
 }
 

@@ -1,153 +1,107 @@
-import { event, fakeHub, sessionInfo, storage } from "./fakeStore.ts";
+// 输入框「协同」面板：对话里手动指定这个对话派活用的执行器、模型、强度（存在服务器上，见 collab.ts 开头）。
+import { fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { collabLabel, collabTag, executorDefaults, lastCollabTag, parseOptions, splitCollab, validModelName, withCollab } from "../src/collab.ts";
-import { threadHistory } from "../src/history.ts";
-import { newThread } from "../src/model.ts";
-import { recordSentHistory, savedCollab, sentHistory } from "../src/storage.ts";
+import { collabLabel, deviceAgents, firstChoice, projectDevice, selectable, validModelName } from "../src/collab.ts";
+import type { AgentInfo, SessionChoice } from "../src/agents.ts";
+import { NEW_DRAFT } from "../src/nav.ts";
 import { Store } from "../src/store.ts";
 
-const setting = { enabled: true, executor: "codex", model: "auto", effort: "xhigh", fast: true };
-const tag = '<cc-collab executor="codex" model="auto" effort="xhigh" fast="on" />';
-const off = "<cc-collab off />";
-
-beforeEach(() => { storage.clear(); mock.timers.enable({ apis: ["setTimeout"] }); });
+// 新会话几秒后刷新列表拿标题（setTimeout）：换成假时钟，测试不用等。settle 用的 setImmediate 不受影响。
+beforeEach(() => {
+  storage.clear();
+  mock.timers.enable({ apis: ["setTimeout"] });
+});
 afterEach(() => mock.timers.reset());
 
-test("固定属性顺序，省略执行器不支持的项", () => {
-  assert.equal(collabTag(setting), tag);
-  const basic = { enabled: true, executor: "other", model: "m1" };
-  assert.equal(collabTag(basic), '<cc-collab executor="other" model="m1" />');
-  assert.equal(collabTag({ ...basic, effort: "low" }), '<cc-collab executor="other" model="m1" effort="low" />');
-  assert.equal(collabTag({ ...basic, fast: false }), '<cc-collab executor="other" model="m1" fast="off" />');
-  assert.equal(collabLabel({ ...basic, fast: false }), "other · m1 · 标准速度");
-  assert.equal(collabTag({ ...setting, enabled: false }), off);
+const agent = (key: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({
+  key, device: key.split("/")[0]!, exec: key.split("/")[1]!, enabled: true, model: "", effort: "", efforts: ["low", "medium", "high", "xhigh"],
+  models: [{ id: "gpt-6.1-sol", notes: "复杂任务的默认" }], notes: "", scratch: "", online: true, login: "已登录",
+  stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }, ...extra,
+});
+const codex: SessionChoice = { exec: "codex", model: "", effort: "", fast: false };
+
+test("项目在哪台设备：/mnt/<设备>/ 下的才有设备执行器，服务器上的目录没有", () => {
+  assert.equal(projectDevice("/mnt/laptop/d/work"), "laptop");
+  assert.equal(projectDevice("/root/notes"), null);
+  assert.equal(projectDevice("/mnt"), null);
+  assert.equal(projectDevice(undefined), null);
 });
 
-test("只在设置变化时附上标签，命令保持原文", () => {
-  assert.equal(withCollab("a"), "a");
-  assert.equal(withCollab("a", setting), "a\n\n" + tag);
-  assert.equal(withCollab("b", setting, tag), "b");
-  assert.equal(withCollab("c", undefined, tag), "c\n\n" + off);
-  assert.equal(withCollab("d", undefined, off), "d");
-  assert.equal(withCollab("e", setting, off), "e\n\n" + tag);
-  assert.equal(withCollab("/compact 现在", setting), "/compact 现在");
+test("只列项目所在设备的执行器；停用、未登录、未安装的列出来但不能选", () => {
+  const agents = [agent("desktop/codex"), agent("laptop/cursor", { login: "未登录" }), agent("laptop/codex"), agent("laptop/other", { enabled: false })];
+  assert.deepEqual(deviceAgents(agents, "laptop").map((a) => a.key), ["laptop/cursor", "laptop/codex", "laptop/other"]);
+  assert.deepEqual(deviceAgents(agents, "laptop").map(selectable), [false, true, false]);
+  assert.equal(selectable(agent("laptop/codex", { login: "未安装" })), false);
+  assert.equal(selectable(agent("laptop/codex", { login: "没检测过" })), true, "没检测过的让选，cc-exec 派的时候会再查");
 });
 
-test("只认用户消息末尾的标签，历史保留正文里的示例", () => {
-  const thread = newThread();
-  const mid = `示例 ${off} 在这里`;
-  thread.items.push({ kind: "user", id: "1", text: withCollab(mid, setting) },
-    { kind: "user", id: "2", text: mid }, { kind: "text", id: "3", text: off, live: false });
-  assert.equal(lastCollabTag(thread), tag);
-  assert.deepEqual(splitCollab(mid), { text: mid });
-  assert.deepEqual(splitCollab(mid + "\n\n" + tag), { text: mid, tag, label: "codex · 自动 · xhigh · fast" });
-  thread.items.push({ kind: "user", id: "4", text: "关\n\n" + off });
-  assert.equal(lastCollabTag(thread), off);
-  assert.equal(splitCollab(off).label, "已关闭");
-  assert.deepEqual(threadHistory(thread), [mid, mid, "关"]);
-  recordSentHistory(mid + "\n\n" + tag);
-  assert.deepEqual(sentHistory(), [mid]);
-  assert.deepEqual(JSON.parse(storage.getItem("cchub.sentHistory")!), [mid]);
+test("打开开关时默认第一个能选的执行器，模型和强度“自动”（空串，cc-exec 用 Claude 写的或登记表的默认）", () => {
+  assert.deepEqual(firstChoice([agent("laptop/cursor", { login: "未登录" }), agent("laptop/codex")]), codex);
+  assert.equal(firstChoice([agent("laptop/codex", { enabled: false })]), null);
+  assert.equal(firstChoice([]), null);
 });
 
-test("自填模型名只接受 1 到 64 个指定字符", () => {
-  for (const name of ["Z", "gpt-6.2_astra", "a".repeat(64)]) assert.ok(validModelName(name));
-  for (const name of ["", "a".repeat(65), "模型", "part/name", "a b", 'a"', "a\n"]) assert.ok(!validModelName(name));
+test("工具栏按钮上的字：关着只写“协同”，开着写执行器、模型、强度", () => {
+  assert.equal(collabLabel(null), "协同");
+  assert.equal(collabLabel(codex), "协同 codex · 自动 · 强度自动");
+  assert.equal(collabLabel({ ...codex, model: "gpt-6-luna", effort: "high" }), "协同 codex · gpt-6-luna · high");
 });
 
-test("强度默认「自动」（有强度可选时），fast 默认值来自本次读取", () => {
-  const executor = { id: "other", name: "other", available: true, detectedAt: "", note: "", models: [],
-    efforts: ["mid"], defaultEffort: "mid", fast: true, defaultFast: false };
-  assert.deepEqual(executorDefaults(executor), { enabled: true, executor: "other", model: "auto", effort: "auto", fast: false });
-  assert.deepEqual(executorDefaults({ ...executor, efforts: [], fast: false }), { enabled: true, executor: "other", model: "auto" });
-  assert.deepEqual(parseOptions(JSON.stringify({ executors: [executor] })), { executors: [executor] });
-  assert.ok("error" in parseOptions('{"executors":[{}]}'));
+test("自己填的模型名和服务器的规矩一样：1 到 60 个字母、数字或 . _ : -", () => {
+  for (const ok of ["gpt-6.1-sol", "a", "us.vendor.x:1", "m".repeat(60)]) assert.ok(validModelName(ok), ok);
+  for (const bad of ["", "m".repeat(61), "has space", "a/b", "名字"]) assert.ok(!validModelName(bad), bad);
 });
 
-test("设置损坏时按空处理，新建及侧边草稿分别搬到对应会话", () => {
-  for (const raw of ["?", "null", "42", "[{}]", '{"a":null}', '{"a":{"enabled":"off","model":"m"}}']) {
-    storage.setItem("cchub.collab", raw);
-    assert.deepEqual(savedCollab(), {});
-  }
+async function connected() {
   const hub = fakeHub();
   const store = new Store(hub.hub);
-  hub.emit({ type: "sessions", sessions: [], mem_available_mb: null, features: ["fork"] });
-  store.setCollab("", setting);
-  store.newSession("任务\n详情", "/work", "");
-  const main = store.sessions.get(store.selected!)!;
-  assert.deepEqual(savedCollab(), { [main.id]: setting });
-  assert.equal(hub.of("start")[0].title, "任务");
-  assert.equal(hub.of("start")[0].prompt, "任务\n详情");
-  assert.equal(hub.users()[0].body.message.content, "任务\n详情\n\n" + tag);
+  await settle();
+  hub.emit({ type: "connection", state: "connected" });
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true)], mem_available_mb: null, features: ["fork"] });
+  hub.emit({ type: "event", session: "s1", class: "durable", seq: 0, payload: JSON.stringify({ type: "system", subtype: "init", session_id: "claude-1", model: "opus" }) });
+  return { hub, store, session: store.sessions.get("s1")! };
+}
 
-  main.thread.claudeSessionId = "main";
-  const sideSetting = { ...setting, model: "solo", fast: false };
-  store.setCollab(`side:${main.id}`, sideSetting);
-  store.forkSession(main, "侧边");
-  const side = store.sideSession(main.id)!;
-  assert.equal(hub.users()[1].body.message.content, withCollab("侧边", sideSetting));
-  assert.equal(hub.of("start")[1].prompt, "侧边");
-  assert.deepEqual(new Store(fakeHub().hub).collab, { [main.id]: setting, [side.id]: sideSetting });
+const sessionSets = (hub: ReturnType<typeof fakeHub>) => hub.of("agents").filter((m) => m.op === "session-set").map((m) => JSON.parse(m.body));
+
+test("对话里的指定存到服务器（session-set，按会话 ID），消息原样发出，不再带标签", async () => {
+  const { hub, store, session } = await connected();
+  store.setCollab(session.id, codex);
+  assert.deepEqual(sessionSets(hub), [{ session: "s1", value: codex }]);
+  store.sendText(session, "查一下登录为什么失败");
+  assert.equal(hub.users()[0]!.body.message.content, "查一下登录为什么失败");
+  store.setCollab(session.id, null);
+  assert.deepEqual(sessionSets(hub)[1], { session: "s1", value: null });
 });
 
-test("其他设备写入的历史、即时插入和合并排队采用同一标签规则", () => {
-  const hub = fakeHub();
-  const store = new Store(hub.hub);
-  hub.emit({ type: "sessions", sessions: [sessionInfo("s", true)], mem_available_mb: null });
-  const session = store.sessions.get("s")!;
-  hub.emit(event("s", 0, JSON.stringify({ type: "user", uuid: "remote", message: { content: "远端\n\n" + tag } })));
-  store.setCollab("s", setting);
-  store.sendText(session, "不重复");
-  assert.equal(hub.users()[0].body.message.content, "不重复");
-  hub.ack(hub.users()[0]);
-  const changed = { ...setting, effort: "low" };
-  store.setCollab("s", changed);
-  store.enqueue(session, "插入", "insert");
-  const insert = hub.users()[1];
-  assert.equal(insert.body.message.content, withCollab("插入", changed, tag));
-  hub.ack(insert);
-  hub.emit(event("s", 1, insert.line));
-  store.setCollab("s", { ...setting, enabled: false });
-  store.enqueue(session, "等结束", "wait");
-  store.enqueue(session, "第二行", "wait");
-  hub.emit(event("s", 2, JSON.stringify({ type: "result", subtype: "success" })));
-  assert.equal(hub.users()[2].body.message.content, "等结束\n\n第二行\n\n" + off);
+test("新会话页、还没开始的侧边对话里选的，开会话时先存到新会话的 ID 上，再启动", async () => {
+  const { hub, store, session } = await connected();
+  store.setCollab(NEW_DRAFT, codex);
+  assert.equal(store.collabChoice(NEW_DRAFT), codex, "草稿的指定先记在窗口里");
+  assert.equal(sessionSets(hub).length, 0);
+  store.newSession("修登录", "/mnt/laptop/d/work", "");
+  const id = store.selected!;
+  assert.deepEqual(sessionSets(hub), [{ session: id, value: codex }]);
+  const order = hub.sent.map((m) => (m.type === "agents" ? `agents:${m.op}` : m.type));
+  assert.ok(order.indexOf("agents:session-set") < order.indexOf("start"), "先存指定再启动：第一轮就用得上");
+  assert.equal(store.collabChoice(NEW_DRAFT), null, "用掉了，新会话页回到没指定");
+
+  const side = { ...codex, effort: "high" };
+  store.setCollab(`side:${session.id}`, side);
+  store.forkSession(session, "侧边问题");
+  const fork = store.sideSession(session.id)!;
+  assert.deepEqual(sessionSets(hub)[1], { session: fork.id, value: side });
 });
 
-test("按 cwd 缓存请求，包括正在读取、错误和强制刷新", () => {
-  const hub = fakeHub();
-  const store = new Store(hub.hub);
-  assert.equal(hub.of("collab_options").length, 0);
-  store.requestCollabOptions("/a");
-  store.requestCollabOptions("/b");
-  store.requestCollabOptions("/a");
-  hub.emit({ type: "collab_options", cwd: "/b", options: '{"executors":[]}', error: null });
-  hub.emit({ type: "error", session: null, message: "无法解析消息：unknown variant `collab_options`" });
-  assert.deepEqual(store.collabOptions.get("/a"), { error: "服务器版本太旧，不支持协同设置，升级 hubd 后可用" });
-  assert.deepEqual(store.collabOptions.get("/b"), { executors: [] });
-  store.requestCollabOptions("/a");
-  store.requestCollabOptions("/b");
-  store.requestCollabOptions("/b", true);
-  assert.deepEqual(hub.of("collab_options").map(m => m.cwd), ["/a", "/b", "/b"]);
-});
-
-test("重读发现执行器不再支持强度和 fast，已有设置也省略这两个属性", () => {
-  const hub = fakeHub();
-  const store = new Store(hub.hub);
-  store.setCollab("s", setting);
-  hub.emit({ type: "sessions", sessions: [sessionInfo("s", true)], mem_available_mb: null });
-  const executor = { id: "codex", name: "codex", note: "", detectedAt: "", available: true, models: [],
-    efforts: [], defaultEffort: null, fast: false, defaultFast: false };
-  hub.emit({ type: "collab_options", cwd: "/work", options: JSON.stringify({ executors: [executor] }), error: null });
-  store.sendText(store.sessions.get("s")!, "继续");
-  assert.equal(hub.users()[0].body.message.content, '继续\n\n<cc-collab executor="codex" model="auto" />');
-});
-
-test("强度自动：标签写 effort=\"auto\"，显示成「强度自动」", () => {
-  const auto = { enabled: true, executor: "codex", model: "auto", effort: "auto", fast: true };
-  const autoTag = '<cc-collab executor="codex" model="auto" effort="auto" fast="on" />';
-  assert.equal(collabTag(auto), autoTag);
-  assert.equal(collabLabel(auto), "codex · 自动 · 强度自动 · fast");
-  assert.deepEqual(splitCollab("做这个\n\n" + autoTag), { text: "做这个", tag: autoTag, label: "codex · 自动 · 强度自动 · fast" });
+test("开着的对话：面板显示服务器上的指定，第一次看时才去读", async () => {
+  const { hub, store, session } = await connected();
+  assert.equal(store.collabChoice(session.id), null);
+  store.loadCollab(session.id);
+  store.loadCollab(session.id);
+  assert.equal(hub.of("agents").filter((m) => m.op === "session-get").length, 1);
+  hub.emit({ type: "agents", op: "session-get", json: JSON.stringify({ version: 1, session: "s1", value: codex }), error: null });
+  assert.deepEqual(store.collabChoice(session.id), codex);
+  store.loadCollab(session.id);
+  assert.equal(hub.of("agents").filter((m) => m.op === "session-get").length, 1, "读到了就不再问");
 });

@@ -49,7 +49,6 @@ pub struct Config {
     pub usage_cmd: String,
     /// 登记表命令，协议见 `agents.rs`；为空时关闭。
     pub agents_cmd: String,
-    pub collab_cmd: String,
     /// 进程一直不读输入时，写一行最多等这么久，超过就回执 `stalled`。
     pub input_timeout: Duration,
 }
@@ -128,7 +127,6 @@ impl Config {
             title_memory_max_mb,
             usage_cmd: var("HUBD_USAGE_CMD", "cchub-usage"),
             agents_cmd: var("HUBD_AGENTS_CMD", "cc-agents hub"),
-            collab_cmd: var("HUBD_COLLAB_CMD", "cc-exec options"),
             allowed_users,
             allowed_nodes,
             bots_dir,

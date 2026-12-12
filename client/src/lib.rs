@@ -462,18 +462,6 @@ impl State {
                 on_event(UiEvent::Agents { op, json, error });
                 Vec::new()
             }
-            ServerMsg::CollabOptions {
-                cwd,
-                options,
-                error,
-            } => {
-                on_event(UiEvent::CollabOptions {
-                    cwd,
-                    options,
-                    error,
-                });
-                Vec::new()
-            }
             ServerMsg::Devices { devices, error } => {
                 on_event(UiEvent::Devices { devices, error });
                 Vec::new()
@@ -588,32 +576,6 @@ mod tests {
     use cchub_protocol::EventClass;
     use tokio::net::TcpListener;
     use tokio_tungstenite::accept_async;
-
-    #[test]
-    fn forwards_collab_options_with_cwd() {
-        let cwd = "/mnt/device/project".to_string();
-        let options = Some("{}".to_string());
-        let frame = Frame {
-            session: None,
-            msg: ServerMsg::CollabOptions {
-                cwd: cwd.clone(),
-                options: options.clone(),
-                error: None,
-            },
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let capture = |event| tx.send(event).unwrap();
-        let replies = State::default().on_frame(frame, &capture, &|_, _| {});
-        assert!(replies.is_empty());
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            UiEvent::CollabOptions {
-                cwd,
-                options,
-                error: None
-            }
-        );
-    }
 
     fn event(seq: u64, next: u64, payload: &str) -> String {
         framed(seq, next, EventClass::Durable, payload)

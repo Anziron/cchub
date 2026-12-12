@@ -30,5 +30,4 @@
 {"session":"@demo-bot","type":"status","running":false}
 {"session":"@demo-bot","type":"ack","id":"in-9"}
 {"type":"agents","op":"list","json":"{\"version\":1,\"type\":\"x\"}","error":null}
-{"type":"collab_options","cwd":"/mnt/laptop/d/work","options":"{\"version\":1,\"device\":\"laptop\",\"executors\":[]}","error":null}
 {"type":"sessions","sessions":[],"mem_available_mb":null,"features":["fork"]}

@@ -1,94 +1,121 @@
 import { useEffect, useState } from "react";
 import { Dropdown, MenuItem } from "./Common.tsx";
-import { AUTO_EFFORT, collabLabel, executorDefaults, validModelName, type CollabSetting, type Executor } from "./collab.ts";
+import { OLD_HUBD, type AgentInfo, type SessionChoice } from "./agents.ts";
+import { collabLabel, deviceAgents, firstChoice, projectDevice, selectable, validModelName } from "./collab.ts";
 import type { Store } from "./store.ts";
+
+/** 模型下拉框里“自己填…”的值：不会和模型名撞上。 */
+const CUSTOM = "\u0000custom";
 
 interface Props {
   store: Store;
+  /** 会话 ID；新会话页是 `NEW_DRAFT`，还没开始的侧边对话是 `side:<主对话>`（见 `store.collabChoice`）。 */
   draftKey: string;
   cwd?: string;
 }
 
+/** 输入框工具栏的「协同」：这个对话派活用哪个执行器、模型、强度（规矩见 `collab.ts` 开头）。 */
 export function CollabMenu(props: Props) {
-  const setting = props.store.collabSetting(props.draftKey, props.cwd);
-  const label = setting?.enabled ? `协同 ${collabLabel(setting)}` : "协同";
+  const { store, draftKey } = props;
+  // 按钮上要显示服务器上的指定：打开对话时读一次。
+  useEffect(() => { store.loadCollab(draftKey); }, [store, draftKey]);
+  const label = collabLabel(store.collabChoice(draftKey));
   return (
     <Dropdown label={label} fixed className="collab-trigger" menuClass="collab-panel"
       button={<span className="model"><span className="activity-text">{label}</span></span>}>
-      {() => <CollabPanel key={props.cwd} {...props} />}
+      {() => <CollabPanel {...props} />}
     </Dropdown>
   );
 }
 
 function CollabPanel({ store, draftKey, cwd }: Props) {
-  const setting = store.collabSetting(draftKey, cwd);
-  const state = cwd ? store.collabOptions.get(cwd) : undefined;
-  const [custom, setCustom] = useState<string | null>(null);
-  useEffect(() => { if (cwd) store.requestCollabOptions(cwd); }, [store, cwd]);
-  if (!cwd) return <p className="empty">先选择工作区，再读取协同选项</p>;
-  if (!state || "loading" in state) return <p className="empty">正在读取…</p>;
-  const reload = <button type="button" className="link-btn" onClick={() => store.requestCollabOptions(cwd, true)}>重新读取</button>;
-  if ("error" in state) return <><p className="pane-error">{state.error}</p><div className="menu-foot">{reload}</div></>;
+  const agents = store.agents;
+  useEffect(() => { agents.ensureList(); }, [agents]);
+  const device = projectDevice(cwd);
+  if (!cwd) return <p className="empty">先选择工作区</p>;
+  if (agents.unsupported) return <p className="empty bad">{OLD_HUBD}</p>;
+  if (!device) return <p className="empty">这个对话的项目在服务器上。执行器只在项目所在的设备上干活，这里没有可选的。</p>;
+  const list = agents.list;
+  const reload = <button type="button" className="link-btn" onClick={() => agents.refreshList()}>重新读取</button>;
+  if (!list.data) {
+    return list.error ? <><p className="empty bad">{list.error}</p><div className="menu-foot">{reload}</div></> : <p className="empty">正在读取…</p>;
+  }
+  const options = deviceAgents(list.data.agents, device);
+  if (!options.length) return <><p className="empty">{device} 上没有登记的执行器。在服务器上运行 cc-exec detect 后会自动登记。</p><div className="menu-foot">{reload}</div></>;
+  return <CollabForm store={store} draftKey={draftKey} options={options} />;
+}
 
-  const executors = state.executors;
-  const first = executors.find(e => e.available);
-  const executor = setting ? executors.find(e => e.id === setting.executor) : first;
-  const enabled = !!setting?.enabled;
-  const model = setting?.model ?? "auto";
-  const isCustom = custom !== null || (model !== "auto" && !executor?.models.some(m => m.id === model));
-  const value = custom ?? model;
-  const update = (change: Partial<CollabSetting>) => {
-    if (setting) store.setCollab(draftKey, { ...setting, ...change });
-  };
-  function toggle() {
-    if (enabled || (setting && executor?.available)) update({ enabled: !enabled });
-    else if (first) store.setCollab(draftKey, executorDefaults(first));
-  }
-  function selectExecutor(next: Executor) {
-    if (setting?.executor === next.id) return;
-    setCustom(null);
-    store.setCollab(draftKey, executorDefaults(next));
-  }
+function CollabForm({ store, draftKey, options }: { store: Store; draftKey: string; options: AgentInfo[] }) {
+  const choice = store.collabChoice(draftKey);
+  const saving = store.agents.sessionChoice(draftKey);
+  const first = firstChoice(options);
+  const current = choice ? options.find((a) => a.exec === choice.exec) : undefined;
+  const set = (value: SessionChoice | null) => store.setCollab(draftKey, value);
+  const update = (patch: Partial<SessionChoice>) => { if (choice) set({ ...choice, ...patch }); };
+  // “自己填…”：选了它，或现在的模型名不在登记表的列表里，就显示输入框。
+  const [typing, setTyping] = useState(false);
+  const custom = typing || (!!choice?.model && !current?.models.some((m) => m.id === choice.model));
   return (
     <>
-      <label className="collab-choice"><input role="switch" type="checkbox" checked={enabled} disabled={!enabled && !first} onChange={toggle} />这个对话按下面的设置派活</label>
-      <fieldset disabled={!enabled}>
+      <label className="collab-choice">
+        <input role="switch" type="checkbox" checked={!!choice} disabled={!choice && !first} onChange={() => set(choice ? null : first)} />
+        这个对话派活用下面的设置
+      </label>
+      <fieldset disabled={!choice}>
         <legend className="menu-title">执行器</legend>
-        {executors.map(e => <MenuItem key={e.id} label={e.name} hint={e.note} checked={e.id === executor?.id} disabled={!enabled || !e.available}
-          onClick={() => selectExecutor(e)} />)}
-        <label className="field">模型
-          <select value={isCustom ? "" : model} disabled={!executor?.available} onChange={event => {
-            const id = event.target.value;
-            setCustom(id ? null : "");
-            if (id) update({ model: id });
+        {options.map((a) => (
+          <MenuItem key={a.key} label={a.exec} hint={agentHint(a)} checked={a.exec === choice?.exec} disabled={!choice || !selectable(a)}
+            onClick={() => { if (a.exec !== choice?.exec) set({ exec: a.exec, model: "", effort: "", fast: false }); }} />
+        ))}
+        {choice ? <label className="field">模型
+          <select value={custom ? CUSTOM : choice?.model ?? ""} disabled={!current} onChange={(event) => {
+            const value = event.target.value;
+            setTyping(value === CUSTOM);
+            if (value !== CUSTOM) update({ model: value });
           }}>
-            <option value="auto">自动（Claude 按难易自己选）</option>
-            {executor?.models.map(m => <option key={m.id} value={m.id}>{m.id}{m.note && `（${m.note}）`}</option>)}
-            <option value="">自己填…</option>
+            <option value="">自动（Claude 按难易选）</option>
+            {current?.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.notes ? `（${m.notes}）` : ""}</option>)}
+            <option value={CUSTOM}>自己填…</option>
           </select>
-        </label>
-        {isCustom && <label className="field">模型名
-          <input value={value} placeholder="输入模型名" autoComplete="off" disabled={!executor?.available}
-            onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
-            onChange={event => {
-              const name = event.target.value;
-              setCustom(name);
-              if (validModelName(name)) update({ model: name });
-            }} />
-          {!validModelName(value) && <small className="pane-error">模型名只能有字母、数字和 . _ -</small>}
-        </label>}
-        {!!executor?.efforts.length && <label className="field">强度
-          <select value={setting?.effort ?? AUTO_EFFORT} disabled={!executor.available} onChange={event => update({ effort: event.target.value })}>
-            <option value={AUTO_EFFORT}>自动（Claude 按难易自己判断）</option>
-            {executor.efforts.map(e => <option key={e}>{e}</option>)}
-          </select>
-        </label>}
-        <label className="collab-choice"><input type="checkbox" role="switch" checked={!!(executor?.fast && (setting?.fast ?? executor.defaultFast))}
-          disabled={!executor?.available || !executor.fast} onChange={event => update({ fast: event.target.checked })} />fast
-          {!executor?.fast && <small>这个执行器不支持</small>}
-        </label>
+        </label> : null}
+        {choice && custom ? <CustomModel value={choice?.model ?? ""} onSave={(model) => update({ model })} /> : null}
+        {choice && current?.efforts.length ? (
+          <label className="field">强度
+            <select value={choice?.effort ?? ""} onChange={(event) => update({ effort: event.target.value })}>
+              <option value="">自动（Claude 按难易定）</option>
+              {current.efforts.map((e) => <option key={e} value={e}>{e}</option>)}
+            </select>
+          </label>
+        ) : null}
       </fieldset>
-      <div className="menu-foot"><span>列表来自服务器上次检测（{executor?.detectedAt ?? executors[0]?.detectedAt ?? "暂无记录"}）。要更新，让 Claude 运行 cc-exec detect。</span>{reload}</div>
+      {saving.error ? <p className="empty bad">保存失败：{saving.error}</p> : null}
+      <div className="menu-foot">
+        <span>{saving.saving ? "正在保存…" : "存在服务器上，别的设备打开这个对话也看得到。派活时按它挑执行器，算你点了名。"}</span>
+      </div>
     </>
   );
+}
+
+/** “自己填…”：模型名不在登记表的列表里时显示；回车或离开输入框时保存。 */
+function CustomModel({ value, onSave }: { value: string; onSave: (model: string) => void }) {
+  const [text, setText] = useState(value);
+  const ok = validModelName(text);
+  const save = () => { if (ok && text !== value) onSave(text); };
+  return (
+    <label className="field">模型名
+      <input value={text} placeholder="输入模型名" autoComplete="off" spellCheck={false} autoFocus={!value}
+        onChange={(event) => setText(event.target.value.trim())}
+        onBlur={save}
+        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } }} />
+      {text && !ok ? <small className="pane-error">模型名只能有字母、数字和 . _ : -，最多 60 个</small> : null}
+    </label>
+  );
+}
+
+/** 执行器那一行右边的小字：为什么不能选，或在不在线。 */
+function agentHint(a: AgentInfo): string {
+  if (!a.enabled) return "已停用";
+  if (a.login === "未登录" || a.login === "未安装") return a.login;
+  if (a.online === false) return "设备离线，派的活会排队";
+  return a.online ? "在线" : "";
 }

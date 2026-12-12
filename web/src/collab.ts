@@ -1,96 +1,43 @@
-import type { Thread } from "./model.ts";
+/**
+ * 输入框「协同」面板的纯逻辑：对话里手动指定这个对话派活用哪个执行器、模型、强度（设计 D11，接手 PR #36）。
+ *
+ * 指定存在服务器上（`cc-agents session-set`，按 cchub 的会话 ID；状态在 `agentsStore.ts`），别的设备打开同一个
+ * 对话也看得到。用法在服务器那边：会话里的 `cc-exec run` 按它挑执行器（手动的优先）、钩子把它当成用户点了名、
+ * 每条用户消息前由钩子告诉 Claude 现在的指定（agent-config 的 `collab-context`）。所以消息里不再带标签。
+ * 模型、强度选“自动”时存空串：`cc-exec` 用 Claude 在命令行写的 `-m` / `-e`，没写才用登记表的默认。
+ * 新会话页和还没开始的侧边对话还没有会话 ID：选的先记在窗口里，开会话时先存到新 ID 上再启动（`store.ts`）。
+ */
+import type { AgentInfo, SessionChoice } from "./agents.ts";
 
-export interface CollabSetting {
-  enabled: boolean;
-  executor: string;
-  model: string;
-  effort?: string;
-  fast?: boolean;
+/** 项目在哪台设备上（`/mnt/<设备>/…`）。服务器上的目录没有设备执行器：执行器只在项目所在的设备上干活。 */
+export function projectDevice(cwd: string | undefined): string | null {
+  const parts = (cwd ?? "").split("/").filter(Boolean);
+  return parts[0] === "mnt" && parts[1] ? parts[1] : null;
 }
 
-export interface Executor {
-  id: string;
-  name: string;
-  available: boolean;
-  note: string;
-  detectedAt: string;
-  models: { id: string; note: string }[];
-  efforts: string[];
-  defaultEffort: string | null;
-  fast: boolean;
-  defaultFast: boolean;
+/** 这台设备上登记的执行器，按登记表的顺序；不能选的也列出来，看得到为什么不能选。 */
+export function deviceAgents(agents: AgentInfo[], device: string): AgentInfo[] {
+  return agents.filter((a) => a.device === device);
 }
 
-export type OptionsState = { loading: true } | { error: string } | { executors: Executor[] };
-
-export function parseOptions(raw: string | null): OptionsState {
-  try {
-    const data = JSON.parse(raw ?? "null");
-    if (Array.isArray(data?.executors) && data.executors.every((e: Executor) =>
-      e && [e.id, e.name, e.note, e.detectedAt].every(s => typeof s === "string")
-      && [e.available, e.fast, e.defaultFast].every(b => typeof b === "boolean")
-      && Array.isArray(e.efforts) && e.efforts.every(s => typeof s === "string")
-      && (e.defaultEffort === null || typeof e.defaultEffort === "string")
-      && Array.isArray(e.models) && e.models.every(m => m && typeof m.id === "string" && typeof m.note === "string"))) {
-      return { executors: data.executors };
-    }
-  } catch {
-    // 和字段缺失一样，由面板提示重新读取。
-  }
-  return { error: "协同选项的格式不对，请检查服务器上的 cc-exec" };
+/** 能不能选：启用了、没说没装或没登录（没检测过的让选，`cc-exec` 派的时候会再查）。 */
+export function selectable(agent: AgentInfo): boolean {
+  return agent.enabled && agent.login !== "未登录" && agent.login !== "未安装";
 }
 
-/** 强度「自动」：由 Claude 按任务难易定（规则在服务器的 CLAUDE.md），所以不出现在服务器给的 `efforts` 里。 */
-export const AUTO_EFFORT = "auto";
-
-export function executorDefaults(e: Executor): CollabSetting {
-  return { enabled: true, executor: e.id, model: "auto",
-    ...(e.efforts.length ? { effort: AUTO_EFFORT } : {}),
-    ...(e.fast ? { fast: e.defaultFast } : {}) };
+/** 打开开关时的默认：第一个能选的执行器，模型和强度自动。没有能选的就是 null。 */
+export function firstChoice(agents: AgentInfo[]): SessionChoice | null {
+  const agent = agents.find(selectable);
+  return agent ? { exec: agent.exec, model: "", effort: "", fast: false } : null;
 }
 
+/** 工具栏按钮上的字。 */
+export function collabLabel(choice: SessionChoice | null): string {
+  if (!choice) return "协同";
+  return `协同 ${choice.exec} · ${choice.model || "自动"} · ${choice.effort || "强度自动"}`;
+}
+
+/** 自己填的模型名：和服务器上 `cc-agents` 的规矩一样（1～60 个字母、数字或 `. _ : -`）。 */
 export function validModelName(name: string): boolean {
-  return name.length >= 1 && name.length <= 64 && !/[^A-Za-z0-9._-]/.test(name);
-}
-
-export function collabTag(setting?: CollabSetting): string {
-  if (!setting?.enabled) return "<cc-collab off />";
-  const { executor, model, effort, fast } = setting;
-  const attrs = [`executor="${executor}"`, `model="${model}"`];
-  if (effort) attrs.push(`effort="${effort}"`);
-  if (fast !== undefined) attrs.push(`fast="${fast ? "on" : "off"}"`);
-  return `<cc-collab ${attrs.join(" ")} />`;
-}
-
-export function collabLabel(setting?: CollabSetting): string {
-  if (!setting?.enabled) return "已关闭";
-  const effort = setting.effort === AUTO_EFFORT ? "强度自动" : setting.effort;
-  return [setting.executor, setting.model === "auto" ? "自动" : setting.model, effort,
-    setting.fast === undefined ? undefined : setting.fast ? "fast" : "标准速度"].filter(Boolean).join(" · ");
-}
-
-const suffix = /(<cc-collab (?:off|executor="([^"\r\n]+)" model="([^"\r\n]+)"(?: effort="([^"\r\n]+)")?(?: fast="(on|off)")?) \/>)\s*$/;
-
-export function splitCollab(text: string): { text: string; tag?: string; label?: string } {
-  const match = suffix.exec(text);
-  if (!match) return { text };
-  const [, tag, executor, model, effort, fast] = match;
-  const label = collabLabel({ enabled: !!executor, executor, model, effort, fast: fast ? fast === "on" : undefined });
-  return { text: text.slice(0, match.index).trimEnd(), tag, label };
-}
-
-export function lastCollabTag(thread: Thread): string | undefined {
-  for (let i = thread.items.length - 1; i >= 0; i--) {
-    const item = thread.items[i];
-    if (item.kind !== "user" || item.state === "failed") continue;
-    const tag = suffix.exec(item.text)?.[1];
-    if (tag) return tag;
-  }
-}
-
-export function withCollab(text: string, setting?: CollabSetting, lastTag?: string): string {
-  if (text.trimStart().startsWith("/") || (!setting?.enabled && !lastTag)) return text;
-  const tag = collabTag(setting);
-  if (tag === lastTag) return text;
-  return text ? `${text}\n\n${tag}` : tag;
+  return /^[A-Za-z0-9._:-]{1,60}$/.test(name);
 }

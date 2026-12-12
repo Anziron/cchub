@@ -134,9 +134,13 @@ export function demoAgents(op: string, body: string, scene: string | null, emit:
       else queueMicrotask(() => emit({ type: "agents", op, json: listJson(scene), error: null }));
       break;
     }
-    case "session-get":
-      reply({ version: 1, session: input.session, value: choices.get(String(input.session)) ?? null });
+    case "session-get": {
+      // `?collab=codex`：每个对话都已经在「协同」里指定了 codex（看按钮上的字和面板）。
+      const preset = new URLSearchParams(location.search).get("collab") === "codex" ? { exec: "codex", model: "gpt-6.1-sol", effort: "high", fast: false } : null;
+      const id = String(input.session);
+      reply({ version: 1, session: input.session, value: choices.has(id) ? choices.get(id) ?? null : preset });
       break;
+    }
     case "session-set":
       choices.set(String(input.session), (input.value as Obj | null) ?? null);
       reply({ version: 1, session: input.session, value: choices.get(String(input.session)) ?? null });

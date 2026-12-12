@@ -213,7 +213,6 @@ impl Inbound {
             | ServerMsg::TaskOutput { .. }
             | ServerMsg::Usage { .. }
             | ServerMsg::Agents { .. }
-            | ServerMsg::CollabOptions { .. }
             | ServerMsg::Devices { .. }
             | ServerMsg::HostLoad { .. }
             | ServerMsg::Images { .. }
