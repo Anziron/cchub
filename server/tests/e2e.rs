@@ -1635,3 +1635,167 @@ async fn many_image_requests_at_once_keep_hubd_memory_bounded() {
     let _ = hubd.kill().await;
     assert!(peak_kb < 40 * 1024, "hubd 内存峰值 {} MB", peak_kb / 1024);
 }
+
+/// 写一个可执行的 shell 脚本。
+fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// 发一次 `Agents` 请求，等对应 `op` 的回复；超时包住整次等待。
+async fn ask_agents(socket: &mut Socket, op: &str, body: &str) -> (Option<String>, Option<String>) {
+    send(
+        socket,
+        ClientMsg::Agents {
+            op: op.into(),
+            body: body.into(),
+        },
+    )
+    .await;
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let Message::Text(text) = socket.next().await.expect("连接断开").unwrap() else {
+                continue;
+            };
+            let frame: Frame = serde_json::from_str(text.as_str()).unwrap();
+            if let ServerMsg::Agents {
+                op: reply_op,
+                json,
+                error,
+            } = frame.msg
+            {
+                assert_eq!(reply_op, op, "回复要带回原来的 op");
+                return (json, error);
+            }
+        }
+    })
+    .await
+    .expect("等待 Agents 回复超时")
+}
+
+/// 登记表命令：hubd 不解析输出，原样回；请求体从标准输入、操作名作为最后的参数交给命令。
+#[tokio::test]
+async fn agents_forwards_body_and_output_verbatim() {
+    let temp = Temp::new("agents");
+    let stdin_copy = temp.0.join("stdin");
+    let args_copy = temp.0.join("args");
+    let output = temp.0.join("output.json");
+    // 嵌套、中文、顶层 type 键、转义、紧凑和空格混用；末尾只有一个换行（hubd 会去掉首尾空白）。
+    let weird = r#"{"type":"error","a":{"b":[1,2,{"c":"x\ny\"zé"}]},"名字":"登记表 \\ 反斜杠","e":[],  "n":null}"#;
+    std::fs::write(&output, format!("{weird}\n")).unwrap();
+    let script = temp.0.join("agents-cmd");
+    write_script(
+        &script,
+        &format!(
+            "cat > {}\nprintf '%s\\n' \"$*\" > {}\ncat {}\n",
+            stdin_copy.display(),
+            args_copy.display(),
+            output.display()
+        ),
+    );
+    let cmd = format!("{} sub", script.display());
+    let recording = recording_in("approval", "stream.jsonl");
+    let claude = format!(
+        "{} {} 1",
+        env!("CARGO_BIN_EXE_fake-claude"),
+        recording.display()
+    );
+    let (_hubd, addr) =
+        spawn_hubd_env(&temp.0, "direct", &claude, &[("HUBD_AGENTS_CMD", &cmd)]).await;
+    let mut socket = connect(&addr).await;
+
+    let body = "{\"type\":\"set\",\"值\":\"a\\\"b\",\n \"n\":[1, 2]}";
+    let (json, error) = ask_agents(&mut socket, "session-set", body).await;
+    assert_eq!(error, None);
+    assert_eq!(json.as_deref(), Some(weird));
+    assert_eq!(std::fs::read(&stdin_copy).unwrap(), body.as_bytes());
+    assert_eq!(
+        std::fs::read_to_string(&args_copy).unwrap(),
+        "sub session-set\n"
+    );
+
+    // 不带 body 也行：标准输入是空的。
+    let (json, error) = ask_agents(&mut socket, "list", "").await;
+    assert_eq!((json.as_deref(), error), (Some(weird), None));
+    assert_eq!(std::fs::read(&stdin_copy).unwrap(), b"");
+}
+
+#[tokio::test]
+async fn agents_refuses_bad_op_without_running_the_command() {
+    let temp = Temp::new("agents-bad-op");
+    let marker = temp.0.join("ran");
+    let script = temp.0.join("agents-cmd");
+    write_script(
+        &script,
+        &format!("touch {}\necho '{{}}'\n", marker.display()),
+    );
+    let (_hubd, addr) = spawn_hubd_env(
+        &temp.0,
+        "direct",
+        "true",
+        &[("HUBD_AGENTS_CMD", script.to_str().unwrap())],
+    )
+    .await;
+    let mut socket = connect(&addr).await;
+    for op in ["List", "a b", "--help", "x;y", "../x", ""] {
+        let (json, error) = ask_agents(&mut socket, op, "{}").await;
+        assert_eq!(json, None, "{op}");
+        assert!(error.is_some_and(|e| e.contains("操作名不合格")), "{op}");
+    }
+    assert!(!marker.exists(), "操作名不合格时命令不该被运行");
+    // 合格的会运行，证明标记文件的做法有效。
+    let (json, _) = ask_agents(&mut socket, "list", "").await;
+    assert_eq!(json.as_deref(), Some("{}"));
+    assert!(marker.exists());
+}
+
+#[tokio::test]
+async fn agents_failure_reports_the_last_stderr_line() {
+    let temp = Temp::new("agents-fail");
+    let script = temp.0.join("agents-cmd");
+    write_script(&script, "echo 'cc-agents: 不认识的操作：x' >&2\nexit 1\n");
+    let (_hubd, addr) = spawn_hubd_env(
+        &temp.0,
+        "direct",
+        "true",
+        &[("HUBD_AGENTS_CMD", script.to_str().unwrap())],
+    )
+    .await;
+    let mut socket = connect(&addr).await;
+    let (json, error) = ask_agents(&mut socket, "x", "{}").await;
+    assert_eq!(json, None);
+    assert_eq!(error.as_deref(), Some("cc-agents: 不认识的操作：x"));
+}
+
+#[tokio::test]
+async fn agents_command_can_be_disabled() {
+    let temp = Temp::new("agents-off");
+    let (_hubd, addr) = spawn_hubd_env(&temp.0, "direct", "true", &[("HUBD_AGENTS_CMD", "")]).await;
+    let mut socket = connect(&addr).await;
+    let (json, error) = ask_agents(&mut socket, "list", "").await;
+    assert_eq!(json, None);
+    assert_eq!(error.as_deref(), Some("服务器没有配置登记表命令"));
+}
+
+/// 会话进程带 `CCHUB_SESSION`，里面的 Claude 才知道自己是哪个会话。
+#[tokio::test]
+async fn session_process_sees_its_session_id() {
+    let temp = Temp::new("session-env");
+    let out = temp.0.join("env-out");
+    let script = temp.0.join("claude-stub");
+    write_script(
+        &script,
+        &format!("printf '%s' \"$CCHUB_SESSION\" > {}\n", out.display()),
+    );
+    let (_hubd, addr) = spawn_hubd_with(&temp.0, "direct", script.to_str().unwrap()).await;
+    let mut socket = connect(&addr).await;
+    send(&mut socket, start_plain("sess-1")).await;
+    tokio::time::timeout(TIMEOUT, async {
+        while std::fs::read_to_string(&out).ok().as_deref() != Some("sess-1") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("会话进程没有拿到 CCHUB_SESSION");
+}

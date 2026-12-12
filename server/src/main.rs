@@ -1,4 +1,6 @@
 #[cfg(unix)]
+mod agents;
+#[cfg(unix)]
 mod auth;
 #[cfg(unix)]
 mod bots;
@@ -147,6 +149,8 @@ async fn run(config: config::Config) -> std::io::Result<()> {
         title_memory_mb,
         usage_cmd: config.usage_cmd,
         usage_lock: Default::default(),
+        agents_cmd: config.agents_cmd,
+        agents_lock: Default::default(),
         load: Default::default(),
         devices_cache: Default::default(),
         input_timeout: config.input_timeout,

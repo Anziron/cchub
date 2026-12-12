@@ -79,6 +79,14 @@ pub enum ClientMsg {
         #[serde(default)]
         tz_offset: i32,
     },
+    /// 通用的登记表请求（设备 / 智能体配置）。`hubd` 只把 `op` 当最后一个参数、`body` 从标准输入交给
+    /// 登记表命令（`HUBD_AGENTS_CMD`，默认 `cc-agents hub`），不解析，原样回命令输出的 JSON（`ServerMsg::Agents`）。
+    /// `body` 是请求体 JSON 的原文字符串。
+    Agents {
+        op: String,
+        #[serde(default)]
+        body: String,
+    },
     /// 列出所有登记的设备和在线状态。
     Devices,
     /// 查服务器负载：CPU、内存，以及各会话和其他进程的占用。
@@ -262,6 +270,12 @@ pub enum ServerMsg {
         stats: Option<String>,
         error: Option<String>,
     },
+    /// 回复 `Agents`。`op` 原样带回，界面靠它对应请求；`json` 是命令输出的 JSON 原文，`hubd` 不解析。
+    Agents {
+        op: String,
+        json: Option<String>,
+        error: Option<String>,
+    },
     /// 回复 `Devices`。
     Devices {
         devices: Vec<DeviceInfo>,
@@ -371,6 +385,12 @@ pub enum UiEvent {
     },
     Usage {
         stats: Option<String>,
+        error: Option<String>,
+    },
+    /// 登记表命令的回复，见 `ServerMsg::Agents`。
+    Agents {
+        op: String,
+        json: Option<String>,
         error: Option<String>,
     },
     Devices {

@@ -29,3 +29,4 @@
 {"session":"@demo-bot","type":"event","seq":0,"next":120,"class":"durable","payload":"{\"v\":1,\"n\":1,\"at\":\"2026-12-11T01:00:12Z\",\"kind\":\"reply\",\"src\":\"r1\",\"text\":\"好的\"}"}
 {"session":"@demo-bot","type":"status","running":false}
 {"session":"@demo-bot","type":"ack","id":"in-9"}
+{"type":"agents","op":"list","json":"{\"version\":1,\"type\":\"x\"}","error":null}

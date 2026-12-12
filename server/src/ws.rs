@@ -18,6 +18,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio::task::{spawn_blocking, JoinHandle};
 
+use crate::agents;
 use crate::auth;
 use crate::bots::{Bots, Via};
 use crate::device::{self, Probes};
@@ -53,6 +54,9 @@ pub struct App {
     /// 用量统计命令，协议见 `usage.rs`；为空时关闭。
     pub usage_cmd: String,
     pub usage_lock: tokio::sync::Mutex<()>,
+    /// 登记表命令，协议见 `agents.rs`；为空时关闭。
+    pub agents_cmd: String,
+    pub agents_lock: tokio::sync::Mutex<()>,
     /// 服务器负载：留着上一次采样，CPU 使用率靠两次相减。
     pub load: load::Sampler,
     /// 设备探测按项目目录共享，所有连接订阅同一个结果。
@@ -222,6 +226,15 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             }
             ClientMsg::Usage { tz_offset } => {
                 tokio::spawn(usage_stats(app.clone(), *tz_offset, tx.clone()));
+                continue;
+            }
+            ClientMsg::Agents { op, body } => {
+                tokio::spawn(agents_request(
+                    app.clone(),
+                    op.clone(),
+                    body.clone(),
+                    tx.clone(),
+                ));
                 continue;
             }
             ClientMsg::Devices => {
@@ -479,6 +492,7 @@ async fn handle(
         | ClientMsg::Mount { .. }
         | ClientMsg::TaskOutput { .. }
         | ClientMsg::Usage { .. }
+        | ClientMsg::Agents { .. }
         | ClientMsg::Devices
         | ClientMsg::HostLoad
         | ClientMsg::Images { .. } => {}
@@ -645,6 +659,24 @@ async fn usage_stats(app: Arc<App>, tz_offset: i32, tx: mpsc::Sender<Frame>) {
         Err(error) => (None, Some(error)),
     };
     let msg = ServerMsg::Usage { stats, error };
+    let _ = tx.send(Frame { session: None, msg }).await;
+}
+
+async fn agents_request(app: Arc<App>, op: String, body: String, tx: mpsc::Sender<Frame>) {
+    // 同一时间只跑一个：登记表命令是唯一写入者，自己也会串行。
+    let _running = app.agents_lock.lock().await;
+    let from = app.clone();
+    let op_for_run = op.clone();
+    let result = spawn_blocking(move || {
+        agents::run(&from.agents_cmd, &op_for_run, &body, from.title_memory_mb)
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()));
+    let (json, error) = match result {
+        Ok(json) => (Some(json), None),
+        Err(error) => (None, Some(error)),
+    };
+    let msg = ServerMsg::Agents { op, json, error };
     let _ = tx.send(Frame { session: None, msg }).await;
 }
 

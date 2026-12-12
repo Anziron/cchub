@@ -456,6 +456,10 @@ impl State {
                 on_event(UiEvent::Usage { stats, error });
                 Vec::new()
             }
+            ServerMsg::Agents { op, json, error } => {
+                on_event(UiEvent::Agents { op, json, error });
+                Vec::new()
+            }
             ServerMsg::Devices { devices, error } => {
                 on_event(UiEvent::Devices { devices, error });
                 Vec::new()

@@ -270,6 +270,7 @@ mod tests {
     fn mount_errors_say_why() {
         let exited = |stderr: &str| runner::Outcome::Exited {
             success: false,
+            code: Some(1),
             stdout: Vec::new(),
             stderr: stderr.as_bytes().to_vec(),
         };

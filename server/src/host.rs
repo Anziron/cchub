@@ -139,6 +139,8 @@ impl ProcessHost for SystemdHost {
                 command.arg(format!("--setenv={name}={value}"));
             }
         }
+        // 会话里的 Claude 调 `cc-exec`、钩子时靠它知道自己是 cchub 的哪个会话。
+        command.arg(format!("--setenv=CCHUB_SESSION={session}"));
         let status = command
             .args(["/bin/sh", "-c"])
             .arg(shell_command(&self.claude_cmd, dir, launch))
@@ -201,13 +203,14 @@ fn pid_alive(pid: i32) -> bool {
 impl ProcessHost for DirectHost {
     fn start(
         &self,
-        _session: &str,
+        session: &str,
         dir: &Path,
         cwd: &Path,
         launch: Launch,
         _input: &HeldInput,
     ) -> io::Result<()> {
         let mut child = Command::new("/bin/sh")
+            .env("CCHUB_SESSION", session)
             .arg("-c")
             .arg(shell_command(&self.claude_cmd, dir, launch))
             .current_dir(cwd)

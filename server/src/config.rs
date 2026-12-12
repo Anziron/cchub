@@ -47,6 +47,8 @@ pub struct Config {
     pub title_memory_max_mb: u64,
     /// 统计整体用量的命令，协议见 `usage.rs`；为空时关闭。
     pub usage_cmd: String,
+    /// 登记表命令，协议见 `agents.rs`；为空时关闭。
+    pub agents_cmd: String,
     /// 进程一直不读输入时，写一行最多等这么久，超过就回执 `stalled`。
     pub input_timeout: Duration,
 }
@@ -124,6 +126,7 @@ impl Config {
             title_cmd: var("HUBD_TITLE_CMD", DEFAULT_TITLE_CMD),
             title_memory_max_mb,
             usage_cmd: var("HUBD_USAGE_CMD", "cchub-usage"),
+            agents_cmd: var("HUBD_AGENTS_CMD", "cc-agents hub"),
             allowed_users,
             allowed_nodes,
             bots_dir,
