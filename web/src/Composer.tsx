@@ -361,7 +361,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
             aria-label={newSide || session.parent ? "侧边对话输入框" : "输入消息"}
             disabled={disabled}
             onPaste={input.onPaste}
-            placeholder={newSide ? (disabled ? "先在主对话发一条消息" : "在侧边对话里问一句，第一条发出时从主对话分叉") : firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
+            placeholder={newSide ? (!store.supports("fork") ? "升级服务器上的 hubd 后才能用侧边对话" : disabled ? "先在主对话发一条消息" : "在侧边对话里问一句，第一条发出时从主对话分叉") : firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
             value={text}
             onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
             onKeyDown={(event) => {
