@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "./Icon.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { ownsChatInput } from "./platform.ts";
 import { describeTool, type Ask, type Question } from "./model.ts";
 import type { Session, Store } from "./store.ts";
 
@@ -30,7 +31,8 @@ function Approval({ ask, session, store }: Props) {
   useEffect(() => {
     if (off) return;
     const onKey = (event: KeyboardEvent) => {
-      if (inTextField()) return;
+      if (inTextField() || !ownsChatInput(session.id, store.selected)) return;
+      if (event.key === "Enter" && document.activeElement?.closest("button")) return;
       if (event.key === "Enter") allow();
       else if (event.key === "Escape") deny();
     };

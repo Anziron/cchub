@@ -2,16 +2,16 @@ import { useEffect, useState } from "react";
 import { canPin, setOnTop } from "./platform.ts";
 import { Dropdown, MenuItem, rowState, sessionStatus, SessionMenu, StateIcon } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
-import { backgroundTasks, collectChanges, latestPlan, runningTasks } from "./model.ts";
+import { backgroundTasks, collectChanges, latestPlan, needsYou, runningTasks } from "./model.ts";
 import { sessionImages } from "./logImages.ts";
 import { GLOBAL_PANES, type PaneId } from "./nav.ts";
 import { describeCwd } from "./paths.ts";
 import type { Session, Store } from "./store.ts";
 
-export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", images: "图片", usage: "使用情况", server: "服务器" };
-const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", images: "image", usage: "chart", server: "server" };
+export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", images: "图片", side: "侧边对话", usage: "使用情况", server: "服务器" };
+const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", images: "image", side: "compose", usage: "chart", server: "server" };
 
-function sessionHints(session: Session): Partial<Record<PaneId, string>> {
+function sessionHints(session: Session, side?: Session): Partial<Record<PaneId, string>> {
   const thread = session.thread;
   const changes = collectChanges(thread.items);
   const added = changes.reduce((n, c) => n + c.added, 0);
@@ -26,6 +26,7 @@ function sessionHints(session: Session): Partial<Record<PaneId, string>> {
     todos: thread.todos.length ? `${done} / ${thread.todos.length}` : undefined,
     plan: latestPlan(thread) ? "有" : undefined,
     images: images ? `${images}` : undefined,
+    side: side && needsYou(side.thread) ? sessionStatus(side) : undefined,
   };
 }
 
@@ -45,7 +46,7 @@ function PaneMenu({ store, session }: { store: Store; session?: Session }) {
     >
       {(close) => {
         // 摘要要遍历全部条目并拆分 Edit/Write 全文，只在菜单展开时算，不随每个事件重算。
-        const hints = session ? sessionHints(session) : {};
+        const hints = session ? sessionHints(session, store.sideSession(session.id)) : {};
         return (
           <>
             {own.map((id) => item(id, hints, close))}

@@ -43,6 +43,10 @@ pub enum ClientMsg {
         /// 启动时用的模型，拼成 `--model`。进程已在运行时忽略（要用 `set_model`）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fork: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     /// 列出服务器上的会话。
     List,
@@ -63,6 +67,8 @@ pub enum ClientMsg {
     Stop { session: String },
     /// 关闭会话：从侧边栏移走，进程在运行就一起结束；`archived: false` 时恢复。再次 `Start` 也会恢复。
     Archive { session: String, archived: bool },
+    /// 重命名会话。之后 `hubd` 不再用第一条消息自动生成的标题覆盖它。
+    Rename { session: String, title: String },
     /// 浏览设备目录。省略 `device` 时列设备，省略 `path` 时从设备的起始位置开始。
     Browse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +93,8 @@ pub enum ClientMsg {
         #[serde(default)]
         body: String,
     },
+    /// 读协同面板的选项（执行器、模型、强度、fast），`cwd` 是会话的项目目录。
+    CollabOptions { cwd: String },
     /// 列出所有登记的设备和在线状态。
     Devices,
     /// 查服务器负载：CPU、内存，以及各会话和其他进程的占用。
@@ -134,6 +142,8 @@ pub struct SessionInfo {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub active: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// 服务器负载，回复 `HostLoad`。CPU 是距上一次统计的平均使用率，用千分比：整台机器所有核合计 1000。
@@ -276,6 +286,12 @@ pub enum ServerMsg {
         json: Option<String>,
         error: Option<String>,
     },
+    /// 回复 `CollabOptions`：`options` 是服务器命令输出的 JSON 原文，失败时为空、`error` 写原因。
+    CollabOptions {
+        cwd: String,
+        options: Option<String>,
+        error: Option<String>,
+    },
     /// 回复 `Devices`。
     Devices {
         devices: Vec<DeviceInfo>,
@@ -393,6 +409,11 @@ pub enum UiEvent {
         json: Option<String>,
         error: Option<String>,
     },
+    CollabOptions {
+        cwd: String,
+        options: Option<String>,
+        error: Option<String>,
+    },
     Devices {
         devices: Vec<DeviceInfo>,
         error: Option<String>,
@@ -450,6 +471,21 @@ pub fn client_version(query: Option<&str>) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_start_defaults_to_an_independent_session() {
+        let old = serde_json::json!({"type": "start", "session": "s1"});
+        let start: ClientMsg = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(
+            start,
+            ClientMsg::Start {
+                fork: false,
+                parent: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(start).unwrap(), old);
+    }
 
     #[test]
     fn version_query_round_trips() {

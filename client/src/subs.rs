@@ -492,6 +492,7 @@ mod tests {
             updated: None,
             archived: false,
             active: None,
+            parent: None,
         }
     }
 

@@ -5,6 +5,8 @@ mod auth;
 #[cfg(unix)]
 mod bots;
 #[cfg(unix)]
+mod collab;
+#[cfg(unix)]
 mod config;
 #[cfg(unix)]
 mod device;
@@ -148,6 +150,7 @@ async fn run(config: config::Config) -> std::io::Result<()> {
         title_cmd: config.title_cmd,
         title_memory_mb,
         usage_cmd: config.usage_cmd,
+        collab_cmd: config.collab_cmd,
         usage_lock: Default::default(),
         agents_cmd: config.agents_cmd,
         agents_lock: Default::default(),

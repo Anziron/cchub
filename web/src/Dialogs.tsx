@@ -106,7 +106,7 @@ export function WorkspaceDialog({ store }: { store: Store }) {
   const [manual, setManual] = useState("");
   const recent = store.recentWorkspaces();
   // 设备列表带在线状态和项目数（原来的设备弹窗并进这里）。
-  const states = new Map(deviceList(store.devices, [...store.sessions.values()].filter((s) => !s.archived)).map((d) => [d.name, d]));
+  const states = new Map(deviceList(store.devices, store.mainSessions()).map((d) => [d.name, d]));
   const close = () => store.closeWorkspace();
   const onServer = device === SERVER_DEVICE;
   const up = () => {
@@ -451,6 +451,28 @@ export function ConfirmDialog({ store, session }: { store: Store; session: Sessi
   );
 }
 
+
+/** 重命名会话：和 hubd 的限制一致，一行、最多 100 个字。 */
+export function RenameDialog({ store, session }: { store: Store; session: Session }) {
+  const [title, setTitle] = useState(session.title);
+  const value = title.trim();
+  const tooLong = [...value].length > 100;
+  return (
+    <Modal title="重命名会话" onClose={() => store.cancelRename()}>
+      <form onSubmit={(event) => { event.preventDefault(); if (value && !tooLong) store.rename(session, value); }}>
+        <label className="field">
+          <span>标题</span>
+          <input autoFocus spellCheck={false} value={title} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setTitle(event.target.value.replace(/[\r\n]+/g, " "))} />
+        </label>
+        {tooLong ? <p className="help bad" role="status">标题最多 100 个字</p> : null}
+        <div className="actions end">
+          <button type="button" className="btn quiet" onClick={() => store.cancelRename()}>取消</button>
+          <button className="btn solid" disabled={!value || tooLong}>保存</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
 /** `/resume`：已关闭的会话，按标题或项目名搜索，选中后回到侧边栏并打开。 */
 export function ResumeDialog({ store }: { store: Store }) {

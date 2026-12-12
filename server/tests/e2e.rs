@@ -291,6 +291,8 @@ async fn survives_hubd_kill(host: Host) {
         &mut socket,
         ClientMsg::Start {
             session: session.clone(),
+            fork: false,
+            parent: None,
             title: None,
             prompt: None,
             model: None,
@@ -425,6 +427,8 @@ async fn idle_subscription_does_not_poll() {
         &mut socket,
         ClientMsg::Start {
             session: "s1".into(),
+            fork: false,
+            parent: None,
             title: None,
             prompt: None,
             model: None,
@@ -469,6 +473,8 @@ async fn reports_device_online_for_project_dir() {
         &mut socket,
         ClientMsg::Start {
             session: "s1".into(),
+            fork: false,
+            parent: None,
             title: None,
             prompt: None,
             model: None,
@@ -534,6 +540,8 @@ async fn unmounted_project_is_remounted_when_the_session_is_open() {
     let mut socket = connect(&addr).await;
     let start = |session: &str, cwd: String| ClientMsg::Start {
         session: session.into(),
+        fork: false,
+        parent: None,
         title: None,
         prompt: None,
         model: None,
@@ -621,6 +629,8 @@ async fn failed_start_keeps_cwd_and_rejects_input() {
     let mut socket = connect(&addr).await;
     let start = |cwd: Option<String>| ClientMsg::Start {
         session: "s1".into(),
+        fork: false,
+        parent: None,
         title: None,
         prompt: None,
         model: None,
@@ -711,6 +721,8 @@ async fn attach_reports_where_history_ends() {
     let mut socket = connect(&addr).await;
     let start = ClientMsg::Start {
         session: "s1".into(),
+        fork: false,
+        parent: None,
         title: None,
         prompt: None,
         model: None,
@@ -884,6 +896,8 @@ async fn replay_scenario(scenario: &str, expected: EventClass) {
         &mut socket,
         ClientMsg::Start {
             session: session.clone(),
+            fork: false,
+            parent: None,
             title: None,
             prompt: None,
             model: None,
@@ -1007,6 +1021,8 @@ async fn lists_started_sessions_with_title_and_memory() {
         &mut socket,
         ClientMsg::Start {
             session: "s1".into(),
+            fork: false,
+            parent: None,
             title: Some("修登录".into()),
             prompt: None,
             model: None,
@@ -1179,6 +1195,8 @@ async fn invalid_session_id_is_rejected() {
         &mut socket,
         ClientMsg::Start {
             session: "../x".into(),
+            fork: false,
+            parent: None,
             title: None,
             prompt: None,
             model: None,
@@ -1366,6 +1384,8 @@ async fn ack_for(socket: &mut Socket, id: &str) -> Option<AckError> {
 fn start_plain(session: &str) -> ClientMsg {
     ClientMsg::Start {
         session: session.into(),
+        fork: false,
+        parent: None,
         resume: None,
         cwd: None,
         title: None,

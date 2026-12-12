@@ -20,6 +20,14 @@ export const PANE_SIZING: Sizing = {
   max: (el) => Math.max(300, Math.min(720, (el.parentElement?.clientWidth ?? 1200) * 0.6)),
 };
 
+export const SIDE_PANE_SIZING: Sizing = {
+  ...PANE_SIZING,
+  cssVar: "--side-pane-w",
+  storageKey: "cchub.sidePaneWidth",
+  get def() { return innerWidth * 0.44; },
+  max: (el) => Math.max(300, (el.parentElement?.clientWidth ?? innerWidth) * 0.6),
+};
+
 /** 窗口宽度变了或拖完一次，让依赖宽度的逻辑（自动收起）重新算。 */
 export const LAYOUT_EVENT = "cchub-layout";
 
@@ -27,7 +35,7 @@ const root = () => document.documentElement;
 
 /** 读本地保存的宽度写到 `:root` 的变量上；启动时调一次。拖动期间也只改这个变量，不经过 React。 */
 export function initLayoutVars(): void {
-  for (const s of [SIDE_SIZING, PANE_SIZING]) {
+  for (const s of [SIDE_SIZING, PANE_SIZING, SIDE_PANE_SIZING]) {
     const saved = Number(localStorage.getItem(s.storageKey));
     if (saved > 0) root().style.setProperty(s.cssVar, `${saved}px`);
   }
@@ -102,7 +110,7 @@ export function Resizer({ sizing, target, label }: { sizing: Sizing; target: "pr
       onLostPointerCapture={() => document.body.classList.remove("resizing")}
       onDoubleClick={() => {
         localStorage.removeItem(sizing.storageKey);
-        root().style.setProperty(sizing.cssVar, `${sizing.def}px`);
+        root().style.removeProperty(sizing.cssVar);
         done();
       }}
       onKeyDown={onKey}

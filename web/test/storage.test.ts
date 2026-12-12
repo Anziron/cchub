@@ -3,7 +3,7 @@ import { storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import type { Task } from "../src/model.ts";
-import { saved, savedModels, stampTaskTimes, withoutPending, withPending } from "../src/storage.ts";
+import { recordSentHistory, saved, savedModels, sentHistory, stampTaskTimes, withoutPending, withPending } from "../src/storage.ts";
 
 beforeEach(() => storage.clear());
 
@@ -25,6 +25,27 @@ test("模型列表：存过就用存的，空的或不是数组就用内置的�
   assert.equal(savedModels().length, 4);
   saved.models.set([{ value: "opus", displayName: "Opus 5.5" }]);
   assert.deepEqual(savedModels(), [{ value: "opus", displayName: "Opus 5.5" }]);
+});
+
+test("发送历史只留最近 100 条，去掉空白输入和连续重复", () => {
+  for (let i = 0; i <= 100; i++) recordSentHistory(`问题 ${i}`);
+  recordSentHistory("  问题 100\n");
+  recordSentHistory(" \n ");
+  const expected = Array.from({ length: 100 }, (_, i) => `问题 ${i + 1}`);
+  assert.deepEqual(sentHistory(), expected);
+  assert.deepEqual(JSON.parse(storage.getItem("cchub.sentHistory")!), expected);
+  recordSentHistory(" 问题 99\n");
+  assert.deepEqual(sentHistory().slice(-3), ["问题 99", "问题 100", "问题 99"]);
+});
+
+test("本机发送历史读到坏数据时当空数组，下一次发送可继续记录", () => {
+  assert.deepEqual(sentHistory(), []);
+  for (const malformed of ["{坏的", "null", '{"text":"问题"}', '["问题",42]']) {
+    storage.setItem("cchub.sentHistory", malformed);
+    assert.deepEqual(sentHistory(), []);
+  }
+  recordSentHistory(" /context ");
+  assert.deepEqual(sentHistory(), ["/context"]);
 });
 
 test("待定选择：同一会话合并，取走后别的会话不动", () => {

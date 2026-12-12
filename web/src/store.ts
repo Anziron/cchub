@@ -3,7 +3,7 @@ import type { SessionInfo } from "./generated/SessionInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
-import { sortKey } from "./sidebar.ts";
+import { isMainSession, sortKey } from "./sidebar.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
@@ -12,8 +12,9 @@ import { isImagesUnsupported } from "./logImages.ts";
 import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
-import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import { asPane, History, type PaneId } from "./nav.ts";
+import { saved, savedCollab, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
+import { AUTO_EFFORT, lastCollabTag, parseOptions, splitCollab, withCollab, type CollabSetting, type OptionsState } from "./collab.ts";
+import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { BotStore } from "./botStore.ts";
 import { isBotKey } from "./bots.ts";
 import type { DeviceInfo } from "./generated/DeviceInfo.ts";
@@ -61,6 +62,8 @@ import {
 
 export interface Session {
   id: string;
+  parent?: string;
+  forkedAt?: number;
   title: string;
   cwd?: string;
   running: boolean;
@@ -102,6 +105,7 @@ export interface BrowseState {
 export class Store {
   connection: ConnectionState | null = null;
   sessions = new Map<string, Session>();
+  private children = new Map<string, Set<Session>>();
   selected: string | null = null;
   memAvailableMb: number | null = null;
   error: string | null = null;
@@ -128,6 +132,8 @@ export class Store {
   private history = new History();
   /** 等确认结束的会话。 */
   stopping: Session | null = null;
+  /** 正在重命名的会话（弹窗开着）。 */
+  renaming: Session | null = null;
   /** 确认结束后是关闭会话还是只结束进程。 */
   archiveAfterStop = false;
   /** `/resume` 弹窗。 */
@@ -135,6 +141,8 @@ export class Store {
   taskOutput: { path: string; text: string | null; error: string | null } | null = null;
   /** 整体用量（使用情况窗格），打开窗格或点刷新时向服务器要一次。 */
   usage: { stats: UsageStats | null; error: string | null; loading: boolean } = { stats: null, error: null, loading: false };
+  collab = savedCollab();
+  collabOptions = new Map<string, OptionsState>();
   /** 服务器负载（会话栏底部和「服务器」窗格）：随会话列表刷新，窗格开着时每 5 秒要一次。 */
   hostLoad: HostLoadState = emptyHostLoad();
   /** 设置里的「本机缓存」面板：位置和占用、正在做的操作、上一次的错误。 */
@@ -219,6 +227,7 @@ export class Store {
   }
 
   async connect(url: string): Promise<void> {
+    if (url !== this.url) this.collabOptions.clear();
     this.url = url;
     saved.url.set(url);
     // 窗口重建时连接还在，要主动问一次状态。
@@ -252,6 +261,9 @@ export class Store {
       this.requestDevices();
     } else {
       this.imageFetcher.disconnected();
+      for (const [cwd, state] of this.collabOptions) {
+        if ("loading" in state) this.collabOptions.set(cwd, { error: "连接断了，连上后请重新读取" });
+      }
     }
   }
 
@@ -312,7 +324,28 @@ export class Store {
       };
       this.sessions.set(info.id, session);
     }
+    if (info.parent && !session.parent) {
+      session.parent = info.parent;
+      // active 和 updated 都会随续聊变化。新分叉把首条消息的时间保存在 ID 里，换设备仍能还原。
+      const stamp = /^side-(\d{13})-/.exec(info.id);
+      session.forkedAt = stamp ? Number(stamp[1]) / 1000 : info.active ?? info.updated ?? 0;
+      const siblings = this.children.get(info.parent) ?? new Set<Session>();
+      siblings.add(session);
+      this.children.set(info.parent, siblings);
+    }
     return session;
+  }
+
+  sideSession(parent: string): Session | undefined {
+    let latest: Session | undefined;
+    for (const side of this.children.get(parent) ?? []) {
+      if (!side.archived && (!latest || (side.forkedAt ?? 0) > (latest.forkedAt ?? 0))) latest = side;
+    }
+    return latest;
+  }
+
+  mainSessions(archived = false): Session[] {
+    return [...this.sessions.values()].filter((s) => isMainSession(s) && s.archived === archived);
   }
 
   /** 返回 `false` 表示这条事件没有改变界面要显示的东西。 */
@@ -434,6 +467,9 @@ export class Store {
         if (this.taskOutput?.path !== event.path || (this.taskOutput.text === event.text && this.taskOutput.error === event.error)) return false;
         this.taskOutput = { path: event.path, text: event.text, error: event.error };
         break;
+      case "collab_options":
+        this.collabOptions.set(event.cwd, event.error !== null ? { error: event.error } : parseOptions(event.options));
+        break;
       case "usage": {
         const stats = event.stats ? parseUsage(event.stats) : null;
         const error = event.error ?? (stats ? null : "统计结果的格式不对，服务器上的统计命令可能和桌面端版本不匹配");
@@ -455,6 +491,12 @@ export class Store {
         this.imageFetcher.receive(event.session, event.seq, event.images, event.error);
         return false;
       case "error":
+        if (!event.session && event.message.startsWith("无法解析消息：unknown variant `collab_options`")) {
+          for (const [cwd, state] of this.collabOptions) {
+            if ("loading" in state) this.collabOptions.set(cwd, { error: "服务器版本太旧，不支持协同设置，升级 hubd 后可用" });
+          }
+          break;
+        }
         // 旧 hubd 不认识顺带发的 `host_load`：不弹错误，之后不再问，会话栏照旧显示可用内存。
         if (!event.session && isUnsupported(event.message)) {
           this.hostLoad = { ...this.hostLoad, unsupported: true };
@@ -647,9 +689,11 @@ export class Store {
     return withResume(session?.commands ?? this.commands);
   }
 
-  private attach(session: Session): void {
+  attach(session: Session): void {
     if (session.attached) return;
     session.attached = true;
+    // 首次打开已停止的分叉时，历史中的 init 可能还在路上，先等它再决定是否需要重新 fork。
+    if (session.parent && !session.running) session.syncing = true;
     void this.send({ type: "attach", session: session.id, after: 0 });
   }
 
@@ -660,6 +704,12 @@ export class Store {
       return;
     }
     this.setView("home");
+    // 侧边对话不单独打开：打开它的主对话，侧边对话在右侧窗格里。
+    const parent = id && this.sessions.get(id)?.parent;
+    if (parent) {
+      id = parent;
+      this.openPane("side");
+    }
     this.selected = id;
     if (!fromHistory) this.history.remember(id);
     this.showSettings = false;
@@ -867,8 +917,8 @@ export class Store {
       if (action.kind === "ignore") return;
       if (action.kind === "delivered") markDelivered(thread, id);
       else if (action.kind === "retry") {
-        this.resume(session);
-        this.deliverUser(session, id, line, true);
+        if (this.resume(session)) this.deliverUser(session, id, line, true);
+        else failUser(thread, id, this.error ?? undefined);
       } else {
         failUser(thread, id, action.reason);
         if (action.notice) this.error = action.notice;
@@ -878,18 +928,25 @@ export class Store {
   }
 
   /** 进程已回收：用记录的 ID 恢复，带上待定的模型、重发强度（`resumeChoice`）。 */
-  private resume(session: Session): void {
-    const choice = resumeChoice(this.takePending(session.id), session.thread.effort);
+  private resume(session: Session): boolean {
+    const parent = !session.thread.claudeSessionId && session.parent ? this.sessions.get(session.parent) : undefined;
+    if (session.parent && !session.thread.claudeSessionId && (session.syncing || !parent?.thread.claudeSessionId)) {
+      this.notify("对话记录还没同步好，请稍后再发一次");
+      return false;
+    }
+    const choice = resumeChoice(this.takePending(session.id), session.thread.effort ?? parent?.thread.effort);
     void this.send({
       type: "start",
       session: session.id,
-      resume: session.thread.claudeSessionId,
-      model: choice.model,
+      resume: session.thread.claudeSessionId ?? parent?.thread.claudeSessionId,
+      model: choice.model ?? (parent ? startModel(session.thread.model ?? parent.thread.model) : undefined),
+      ...(parent && { fork: true, parent: parent.id, cwd: parent.cwd ?? parent.thread.cwd }),
     });
     session.running = true;
     this.initialized.delete(session.id);
     this.requestInit(session);
     if (choice.effort) this.control(session, setEffortLine(choice.effort), "设置推理强度");
+    return true;
   }
 
   /** 进程不在时选的模型 / 强度存到本地，刷新、重启后照样显示，恢复进程时带上。 */
@@ -914,19 +971,70 @@ export class Store {
     if (pending.effort !== undefined) this.setEffort(session, pending.effort ?? undefined);
   }
 
+  collabSetting(key: string, cwd?: string): CollabSetting | undefined {
+    const setting = this.collab[key];
+    const state = cwd && this.collabOptions.get(cwd);
+    if (!setting || !state || !("executors" in state)) return setting;
+    const executor = state.executors.find(e => e.id === setting.executor);
+    if (!executor) return setting;
+    // 重新检测后，同一执行器可能已经换了支持的强度或速度选项。
+    const effort = setting.effort === AUTO_EFFORT || (setting.effort && executor.efforts.includes(setting.effort)) ? setting.effort : AUTO_EFFORT;
+    return { ...setting, effort: executor.efforts.length && effort ? effort : undefined,
+      fast: executor.fast ? setting.fast ?? executor.defaultFast : undefined };
+  }
+
+  setCollab(key: string, setting: CollabSetting): void {
+    this.collab = { ...this.collab, [key]: setting };
+    saved.collab.set(this.collab);
+    this.changed();
+  }
+
+  requestCollabOptions(cwd: string, refresh = false): void {
+    const cached = this.collabOptions.get(cwd);
+    if (cached && (!refresh || "loading" in cached)) return;
+    this.collabOptions.set(cwd, { loading: true });
+    this.changed();
+    void this.hub.send({ type: "collab_options", cwd }).catch(error => {
+      this.collabOptions.set(cwd, { error: String(error) });
+      this.changed();
+    });
+  }
+
   newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
-    const id = crypto.randomUUID();
-    const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
-    const session = this.session({ id, title, cwd, running: true, updated: null, active: Math.floor(Date.now() / 1000), archived: false });
+    this.startSession(text, cwd, model, effort, images);
+  }
+
+  forkSession(parent: Session, text: string, images: MessageImage[] = [], model = parent.thread.model, effort: string | null | undefined = parent.thread.effort): void {
+    if (!parent.thread.claudeSessionId || parent.archived || !isMainSession(parent)) return;
+    const existing = this.sideSession(parent.id);
+    if (existing) this.sendText(existing, text, images);
+    else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, parent);
+  }
+
+  private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
+    const now = Date.now();
+    const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
+    const key = parent ? `side:${parent.id}` : NEW_DRAFT;
+    if (this.collab[key]) {
+      const { [key]: setting, ...rest } = this.collab;
+      this.collab = { ...rest, [id]: setting };
+      saved.collab.set(this.collab);
+    }
+    const plain = splitCollab(text).text;
+    const title = plain.trim() ? plain.split("\n")[0].slice(0, 40) : "截图";
+    const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });
     session.cwd = cwd;
     session.running = true;
     session.attached = true;
-    this.selected = id;
-    this.history.remember(id);
-    this.showDrawer = false;
+    if (!parent) {
+      this.selected = id;
+      this.history.remember(id);
+      this.showDrawer = false;
+    }
     // 第一条消息交给 hubd 在后台概括成标题（`/` 命令不概括），几秒后刷新列表拿到。
-    const prompt = text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
-    void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model) });
+    const prompt = plain.trimStart().startsWith("/") || !plain.trim() ? undefined : plain;
+    const fork = parent && { resume: parent.thread.claudeSessionId, fork: true, parent: parent.id };
+    void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model), ...fork });
     if (prompt) for (const delay of TITLE_REFRESH_MS) setTimeout(() => this.refresh(), delay);
     void this.send({ type: "attach", session: id, after: 0 });
     this.requestInit(session);
@@ -935,7 +1043,7 @@ export class Store {
       session.thread.effort = effort;
       this.control(session, setEffortLine(effort), "设置推理强度");
     }
-    this.sendUser(session, text, images);
+    this.sendUser(session, withCollab(text, this.collabSetting(id, cwd)), images);
     this.refresh();
     this.changed();
   }
@@ -946,14 +1054,19 @@ export class Store {
       return;
     }
     // 进程已回收：先恢复，消息写进 FIFO 等它读。
-    if (!session.running) this.resume(session);
+    if (!session.running && !this.resume(session)) {
+      this.appendDraft(session.id, text);
+      this.restoreImages(session.id, images);
+      return;
+    }
     // `/model` 回复成功但不生效，要走控制消息。其他命令都原样交给 CLI。
     const model = images.length ? undefined : /^\/model\s+(\S+)\s*$/.exec(text)?.[1];
     if (model) {
       this.setModel(session, model);
       return;
     }
-    this.sendUser(session, text, images);
+    const setting = this.collabSetting(session.id, session.cwd ?? session.thread.cwd);
+    this.sendUser(session, withCollab(text, setting, lastCollabTag(session.thread)), images);
     this.changed();
   }
 
@@ -967,17 +1080,19 @@ export class Store {
     // 队列里留原来的截图（带 id 和尺寸），放回输入框时标签照旧。
     const queuedImages = images.length ? { images } : {};
     if (mode === "insert" && !text.trimStart().startsWith("/")) {
+      const setting = this.collabSetting(session.id, session.cwd ?? session.thread.cwd);
+      const tagged = withCollab(text, setting, lastCollabTag(session.thread));
       session.queue = [...session.queue, { id, text, ...queuedImages, mode }];
       session.updated = session.active = Math.floor(Date.now() / 1000);
       const insert = (fitted: MessageImage[]) =>
-        this.input(session, userLine(text, id, fitted), (error) => {
+        this.input(session, userLine(tagged, id, fitted), (error) => {
           session.queue = settleInsert(session.queue, id, !error);
           // 进程不在时 status 事件会把队列放回输入框，不另外提示。
           const notice = inputNotice(error);
           if (notice) this.error = notice;
           this.changed();
         }, id);
-      this.sendInOrder(session, text, sent, insert, (reason) => {
+      this.sendInOrder(session, tagged, sent, insert, (reason) => {
         // 压不下：转成等结束，留着让用户删图或改。
         session.queue = settleInsert(session.queue, id, false);
         this.error = reason;
@@ -1055,7 +1170,7 @@ export class Store {
     const item = session.thread.items.find((i) => i.kind === "user" && i.id === id);
     const images = item?.kind === "user" ? item.images ?? [] : [];
     removeItem(session.thread, id);
-    this.sendText(session, text, images);
+    this.sendText(session, splitCollab(text).text, images);
   }
 
   /**
@@ -1140,6 +1255,14 @@ export class Store {
   archive(session: Session): void {
     this.stopping = null;
     this.archiveAfterStop = false;
+    this.archiveOne(session);
+    for (const child of this.children.get(session.id) ?? []) {
+      if (!child.archived) this.archiveOne(child);
+    }
+    this.changed();
+  }
+
+  private archiveOne(session: Session): void {
     void this.send({ type: "archive", session: session.id, archived: true });
     if (session.running) {
       session.running = false;
@@ -1148,8 +1271,8 @@ export class Store {
       this.initialized.delete(session.id);
     }
     session.archived = true;
+    this.restoreQueue(session);
     if (this.selected === session.id) this.selected = null;
-    this.changed();
   }
 
   openResume(): void {
@@ -1163,6 +1286,27 @@ export class Store {
   }
 
   /** 找回关闭的会话：回到侧边栏并打开，发消息时用 `--resume` 接着聊。 */
+  askRename(session: Session): void {
+    this.renaming = session;
+    this.changed();
+  }
+
+  cancelRename(): void {
+    this.renaming = null;
+    this.changed();
+  }
+
+  /** 先改本地标题；列表下次刷新时以 hubd 记的为准（hubd 拒绝时会回报错，标题随刷新变回去）。 */
+  rename(session: Session, title: string): void {
+    this.renaming = null;
+    const next = title.trim();
+    if (next && next !== session.title) {
+      session.title = next;
+      void this.send({ type: "rename", session: session.id, title: next });
+    }
+    this.changed();
+  }
+
   unarchive(session: Session): void {
     void this.send({ type: "archive", session: session.id, archived: false });
     session.archived = false;
@@ -1172,7 +1316,7 @@ export class Store {
   }
 
   archivedSessions(): Session[] {
-    return [...this.sessions.values()].filter((s) => s.archived).sort((a, b) => sortKey(b) - sortKey(a));
+    return this.mainSessions(true).sort((a, b) => sortKey(b) - sortKey(a));
   }
 
   openPane(pane: PaneId): void {

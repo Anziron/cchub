@@ -873,9 +873,11 @@ a.link:hover { text-decoration-thickness: 2px; }
 .chip-btn small { color: var(--faint); font-size: 11.5px; }
 .chip-btn svg { color: var(--muted); }
 /* 右侧窗格 */
+.side-dialog { --pane-w: var(--side-pane-w, 44vw); }
+.side-dialog-actions { display: flex; flex: none; }
 .pane { position: relative; display: flex; flex: none; flex-direction: column; width: clamp(300px, var(--pane-w), 60%); min-height: 0; border-left: 1px solid var(--line); background: var(--bg); animation: pane-in .18s var(--ease) both; }
 .pane > header { display: flex; flex: none; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
-.pane h3 { margin: 0; font-size: 13px; font-weight: 500; }
+.pane:where(:not(.side-dialog)) h3 { margin: 0; font-size: 13px; font-weight: 500; }
 .pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 16px; }
 .pane-body h4 { margin: 14px 0 6px; color: var(--faint); font-size: 11.5px; font-weight: 500; letter-spacing: .02em; }
 .pane-body h4:first-child { margin-top: 2px; }
@@ -1282,3 +1284,26 @@ button.proc-row:hover { background: var(--hover); }
 .cache-limit .menu { min-width: 120px; }
 .cache-panel .actions .push { margin-left: auto; }
 .btn.solid.danger { background: var(--del); color: var(--on-solid); }
+
+/* 协同只在输入框里占一个工具按钮，窄屏的面板贴在视口内。 */
+.collab-trigger { min-width: 0; max-width: 38%; }
+.collab-trigger .dd-btn { max-width: 100%; }
+.collab-panel { width: 320px; padding: 10px 12px; }
+.collab-panel fieldset { min-width: 0; margin: 8px 0; padding: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.collab-panel fieldset:disabled { color: var(--faint); }
+.collab-panel .field { display: grid; grid-template-columns: 3.2em minmax(0, 1fr); align-items: center; margin: 7px 0; }
+.collab-panel .field select { min-width: 0; padding: 4px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface); }
+.collab-panel .pane-error { grid-column: 2; }
+.collab-panel .mi-hint { white-space: normal; text-align: right; }
+.collab-panel .menu-foot { margin: 8px 0 0; }
+.collab-panel .link-btn { flex: none; margin-left: auto; }
+.collab-choice { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 13px; }
+.collab-choice small { margin-left: auto; color: var(--faint); }
+.collab-choice input { appearance: none; flex: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 8px; background: var(--line-2); }
+.collab-choice input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.collab-choice input:checked { background: var(--accent); }
+.collab-choice input:checked::after { transform: translateX(12px); }
+.collab-panel :is(select, input):disabled { opacity: .55; }
+@media (max-width: 640px) {
+  .collab-panel { right: 12px !important; }
+}

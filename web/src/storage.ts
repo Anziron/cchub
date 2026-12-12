@@ -5,6 +5,7 @@
  * 问候语 `Composer.tsx`、置顶 `TopBar.tsx`、使用情况 `UsagePane.tsx`；`demo.ts` 按地址参数改写其中一些。
  */
 import type { ModelOption, PendingChoice, RateLimits, SlashCommand, Task, Thread } from "./model.ts";
+import { splitCollab, type CollabSetting } from "./collab.ts";
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -57,6 +58,9 @@ export const saved = {
   limits: json<RateLimits>("cchub.limits", {}),
   /** 草稿，按会话 ID（新会话页是空串）。 */
   drafts: json<Record<string, string>>("cchub.drafts", {}),
+  /** 新会话输入框能翻到的本机发送记录。 */
+  sentHistory: json<unknown>("cchub.sentHistory", []),
+  collab: json<Record<string, CollabSetting>>("cchub.collab", {}),
   /** 任务开始时间，见 `stampTaskTimes`。 */
   taskTimes: json<Record<string, number>>("cchub.taskTimes", {}),
   /** 上下文上限，模型 ID → token 数，见 `stampContextWindows`。 */
@@ -70,6 +74,35 @@ export const saved = {
 export interface SavedBots {
   url: string;
   bots: { id: string; title: string }[];
+}
+
+const MAX_SENT_HISTORY = 100;
+
+export function savedCollab(): Record<string, CollabSetting> {
+  const all = saved.collab.get();
+  if (!all || typeof all !== "object" || Array.isArray(all)) return {};
+  return Object.fromEntries(Object.entries(all).filter(([, s]) =>
+    s && typeof s.enabled === "boolean" && typeof s.executor === "string" && s.executor &&
+    typeof s.model === "string" && s.model && (s.effort === undefined || typeof s.effort === "string") &&
+    (s.fast === undefined || typeof s.fast === "boolean")));
+}
+
+export function sentHistory(): string[] {
+  const history = saved.sentHistory.get();
+  return Array.isArray(history) && history.every((entry) => typeof entry === "string")
+    ? history.slice(-MAX_SENT_HISTORY).map(entry => splitCollab(entry).text).filter(Boolean) : [];
+}
+
+export function recordSentHistory(text: string): void {
+  const entry = splitCollab(text).text.trim();
+  if (!entry) return;
+  const history = sentHistory();
+  if (history.at(-1) === entry) return;
+  try {
+    saved.sentHistory.set([...history, entry].slice(-MAX_SENT_HISTORY));
+  } catch {
+    // 本地存储写满时仍能发送消息。
+  }
 }
 
 /** 还没有任何会话返回过模型列表时用，只放 CLI 长期支持的别名。 */

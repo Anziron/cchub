@@ -200,6 +200,7 @@ export function SessionMenu({ store, session, close }: { store: Store; session: 
   const command = resumeCommand(session);
   return (
     <>
+      <MenuItem icon="edit" label="重命名" onClick={() => { close(); store.askRename(session); }} />
       <MenuItem icon="info" label="会话信息" onClick={() => { close(); store.select(session.id); store.openPane("info"); }} />
       <MenuItem icon="copy" label="复制终端恢复命令" hint={command ? undefined : "还没有会话 ID"} disabled={!command} onClick={() => { close(); if (command) void navigator.clipboard?.writeText(command); }} />
       <div className="menu-sep" />

@@ -66,7 +66,7 @@ fn stdin_file(input: &[u8]) -> Option<File> {
 }
 
 /// 同 `run_detailed`，另把 `input` 作为子进程的标准输入（空则是 /dev/null）。
-pub fn run_with_stdin(mut command: Command, timeout: Duration, input: &[u8]) -> Outcome {
+pub fn run_with_stdin(command: Command, timeout: Duration, input: &[u8]) -> Outcome {
     let stdin = if input.is_empty() {
         Stdio::null()
     } else {
@@ -75,7 +75,37 @@ pub fn run_with_stdin(mut command: Command, timeout: Duration, input: &[u8]) -> 
             None => return Outcome::Failed,
         }
     };
+    run_captured(command, timeout, stdin, stderr_file())
+}
+
+/// 保留一份 stderr 文件句柄，超时结束进程组之后仍能读到最后的诊断。
+pub fn run_logged(command: Command, timeout: Duration, label: &str) -> Outcome {
     let stderr = stderr_file();
+    let capture = stderr.as_ref().and_then(|file| file.try_clone().ok());
+    let result = run_captured(command, timeout, Stdio::null(), capture);
+    if !matches!(result, Outcome::Exited { success: true, .. }) {
+        if let Some(mut file) = stderr {
+            let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+            let mut bytes = Vec::new();
+            // 一个 Unicode 字符最多 4 字节，只取最后 300 字所需的范围。
+            if file.seek(SeekFrom::Start(len.saturating_sub(1200))).is_ok()
+                && file.take(1200).read_to_end(&mut bytes).is_ok()
+            {
+                let tail = String::from_utf8_lossy(&bytes);
+                let start = tail.char_indices().rev().nth(299).map_or(0, |(i, _)| i);
+                eprintln!("{label}：{}", &tail[start..]);
+            }
+        }
+    }
+    result
+}
+
+fn run_captured(
+    mut command: Command,
+    timeout: Duration,
+    stdin: Stdio,
+    stderr: Option<File>,
+) -> Outcome {
     let stderr_stdio = match stderr.as_ref().map(File::try_clone) {
         Some(Ok(file)) => Stdio::from(file),
         _ => Stdio::null(),

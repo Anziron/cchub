@@ -1,19 +1,23 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { commandInput, handleCommandMenuKey } from "./commandMenu.ts";
 import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
+import { CollabMenu } from "./CollabMenu.tsx";
 import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.tsx";
+import { navigateHistory, threadHistory, type HistoryState } from "./history.ts";
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
-import { firstAsk, isResumeCommand, matchCommands, needsYou, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
+import { firstAsk, isResumeCommand, matchCommands, needsYou, newThread, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
-import { isTouch, onFileDrop, pageVisible } from "./platform.ts";
+import { isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
+import { recordSentHistory, sentHistory } from "./storage.ts";
 import type { Session, Store } from "./store.ts";
 
 const INTERRUPT_TIMEOUT_MS = 5000;
 
 /** 输入框上方的一行状态：正在做什么、用时、后台任务入口。 */
-function Activity({ store, session }: { store: Store; session: Session }) {
+function Activity({ store, session, onTasks }: { store: Store; session: Session; onTasks: () => void }) {
   const thread = session.thread;
   const ask = firstAsk(thread);
   const busy = !ask && thread.phase !== "idle";
@@ -58,7 +62,7 @@ function Activity({ store, session }: { store: Store; session: Session }) {
       {busy && thread.turnStartedAt ? <time>· <Elapsed since={thread.turnStartedAt} /></time> : null}
       {busy && turnTokens(thread) ? <span className="activity-tokens" title="这一轮的输出 token（含思考和子任务），生成中的部分是估算">· ↓ {formatTokens(turnTokens(thread))} tokens</span> : null}
       <span className="activity-right">
-        {hasTasks ? <button onClick={() => store.togglePane("tasks")}><Icon name="tasks" size={13} />后台任务{background ? ` ${background}` : ""}</button> : null}
+        {hasTasks ? <button onClick={onTasks}><Icon name="tasks" size={13} />后台任务{background ? ` ${background}` : ""}</button> : null}
         {unresponsive ? <button onClick={() => store.askStop(session)}>结束会话</button> : null}
         {busy && interruptAt == null && isTouch ? <span className="esc" role="button" onClick={() => store.interrupt(session)}>中断</span> : null}
       </span>
@@ -67,30 +71,16 @@ function Activity({ store, session }: { store: Store; session: Session }) {
 }
 
 /** 输入框的 `/` 菜单：和 CLI 一样，输入 `/` 就列命令，列表直接来自 CLI。 */
-function useCommandMenu(commands: SlashCommand[], text: string, setText: (text: string) => void, submit: (text: string) => void) {
+function useCommandMenu(commands: SlashCommand[], text: string, setText: (text: string) => void) {
   const [index, setIndex] = useState(0);
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const matches = closedFor === text ? [] : matchCommands(commands, text);
   const selected = Math.min(index, Math.max(0, matches.length - 1));
   useEffect(() => setIndex(0), [text]);
-  const choose = (command: SlashCommand, run: boolean) => {
-    // 需要参数的命令先填进去，等用户写完。
-    if (run && !command.argumentHint) submit(`/${command.name}`);
-    else setText(`/${command.name} `);
-  };
-  const onKeyDown = (event: ReactKeyboardEvent): boolean => {
-    if (!matches.length) return false;
-    if (event.key === "ArrowDown") setIndex((selected + 1) % matches.length);
-    else if (event.key === "ArrowUp") setIndex((selected - 1 + matches.length) % matches.length);
-    else if (event.key === "Tab") choose(matches[selected], false);
-    else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) choose(matches[selected], true);
-    else if (event.key === "Escape") { event.stopPropagation(); setClosedFor(text); }
-    else return false;
-    event.preventDefault();
-    return true;
-  };
-  const menu = matches.length ? <CommandMenu commands={matches} selected={selected} onChoose={(command) => choose(command, true)} /> : null;
-  return { menu, onKeyDown };
+  const choose = (command: SlashCommand) => setText(commandInput(command));
+  const onKeyDown = (event: ReactKeyboardEvent) => handleCommandMenuKey(event, matches, selected, { select: setIndex, choose, close: () => setClosedFor(text) });
+  const menu = matches.length ? <CommandMenu commands={matches} selected={selected} onChoose={choose} /> : null;
+  return { menu, onKeyDown, setClosedFor };
 }
 
 const MODES: Record<string, string> = {
@@ -156,17 +146,52 @@ function Box({ children, menu, onSubmit }: { children: ReactNode; menu: ReactNod
 }
 
 /** 输入框的文字、拖进来的文件、粘贴的截图和拖放高亮。`key` 是草稿键（会话 ID 或新会话）。 */
-function useInput(store: Store, key: string, cwd: string | undefined) {
+function useInput(store: Store, key: string, cwd: string | undefined, readHistory: () => string[]) {
   const [text, setTextState] = useState(() => store.draft(key));
   const [hover, setHover] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const history = useRef<HistoryState | null>(null);
+  const moveCaret = useRef(false);
   const setText = (next: string) => {
     setTextState(next);
     store.setDraft(key, next);
   };
+  const setTextAtEnd = (next: string) => {
+    if (next === text) {
+      ref.current?.setSelectionRange(next.length, next.length);
+      return;
+    }
+    moveCaret.current = true;
+    setText(next);
+  };
+  // 先等 React 写入新值，避免光标位置被旧值的长度截断。
+  useLayoutEffect(() => {
+    if (!moveCaret.current) return;
+    moveCaret.current = false;
+    ref.current?.setSelectionRange(text.length, text.length);
+  }, [text]);
+  const resetHistory = () => { history.current = null; };
+  const onHistoryKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>, closeMenuFor: (text: string) => void) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const { value, selectionStart, selectionEnd } = event.currentTarget;
+    const result = navigateHistory(!history.current && event.key === "ArrowUp" ? readHistory() : [], history.current, {
+      key: event.key, text: value, selectionStart, selectionEnd,
+      shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing,
+    });
+    if (!result) return;
+    event.preventDefault();
+    history.current = result.state;
+    if (result.text !== undefined) {
+      // 翻到 / 命令时不弹菜单，否则下一次方向键会被菜单接走。
+      closeMenuFor(result.text);
+      setTextAtEnd(result.text);
+    }
+    return true;
+  };
   // 排队的消息被放回输入框时重读草稿。
   useEffect(() => setTextState(store.draft(key)), [store.draftRev, key, store]);
   useEffect(() => onFileDrop({
+    accepts: (target) => !ref.current?.disabled && ownsChatInput(key, store.selected, target),
     hover: setHover,
     drop: (paths) => {
       store.dropFiles(key, paths, cwd);
@@ -198,12 +223,16 @@ function useInput(store: Store, key: string, cwd: string | undefined) {
     });
   };
   /** 取走文字、文件和截图，拼成要发的消息。 */
-  const take = (message: string) => {
+  const take = () => {
     const paths = store.takeFiles(key).map((f) => f.path);
+    const message = mentionText(paths, text);
+    const images = store.takeImages(key);
+    resetHistory();
+    if (images.length || !isResumeCommand(message)) recordSentHistory(text);
     setText("");
-    return { text: mentionText(paths, message), images: store.takeImages(key) };
+    return { text: message, images };
   };
-  return { text, setText, ref, hover, files, images, onPaste, take, hasContent: !!text.trim() || files.length > 0 || images.length > 0 };
+  return { text, setText, setTextAtEnd, resetHistory, onHistoryKeyDown, ref, hover, files, images, onPaste, take, hasContent: !!text.trim() || files.length > 0 || images.length > 0 };
 }
 
 const MAX_INPUT_HEIGHT = 220;
@@ -268,28 +297,36 @@ function QueueList({ store, session, onEdit }: { store: Store; session: Session;
   );
 }
 
-export function Composer({ store, session }: { store: Store; session: Session }) {
-  const input = useInput(store, session.id, session.cwd);
+export function Composer({ store, session, newSide = false, onTasks }: { store: Store; session: Session; newSide?: boolean; onTasks?: () => void }) {
+  const [empty] = useState(newThread);
+  const [model, chooseModel] = useState<string>();
+  const [effort, chooseEffort] = useState<string | null>();
+  const thread = newSide ? empty : session.thread;
+  const draftKey = newSide ? `side:${session.id}` : session.id;
+  const disabled = newSide ? !session.thread.claudeSessionId : !!session.parent && !session.running && (!session.attached || session.syncing);
+  const input = useInput(store, draftKey, session.cwd, newSide ? sentHistory : () => threadHistory(thread));
   const { text, setText, ref } = input;
-  const thread = session.thread;
   const busy = thread.phase !== "idle" && !firstAsk(thread);
   /** 空闲时直接发；一轮进行中按 `mode` 排队（回车等结束，Ctrl+Enter 插入）。 */
-  const submit = (message: string, mode: "wait" | "insert" = "wait") => {
-    if (!message.trim() && !input.files.length && !input.images.length) return;
+  const send = (mode: "wait" | "insert" = "wait") => {
+    if (disabled || !input.hasContent) return;
     // 有卡片等回复时，输入框里的话直接当卡片的回复（`/` 命令和带文件的消息照旧当普通消息发）。
     // 同步中的卡片可能早就回答过了，照常当普通消息发。
     const ask = session.syncing ? undefined : firstAsk(thread);
-    if (ask && message.trim() && !message.trimStart().startsWith("/") && !input.files.length && !input.images.length) {
+    if (ask && text.trim() && !text.trimStart().startsWith("/") && !input.files.length && !input.images.length) {
+      input.resetHistory();
+      recordSentHistory(text);
       setText("");
-      store.deny(session, ask, `用户没有选选项，而是回复：${message}`, message.trim());
+      store.deny(session, ask, `用户没有选选项，而是回复：${text}`, text.trim());
       return;
     }
-    const full = input.take(message);
-    if (busy) store.enqueue(session, full.text, mode, full.images);
+    const full = input.take();
+    if (newSide && !full.images.length && isResumeCommand(full.text)) store.openResume();
+    else if (newSide) store.forkSession(session, full.text, full.images, model, effort);
+    else if (busy) store.enqueue(session, full.text, mode, full.images);
     else store.sendText(session, full.text, full.images);
   };
-  const send = (mode?: "wait" | "insert") => submit(text, mode);
-  const commands = useCommandMenu(store.commandsFor(session), text, setText, (message) => submit(message));
+  const commands = useCommandMenu(store.commandsFor(session), text, input.setTextAtEnd);
   // 修改排队的消息：放回输入框，接在已有文字后面。
   const edit = (queued: string) => {
     setText(text.trim() ? `${text.trimEnd()}\n\n${queued}` : queued);
@@ -298,33 +335,36 @@ export function Composer({ store, session }: { store: Store; session: Session })
   // 有卡片等决定时不抢焦点，回车和 Esc 留给卡片。
   useEffect(() => {
     // 触屏上聚焦会弹出键盘，挡住内容。
-    if (!isTouch && !firstAsk(session.thread)) ref.current?.focus();
-  }, [session, ref]);
+    if (isTouch || firstAsk(thread)) return;
+    const focused = document.activeElement?.closest<HTMLElement>("[data-chat-session]");
+    if (!focused || focused.dataset.chatSession === draftKey) ref.current?.focus();
+  }, [session, ref, draftKey, thread]);
   useEffect(() => {
     if (!busy) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") store.interrupt(session);
+      if (event.key === "Escape" && ownsChatInput(draftKey, store.selected)) store.interrupt(session);
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [busy, store, session]);
+  }, [busy, store, session, draftKey]);
   return (
     <footer className="dock">
-      <Activity store={store} session={session} />
+      {newSide ? null : <Activity store={store} session={session} onTasks={onTasks ?? (() => store.togglePane("tasks"))} />}
       <Box menu={commands.menu} onSubmit={() => send()}>
-        <QueueList store={store} session={session} onEdit={edit} />
+        {newSide ? null : <QueueList store={store} session={session} onEdit={edit} />}
         <div className={`box${input.hover ? " drop" : ""}`}>
-          <FileChips store={store} draftKey={session.id} files={input.files} images={input.images} />
+          <FileChips store={store} draftKey={draftKey} files={input.files} images={input.images} />
           <textarea
             ref={ref}
             rows={1}
-            aria-label="输入消息"
+            aria-label={newSide || session.parent ? "侧边对话输入框" : "输入消息"}
+            disabled={disabled}
             onPaste={input.onPaste}
-            placeholder={firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
+            placeholder={newSide ? (disabled ? "先在主对话发一条消息" : "在侧边对话里问一句，第一条发出时从主对话分叉") : firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 send(event.ctrlKey || event.metaKey ? "insert" : "wait");
@@ -334,18 +374,19 @@ export function Composer({ store, session }: { store: Store; session: Session })
           <div className="tools">
             <ModeLabel mode={thread.permissionMode} />
             <span className="grow" />
+            <CollabMenu key={draftKey} store={store} draftKey={draftKey} cwd={session.cwd ?? session.thread.cwd} />
             <ModelMenu
               models={store.models}
-              model={thread.model}
+              model={newSide ? model ?? session.thread.model : thread.model}
               nextModel={!!thread.nextModel}
-              effort={thread.effort}
+              effort={newSide ? (effort === undefined ? session.thread.effort : effort ?? undefined) : thread.effort}
               defaultModel={store.defaultModel}
               defaultEffort={store.defaultEffort}
-              onChange={(value) => store.setModel(session, value)}
-              onEffort={(value) => store.setEffort(session, value)}
+              onChange={(value) => newSide ? chooseModel(value) : store.setModel(session, value)}
+              onEffort={(value) => newSide ? chooseEffort(value ?? null) : store.setEffort(session, value)}
               onDefaults={(change) => store.setDefaults(change)}
             />
-            <ContextRing session={session} />
+            {newSide ? null : <ContextRing session={session} />}
             {busy && !input.hasContent ? (
               <button type="button" className="send stop" aria-label="中断" title="中断（Esc）" onClick={() => store.interrupt(session)}><Icon name="stop" size={14} /></button>
             ) : busy ? (
@@ -354,7 +395,7 @@ export function Composer({ store, session }: { store: Store; session: Session })
                 <button className="send ready" aria-label="排队" title="等这一轮结束后发送（Enter）"><Icon name="enter" size={15} /></button>
               </>
             ) : (
-              <button className={`send${input.hasContent ? " ready" : ""}`} aria-label="发送" title="发送（Enter）"><Icon name="enter" size={15} /></button>
+              <button className={`send${input.hasContent ? " ready" : ""}`} aria-label="发送" disabled={disabled} title="发送（Enter）"><Icon name="enter" size={15} /></button>
             )}
           </div>
         </div>
@@ -410,33 +451,32 @@ export function AppMark() {
 }
 
 export function Welcome({ store }: { store: Store }) {
-  const input = useInput(store, NEW_DRAFT, store.cwd);
+  const input = useInput(store, NEW_DRAFT, store.cwd, sentHistory);
   const { text, setText } = input;
   // 没动过就跟着默认走（默认改了、模型列表晚到都跟着变）；刷新后回到默认，不回到 CLI 的 “Default”。
   const [chosenModel, setModel] = useState<string>();
   const [chosenEffort, setEffort] = useState<{ value?: string }>();
   const model = chosenModel ?? store.defaultModel;
   const effort = chosenEffort ? chosenEffort.value : store.defaultEffort;
-  const submit = (message: string) => {
-    if (!message.trim() && !input.files.length && !input.images.length) return;
-    if (!input.images.length && isResumeCommand(message)) {
+  const send = () => {
+    if (!input.hasContent) return;
+    if (!input.images.length && isResumeCommand(text)) {
+      input.resetHistory();
       setText("");
       store.openResume();
       return;
     }
     // 还没选工作区时先选，文字留在输入框里。
     if (!store.cwd) {
-      setText(message);
       store.openWorkspace();
       return;
     }
-    const full = input.take(message);
+    const full = input.take();
     store.newSession(full.text, store.cwd, model ?? "", effort, full.images);
   };
-  const send = () => submit(text);
-  const commands = useCommandMenu(store.commandsFor(), text, setText, submit);
+  const commands = useCommandMenu(store.commandsFor(), text, input.setTextAtEnd);
   const { project, device } = describeCwd(store.cwd);
-  const live = [...store.sessions.values()].filter((s) => !s.archived);
+  const live = store.mainSessions();
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
   const waiting = live.filter((s) => needsYou(s.thread)).length;
   const recent = store.recentWorkspaces().slice(0, 4);
@@ -468,9 +508,9 @@ export function Welcome({ store }: { store: Store }) {
             onPaste={input.onPaste}
             placeholder="描述任务，它会在后台持续运行，需要你时再叫你；可以拖入文件或粘贴截图"
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 send();
@@ -480,6 +520,7 @@ export function Welcome({ store }: { store: Store }) {
           <div className="tools">
             <ModeLabel />
             <span className="grow" />
+            <CollabMenu store={store} draftKey={NEW_DRAFT} cwd={store.cwd} />
             <ModelMenu
               models={store.models}
               model={model}

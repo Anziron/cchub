@@ -3,14 +3,14 @@ import { BotList } from "./BotList.tsx";
 import { BotMain } from "./BotThread.tsx";
 import { CachePanel } from "./CachePanel.tsx";
 import { Composer, Welcome } from "./Composer.tsx";
-import { ConfirmDialog, ConnectDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
+import { ConfirmDialog, ConnectDialog, RenameDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
 import { loadAppearance, resolveTheme, saveAppearance, type Appearance } from "./appearance.ts";
 import { Icon } from "./Icon.tsx";
 import type { Todo } from "./model.ts";
 import { PaneView } from "./Panes.tsx";
 import { customFrame, isAndroid, isNarrow, pageVisible, takeOpenedSession } from "./platform.ts";
 import { Rail, ViewTabs, type ViewDef } from "./Rail.tsx";
-import { currentWidth, initLayoutVars, LAYOUT_EVENT, PANE_SIZING, Resizer, SIDE_SIZING } from "./Resizer.tsx";
+import { currentWidth, initLayoutVars, LAYOUT_EVENT, PANE_SIZING, Resizer, SIDE_PANE_SIZING, SIDE_SIZING } from "./Resizer.tsx";
 import { SessionsPane, SideFooter } from "./SessionList.tsx";
 import { GLOBAL_PANES } from "./nav.ts";
 import type { Session, Store } from "./store.ts";
@@ -69,7 +69,7 @@ function HomeMain({ store }: { store: Store }) {
       ) : null}
       {session ? (
         <div className="body">
-          <div className="chat">
+          <div className="chat" data-chat-session={session.id}>
             {store.pane !== "todos" ? <TodoBar todos={session.thread.todos} onOpen={() => store.openPane("todos")} /> : null}
             <ThreadView key={session.id} store={store} session={session} />
             <Composer key={`composer:${session.id}`} store={store} session={session} />
@@ -121,7 +121,7 @@ function useFloating(store: Store, session?: Session): boolean {
   const pane = store.view === "home" && store.pane && (session || GLOBAL_PANES.includes(store.pane)) ? store.pane : null;
   const compute = () => {
     if (isNarrow()) return false;
-    const docked = pane && innerWidth > PANE_OVERLAY_MAX ? currentWidth(PANE_SIZING) : 0;
+    const docked = pane && innerWidth > PANE_OVERLAY_MAX ? currentWidth(pane === "side" ? SIDE_PANE_SIZING : PANE_SIZING) : 0;
     return innerWidth - RAIL_WIDTH - PANEL_GAP - currentWidth(SIDE_SIZING) - docked < MIN_MAIN;
   };
   // 调整窗口大小时 resize 事件很密：只在结果变化时才更新状态，避免整棵树（含长会话）跟着重画。
@@ -238,6 +238,7 @@ export function App({ store }: { store: Store }) {
       {store.showSettings ? <ConnectDialog store={store} /> : null}
       {store.showWorkspace ? <WorkspaceDialog store={store} /> : null}
       {store.stopping ? <ConfirmDialog store={store} session={store.stopping} /> : null}
+      {store.renaming ? <RenameDialog store={store} session={store.renaming} /> : null}
       {store.showResume ? <ResumeDialog store={store} /> : null}
       {store.cache.open ? <CachePanel store={store} /> : null}
     </div>

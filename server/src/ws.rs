@@ -21,6 +21,7 @@ use tokio::task::{spawn_blocking, JoinHandle};
 use crate::agents;
 use crate::auth;
 use crate::bots::{Bots, Via};
+use crate::collab;
 use crate::device::{self, Probes};
 use crate::follow::{follow, Target};
 use crate::host::{valid_model, Launch, ProcessHost};
@@ -53,6 +54,7 @@ pub struct App {
     pub title_memory_mb: u64,
     /// 用量统计命令，协议见 `usage.rs`；为空时关闭。
     pub usage_cmd: String,
+    pub collab_cmd: String,
     pub usage_lock: tokio::sync::Mutex<()>,
     /// 登记表命令，协议见 `agents.rs`；为空时关闭。
     pub agents_cmd: String,
@@ -237,6 +239,10 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
                 ));
                 continue;
             }
+            ClientMsg::CollabOptions { cwd } => {
+                tokio::spawn(collab_options(app.clone(), cwd.clone(), tx.clone()));
+                continue;
+            }
             ClientMsg::Devices => {
                 tokio::spawn(devices(app.clone(), tx.clone()));
                 continue;
@@ -253,6 +259,7 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             | ClientMsg::Attach { session, .. }
             | ClientMsg::Input { session, .. }
             | ClientMsg::Archive { session, .. }
+            | ClientMsg::Rename { session, .. }
             | ClientMsg::Stop { session } => session.clone(),
         };
         // bot 对话（`@` 加 bot 名）只能订阅和发消息；没配 bot 目录时没有 bot。
@@ -273,17 +280,19 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             continue;
         }
         // 建目录和写标题只碰本机磁盘，先做完，紧接着的列表请求才能看到这个会话。
-        if let ClientMsg::Start { title, prompt, .. } = &msg {
+        if let ClientMsg::Start {
+            title,
+            prompt,
+            parent,
+            ..
+        } = &msg
+        {
             let (id, title) = (session.clone(), title.clone());
-            let prompt = prompt.clone();
+            let (prompt, parent) = (prompt.clone(), parent.clone());
+            // 从 `/resume` 回来或在别处继续：重新启动就不再算关闭（见 `prepare_start`）。
             let prepared = blocking(&app, move |app| {
-                app.sessions.prepare(&id)?;
-                // 从 `/resume` 回来或在别处继续：重新启动就不再算关闭。
-                app.sessions.set_archived(&id, false)?;
-                match &title {
-                    Some(title) => app.sessions.set_title(&id, title),
-                    None => Ok(()),
-                }
+                app.sessions
+                    .prepare_start(&id, title.as_deref(), parent.as_deref())
             })
             .await;
             if let Err(message) = prepared {
@@ -368,7 +377,11 @@ async fn handle(
     let id = session.to_string();
     match msg {
         ClientMsg::Start {
-            resume, cwd, model, ..
+            resume,
+            cwd,
+            model,
+            fork,
+            ..
         } => {
             let cwd = cwd.map(PathBuf::from);
             if cwd.as_ref().is_some_and(|cwd| !cwd.is_absolute()) {
@@ -413,6 +426,7 @@ async fn handle(
                 };
                 let launch = Launch {
                     resume: resume.as_deref(),
+                    fork,
                     model: model.as_deref(),
                 };
                 let input = app.sessions.hold(&id)?;
@@ -487,12 +501,17 @@ async fn handle(
             })
             .await?;
         }
+        ClientMsg::Rename { title, .. } => {
+            let title = valid_title(&title)?;
+            blocking(app, move |app| app.sessions.rename(&id, &title)).await?;
+        }
         ClientMsg::List
         | ClientMsg::Browse { .. }
         | ClientMsg::Mount { .. }
         | ClientMsg::TaskOutput { .. }
         | ClientMsg::Usage { .. }
         | ClientMsg::Agents { .. }
+        | ClientMsg::CollabOptions { .. }
         | ClientMsg::Devices
         | ClientMsg::HostLoad
         | ClientMsg::Images { .. } => {}
@@ -646,6 +665,23 @@ async fn task_output(path: String, tx: mpsc::Sender<Frame>) {
     let _ = tx.send(Frame { session: None, msg }).await;
 }
 
+async fn collab_options(app: Arc<App>, cwd: String, tx: mpsc::Sender<Frame>) {
+    let path = cwd.clone();
+    let result = spawn_blocking(move || collab::options(&app.collab_cmd, &path))
+        .await
+        .unwrap_or_else(|_| Err("没能读取协同选项，请重新读取".to_string()));
+    let (options, error) = match result {
+        Ok(text) => (Some(text), None),
+        Err(error) => (None, Some(error)),
+    };
+    let msg = ServerMsg::CollabOptions {
+        cwd,
+        options,
+        error,
+    };
+    let _ = tx.send(Frame { session: None, msg }).await;
+}
+
 async fn usage_stats(app: Arc<App>, tz_offset: i32, tx: mpsc::Sender<Frame>) {
     // 同一时间只跑一个统计：命令自己也加了文件锁，排队的请求等前一个写好缓存后会很快。
     let _running = app.usage_lock.lock().await;
@@ -774,9 +810,22 @@ fn summarize_title(app: &App, session: &str, prompt: &str) {
         prompt,
         TITLE_TIMEOUT,
     );
-    if let Some(summary) = summary {
+    // 概括要几秒，期间用户可能已经手动改了名字。
+    if let Some(summary) = summary.filter(|_| !app.sessions.renamed(session)) {
         let _ = app.sessions.set_title(session, &summary);
     }
+}
+
+/// 手动起的标题：去掉首尾空白，不能为空、不能换行，最多 100 个字。
+fn valid_title(title: &str) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("标题不能为空".to_string());
+    }
+    if title.contains(['\n', '\r']) || title.chars().count() > 100 {
+        return Err("标题只能是一行，最多 100 个字".to_string());
+    }
+    Ok(title.to_string())
 }
 
 fn mem_available_mb() -> Option<u64> {
@@ -804,8 +853,17 @@ async fn blocking(
 
 #[cfg(test)]
 mod tests {
-    use super::{has_room, version_mismatch};
+    use super::{has_room, valid_title, version_mismatch};
     use cchub_protocol::PROTOCOL_VERSION;
+
+    #[test]
+    fn manual_titles_are_one_trimmed_line() {
+        assert_eq!(valid_title("  修登录  ").unwrap(), "修登录");
+        assert_eq!(valid_title(" ").unwrap_err(), "标题不能为空");
+        assert!(valid_title("两\n行").is_err());
+        assert!(valid_title(&"字".repeat(100)).is_ok());
+        assert!(valid_title(&"字".repeat(101)).is_err());
+    }
 
     #[test]
     fn only_the_current_protocol_is_served() {

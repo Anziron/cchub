@@ -18,3 +18,5 @@
 {"type":"input","session":"@demo-bot","id":"in-9","line":"{\"kind\":\"text\",\"text\":\"第 3 条没用\",\"seen\":42}"}
 {"type":"agents","op":"list","body":"{\"filter\":\"全部\"}"}
 {"type":"agents","op":"options"}
+{"type":"collab_options","cwd":"/mnt/laptop/d/work"}
+{"type":"rename","session":"s1","title":"修登录接口"}
