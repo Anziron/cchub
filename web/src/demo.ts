@@ -514,7 +514,12 @@ export const demoHub: Hub = {
           if (from + 15 < lines.length) setTimeout(() => batch(from + 15), 16);
         };
         batch(0);
-      } else session?.lines.forEach((payload, i) => emit({ type: "event", session: msg.session, class: "durable", seq: i, payload }));
+      } else {
+        // `?perm=bypassPermissions`：会话开头多一条带这个权限模式的 init（看输入框里“跳过权限”的提醒）。
+        const perm = params.get("perm");
+        const lines = perm && session ? [JSON.stringify({ type: "system", subtype: "init", session_id: session.id, permissionMode: perm }), ...session.lines] : session?.lines ?? [];
+        lines.forEach((payload, i) => emit({ type: "event", session: msg.session, class: "durable", seq: i, payload }));
+      }
       const event = (o: unknown) => emit({ type: "event", session: msg.session, class: "durable", seq: 0, payload: JSON.stringify(o) });
       const hours = Math.floor(Date.now() / 1000) + 7200;
       event({ type: "rate_limit_event", rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.34, resetsAt: hours }, seven_day: { utilization: 0.86, resetsAt: hours + 400000 }, seven_day_overage_included: { utilization: 0.12, resetsAt: hours + 300000 } } } });

@@ -2,7 +2,7 @@
 import { fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { collabLabel, deviceAgents, firstChoice, projectDevice, selectable, validModelName } from "../src/collab.ts";
+import { collabButton, collabEfforts, collabModels, collabRows, deviceAgents, projectDevice, selectable, validModelName } from "../src/collab.ts";
 import type { AgentInfo, SessionChoice } from "../src/agents.ts";
 import { NEW_DRAFT } from "../src/nav.ts";
 import { Store } from "../src/store.ts";
@@ -36,16 +36,40 @@ test("只列项目所在设备的执行器；停用、未登录、未安装的�
   assert.equal(selectable(agent("laptop/codex", { login: "没检测过" })), true, "没检测过的让选，cc-exec 派的时候会再查");
 });
 
-test("打开开关时默认第一个能选的执行器，模型和强度“自动”（空串，cc-exec 用 Claude 写的或登记表的默认）", () => {
-  assert.deepEqual(firstChoice([agent("laptop/cursor", { login: "未登录" }), agent("laptop/codex")]), codex);
-  assert.equal(firstChoice([agent("laptop/codex", { enabled: false })]), null);
-  assert.equal(firstChoice([]), null);
+test("面板的执行器行：在线、离线（派的活会排队）、不能选的原因；指定的执行器不在登记表了也列出来，能改掉", () => {
+  const options = [
+    agent("laptop/codex"), agent("laptop/cursor", { login: "未登录" }), agent("laptop/old", { enabled: false, login: "未登录" }),
+    agent("laptop/far", { online: false }), agent("laptop/new", { online: null, login: "没检测过" }),
+  ];
+  assert.deepEqual(collabRows(options, null).map((r) => [r.exec, r.hint, r.disabled]), [
+    ["codex", "在线", false], ["cursor", "未登录", true], ["old", "已停用", true], ["far", "设备离线，派的活会排队", false], ["new", "", false],
+  ]);
+  const gone = collabRows([agent("laptop/codex")], { ...codex, exec: "gemini" });
+  assert.deepEqual(gone.map((r) => [r.exec, r.hint, r.disabled]), [["codex", "在线", false], ["gemini", "登记表里没有了", false]]);
 });
 
-test("工具栏按钮上的字：关着只写“协同”，开着写执行器、模型、强度", () => {
-  assert.equal(collabLabel(null), "协同");
-  assert.equal(collabLabel(codex), "协同 codex · 自动 · 强度自动");
-  assert.equal(collabLabel({ ...codex, model: "gpt-6-luna", effort: "high" }), "协同 codex · gpt-6-luna · high");
+test("模型列表：第一项“自动”，然后是登记表的模型和说明；自己填的不在列表里也列出来", () => {
+  const a = agent("laptop/codex", { models: [{ id: "gpt-6.1-sol", notes: "复杂任务的默认" }, { id: "gpt-6.1-mini", notes: "" }] });
+  assert.deepEqual(collabModels(a, ""), [
+    { value: "", label: "自动", hint: "Claude 按难易选" },
+    { value: "gpt-6.1-sol", label: "gpt-6.1-sol", hint: "复杂任务的默认" },
+    { value: "gpt-6.1-mini", label: "gpt-6.1-mini", hint: "" },
+  ]);
+  assert.deepEqual(collabModels(a, "my-model").at(-1), { value: "my-model", label: "my-model", hint: "自己填的" });
+  assert.deepEqual(collabModels(undefined, "").map((m) => m.value), [""], "登记表里没有这个执行器：只有“自动”");
+});
+
+test("强度档位：第一档“自动”，然后是执行器支持的强度；不支持强度的没有档位，登记表变了也看得到现在选的", () => {
+  assert.deepEqual(collabEfforts(agent("laptop/codex", { efforts: ["low", "high"] }), "").map((e) => e.label), ["自动", "low", "high"]);
+  assert.deepEqual(collabEfforts(agent("laptop/cursor", { efforts: [] }), ""), []);
+  assert.deepEqual(collabEfforts(agent("laptop/codex", { efforts: ["low"] }), "max").map((e) => e.value), ["", "low", "max"]);
+});
+
+test("工具栏按钮：没指定是 null（显示“协同”）；指定了是执行器名，加上淡色的模型和强度，“自动”的不写", () => {
+  assert.equal(collabButton(null), null);
+  assert.deepEqual(collabButton(codex), { name: "codex", detail: "" });
+  assert.deepEqual(collabButton({ ...codex, model: "gpt-6-luna", effort: "high" }), { name: "codex", detail: "gpt-6-luna · high" });
+  assert.deepEqual(collabButton({ ...codex, effort: "high" }), { name: "codex", detail: "high" });
 });
 
 test("自己填的模型名和服务器的规矩一样：1 到 60 个字母、数字或 . _ : -", () => {

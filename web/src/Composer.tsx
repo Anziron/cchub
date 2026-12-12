@@ -83,21 +83,15 @@ function useCommandMenu(commands: SlashCommand[], text: string, setText: (text: 
   return { menu, onKeyDown, setClosedFor };
 }
 
-const MODES: Record<string, string> = {
-  default: "每次询问",
-  acceptEdits: "自动接受编辑",
-  plan: "方案模式",
-  auto: "自动",
-  bypassPermissions: "跳过权限",
-  dontAsk: "不询问",
-};
-
-/** 权限模式：只显示，沿用服务器上 claude 的设置。 */
-function ModeLabel({ mode }: { mode?: string }) {
-  const label = mode ? MODES[mode] ?? mode : "自动";
+/**
+ * 权限模式沿用服务器上 claude 的设置，平时不显示（左下角是「协同」，用户 12-12 定）；
+ * 只有“跳过权限”时在发送键左边提醒：所有操作都不经你批准，也不会弹审批卡片。
+ */
+function PermissionWarn({ mode }: { mode?: string }) {
+  if (mode !== "bypassPermissions") return null;
   return (
-    <span className={`mode${mode === "bypassPermissions" ? " warn" : ""}`} title="权限模式沿用服务器上 claude 的设置，需要你决定的操作会在这里弹出卡片">
-      <Icon name="shield" size={13} />{label}
+    <span className="mode warn" title="服务器上的 claude 设成了跳过权限：所有操作都不经你批准，也不会弹出审批卡片">
+      <Icon name="shield" size={13} />跳过权限
     </span>
   );
 }
@@ -373,9 +367,8 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
             }}
           />
           <div className="tools">
-            <ModeLabel mode={thread.permissionMode} />
-            <span className="grow" />
             <CollabMenu key={draftKey} store={store} draftKey={draftKey} cwd={session.cwd ?? session.thread.cwd} />
+            <span className="grow" />
             <ModelMenu
               models={store.models}
               model={newSide ? model ?? session.thread.model : thread.model}
@@ -388,6 +381,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
               onDefaults={(change) => store.setDefaults(change)}
             />
             {newSide ? null : <ContextRing session={session} />}
+            <PermissionWarn mode={thread.permissionMode} />
             {busy && !input.hasContent ? (
               <button type="button" className="send stop" aria-label="中断" title="中断（Esc）" onClick={() => store.interrupt(session)}><Icon name="stop" size={14} /></button>
             ) : busy ? (
@@ -519,9 +513,8 @@ export function Welcome({ store }: { store: Store }) {
             }}
           />
           <div className="tools">
-            <ModeLabel />
-            <span className="grow" />
             <CollabMenu store={store} draftKey={NEW_DRAFT} cwd={store.cwd} />
+            <span className="grow" />
             <ModelMenu
               models={store.models}
               model={model}

@@ -107,7 +107,7 @@ export function resetText(window?: QuotaWindow, empty = "下一轮回复后更�
  * 按钮加弹出菜单：点外面或 Esc 关闭，放上方还是下方由 useMenuFit 按剩余空间决定。
  * `children` 拿到 close，选中菜单项后自己关。
  */
-export function Dropdown({ button, label, className, menuClass, align = "right", fixed = false, children }: {
+export function Dropdown({ button, label, className, menuClass, align = "right", fixed = false, up = false, children }: {
   button: ReactNode;
   label: string;
   className?: string;
@@ -115,12 +115,14 @@ export function Dropdown({ button, label, className, menuClass, align = "right",
   align?: "left" | "right";
   /** 菜单按窗口定位，不被滚动列表裁剪（侧栏会话行用）；列表一滚动就关上，免得菜单和按钮错开。 */
   fixed?: boolean;
+  /** 按窗口定位时也优先往上弹（输入框里的按钮）。 */
+  up?: boolean;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const fit = useMenuFit(ref, open, [], fixed, align, menuRef);
+  const fit = useMenuFit(ref, open, [], fixed, align, menuRef, up);
   useEffect(() => {
     if (!open) return;
     // 捕获阶段的 pointerdown：点到哪里都收起，不怕别处拦截冒泡，也赶在标题栏、图标栏的窗口拖动之前。

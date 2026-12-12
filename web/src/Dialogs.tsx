@@ -227,7 +227,7 @@ function clipBounds(el: HTMLElement): { top: number; bottom: number } {
  * `fixed`：菜单按窗口定位（`position: fixed`），不受滚动列表裁剪，用于侧栏的会话行；
  * 此时按窗口判断上下，`align` 决定和按钮的哪一边对齐。
  */
-export function useMenuFit(anchor: RefObject<HTMLElement | null>, open: boolean, deps: unknown[], fixed = false, align: "left" | "right" = "right", menuRef?: RefObject<HTMLElement | null>): CSSProperties {
+export function useMenuFit(anchor: RefObject<HTMLElement | null>, open: boolean, deps: unknown[], fixed = false, align: "left" | "right" = "right", menuRef?: RefObject<HTMLElement | null>, up = false): CSSProperties {
   const [fit, setFit] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!open || !anchor.current) return;
@@ -240,8 +240,8 @@ export function useMenuFit(anchor: RefObject<HTMLElement | null>, open: boolean,
       // 放到 body 下的菜单不在按钮里面，由调用方传进来。
       const menu = menuRef?.current ?? anchor.current!.querySelector<HTMLElement>(".menu");
       const need = menu ? menu.scrollHeight : 0;
-      // 按窗口定位时优先往下（侧栏行菜单的自然方向）；其余优先往上（输入框上的菜单）。
-      const down = fixed ? below >= need || below > above : above < need && below > above;
+      // 按窗口定位时优先往下（侧栏行菜单的自然方向），`up` 的除外（输入框里的「协同」）；其余优先往上（输入框上的菜单）。
+      const down = fixed && !up ? below >= need || below > above : above < need && below > above;
       if (fixed) {
         const side = align === "left" ? { left: box.left, right: "auto" } : { right: innerWidth - box.right, left: "auto" };
         setFit(down
