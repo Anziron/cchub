@@ -112,7 +112,10 @@ $shots = @(
   @("agents-old", "/?view=agents&scene=agents-old&theme=light&pane=&frame=custom", "1200,700"),
   @("agents-empty", "/?view=agents&scene=agents-empty&theme=light&pane=&frame=custom", "1200,700"),
   @("agents-error", "/?view=agents&scene=agents-error&theme=light&pane=&frame=custom&click=.ag-switch", "1200,800"),
-  @("agents-broken", "/?view=agents&scene=agents-broken&theme=dark&pane=&frame=custom", "1200,800")
+  @("agents-broken", "/?view=agents&scene=agents-broken&theme=dark&pane=&frame=custom", "1200,800"),
+  # 侧边对话（PR #36）：右侧窗格里的分叉对话；旧 hubd 不说支持分叉时提示升级、输入框锁住
+  @("side-pane", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
+  @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900")
 )
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }

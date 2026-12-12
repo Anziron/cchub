@@ -512,6 +512,8 @@ export const demoHub: Hub = {
         // ?scene=devices：会话分到几台设备和服务器上，看侧栏的设备分段
         sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - i * 60, active: now - i * 60, archived: s.archived ?? false })),
         bots: demoBots(scene),
+        // `?scene=side-old`：旧 hubd 不说支持分叉，侧边对话提示升级、发不出去。
+        features: scene === "side-old" ? undefined : ["fork"],
       });
     } else if (msg.type === "attach" && msg.session.startsWith("@")) {
       demoBotAttach(msg.session, scene, emit);

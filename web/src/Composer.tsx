@@ -303,7 +303,8 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
   const [effort, chooseEffort] = useState<string | null>();
   const thread = newSide ? empty : session.thread;
   const draftKey = newSide ? `side:${session.id}` : session.id;
-  const disabled = newSide ? !session.thread.claudeSessionId : !!session.parent && !session.running && (!session.attached || session.syncing);
+  // 旧 hubd 不认分叉（`store.supports`）：新的侧边对话发不出去，免得写进主对话的记录。
+  const disabled = newSide ? !session.thread.claudeSessionId || !store.supports("fork") : !!session.parent && !session.running && (!session.attached || session.syncing);
   const input = useInput(store, draftKey, session.cwd, newSide ? sentHistory : () => threadHistory(thread));
   const { text, setText, ref } = input;
   const busy = thread.phase !== "idle" && !firstAsk(thread);

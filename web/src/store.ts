@@ -3,7 +3,7 @@ import type { SessionInfo } from "./generated/SessionInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
-import { isMainSession, sortKey } from "./sidebar.ts";
+import { sortKey } from "./sidebar.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
@@ -103,8 +103,13 @@ export interface BrowseState {
   loading: boolean;
 }
 
+/** 旧 hubd 不认 `Start` 的 `fork`，会把侧边对话写进主对话的记录（见 `features`）。 */
+const FORK_UNSUPPORTED = "服务器上的 hubd 版本较旧，不支持侧边对话（会写进主对话的记录），升级 hubd 后再用";
+
 export class Store {
   connection: ConnectionState | null = null;
+  /** hubd 在会话列表里说它支持的、旧版会悄悄忽略的功能（`Sessions.features`）；旧版不说，是空的。 */
+  features: string[] = [];
   sessions = new Map<string, Session>();
   private children = new Map<string, Set<Session>>();
   selected: string | null = null;
@@ -354,8 +359,18 @@ export class Store {
     return latest;
   }
 
+  /** 侧边对话：有主对话、且主对话还在列表里。主对话被保留期清理掉的，当普通会话显示。 */
+  isSide(session: Session): boolean {
+    return !!session.parent && this.sessions.has(session.parent);
+  }
+
   mainSessions(archived = false): Session[] {
-    return [...this.sessions.values()].filter((s) => isMainSession(s) && s.archived === archived);
+    return [...this.sessions.values()].filter((s) => !this.isSide(s) && s.archived === archived);
+  }
+
+  /** hubd 说它支持这个功能（见 `features`）。 */
+  supports(feature: string): boolean {
+    return this.features.includes(feature);
   }
 
   /** 返回 `false` 表示这条事件没有改变界面要显示的东西。 */
@@ -379,6 +394,7 @@ export class Store {
       }
       case "sessions":
         this.memAvailableMb = event.mem_available_mb;
+        this.features = event.features ?? [];
         for (const info of event.sessions) {
           const session = this.session(info);
           session.title = info.title ?? session.title;
@@ -720,9 +736,9 @@ export class Store {
     }
     this.setView("home");
     // 侧边对话不单独打开：打开它的主对话，侧边对话在右侧窗格里。
-    const parent = id && this.sessions.get(id)?.parent;
-    if (parent) {
-      id = parent;
+    const target = id ? this.sessions.get(id) : undefined;
+    if (target?.parent && this.isSide(target)) {
+      id = target.parent;
       this.openPane("side");
     }
     this.selected = id;
@@ -945,6 +961,11 @@ export class Store {
   /** 进程已回收：用记录的 ID 恢复，带上待定的模型、重发强度（`resumeChoice`）。 */
   private resume(session: Session): boolean {
     const parent = !session.thread.claudeSessionId && session.parent ? this.sessions.get(session.parent) : undefined;
+    // 还没拿到自己 Claude ID 的侧边对话，恢复时要再分叉一次：旧 hubd 不认分叉，会接到主对话的记录上。
+    if (parent && !this.supports("fork")) {
+      this.notify(FORK_UNSUPPORTED);
+      return false;
+    }
     if (session.parent && !session.thread.claudeSessionId && (session.syncing || !parent?.thread.claudeSessionId)) {
       this.notify("对话记录还没同步好，请稍后再发一次");
       return false;
@@ -1020,7 +1041,11 @@ export class Store {
   }
 
   forkSession(parent: Session, text: string, images: MessageImage[] = [], model = parent.thread.model, effort: string | null | undefined = parent.thread.effort): void {
-    if (!parent.thread.claudeSessionId || parent.archived || !isMainSession(parent)) return;
+    if (!parent.thread.claudeSessionId || parent.archived || this.isSide(parent)) return;
+    if (!this.supports("fork")) {
+      this.notify(FORK_UNSUPPORTED);
+      return;
+    }
     const existing = this.sideSession(parent.id);
     if (existing) this.sendText(existing, text, images);
     else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, parent);

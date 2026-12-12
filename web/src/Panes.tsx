@@ -229,7 +229,7 @@ function SidePane({ store, main, side }: { store: Store; main: Session; side?: S
     <aside className="pane side-dialog" aria-label="侧边对话" data-chat-session={draftKey}>
       <Resizer sizing={SIDE_PANE_SIZING} target="parent" label="调整侧边对话宽度" />
       <header>
-        <span className="help first">{side ? `从主对话分叉 · 带着到 ${time} 为止的记忆` : "侧边对话还没开始"}</span>
+        <span className="help first">{side ? `从主对话分叉 · 带着到 ${time} 为止的记忆` : store.supports("fork") ? "侧边对话还没开始" : "服务器上的 hubd 版本较旧，升级后才能用侧边对话"}</span>
         <div className="side-dialog-actions">
           {side ? <button type="button" className="btn quiet" onClick={() => setDialog("fork")}>重新分叉</button> : null}
           <button type="button" className="btn quiet" onClick={() => store.closePane()}>关闭</button>

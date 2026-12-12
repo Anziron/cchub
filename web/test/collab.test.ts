@@ -72,6 +72,7 @@ test("设置损坏时按空处理，新建及侧边草稿分别搬到对应会�
   }
   const hub = fakeHub();
   const store = new Store(hub.hub);
+  hub.emit({ type: "sessions", sessions: [], mem_available_mb: null, features: ["fork"] });
   store.setCollab("", setting);
   store.newSession("任务\n详情", "/work", "");
   const main = store.sessions.get(store.selected!)!;

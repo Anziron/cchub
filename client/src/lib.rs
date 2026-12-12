@@ -408,6 +408,7 @@ impl State {
                 sessions,
                 mem_available_mb,
                 bots,
+                features,
             } => {
                 self.subs.listed(&sessions, bots.as_deref());
                 let attach = self.watch_listed(&sessions, bots.as_deref(), on_event, on_attention);
@@ -415,6 +416,7 @@ impl State {
                     sessions,
                     mem_available_mb,
                     bots,
+                    features,
                 });
                 attach
             }
@@ -1004,6 +1006,7 @@ mod tests {
                 sessions: vec![info("s1", true), info("ended", false)],
                 mem_available_mb: None,
                 bots: None,
+                features: None,
             },
         };
         let list = Message::Text(serde_json::to_string(&list).unwrap().into());
@@ -1078,6 +1081,7 @@ mod tests {
                 sessions: Vec::new(),
                 mem_available_mb: None,
                 bots: Some(vec![bot("@demo-bot"), bot("@demo-other")]),
+                features: None,
             },
         };
         let list = Message::Text(serde_json::to_string(&list).unwrap().into());
@@ -1302,6 +1306,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next_payload().await, "second");
+    }
+
+    /// 会话列表里 `hubd` 说支持的功能原样转给界面（旧版不带就是没有）。
+    #[test]
+    fn forwards_server_features_with_the_session_list() {
+        for features in [Some(vec!["fork".to_string()]), None] {
+            let frame = Frame {
+                session: None,
+                msg: ServerMsg::Sessions {
+                    sessions: Vec::new(),
+                    mem_available_mb: None,
+                    bots: None,
+                    features: features.clone(),
+                },
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let capture = |event| tx.send(event).unwrap();
+            State::default().on_frame(frame, &capture, &|_, _| {});
+            let Ok(UiEvent::Sessions { features: got, .. }) = rx.try_recv() else {
+                panic!("没有转给界面");
+            };
+            assert_eq!(got, features);
+        }
     }
 
     /// 旧版 `hubd` 不发 `Hello`，先到的是心跳：报版本不符，不报已连接。

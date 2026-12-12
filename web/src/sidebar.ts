@@ -2,8 +2,6 @@
 import { needsYou } from "./model.ts";
 import type { Session } from "./store.ts";
 
-export const isMainSession = (session: { parent?: string | null }) => !session.parent;
-
 export function sidebarStatusSource(main: Session, side?: Session) {
   // 等你（卡片没回答、Claude 发了提醒）看 `needsYou`，和会话行、过滤菜单一致。
   if (!needsYou(main.thread) && side && needsYou(side.thread)) return { session: side, prefix: "侧边：" };

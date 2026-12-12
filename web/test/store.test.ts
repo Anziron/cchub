@@ -22,7 +22,8 @@ afterEach(() => mock.timers.reset());
 function setup(running = true, init = true) {
   const hub = fakeHub();
   const store = new Store(hub.hub);
-  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", running)], mem_available_mb: null });
+  // 现在的 hubd 在会话列表里说它支持分叉（侧边对话）。
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", running)], mem_available_mb: null, features: ["fork"] });
   if (init) hub.emit(event("s1", 0, INIT));
   const session = store.sessions.get("s1")!;
   return { store, hub, session };
@@ -341,6 +342,41 @@ test("侧边首发继承目录、模型和强度；拿到自己的 Claude ID 之
   hub.emit({ type: "status", session: side.id, running: false });
   store.sendText(side, "接着聊");
   assert.deepEqual(hub.of("start")[3], { type: "start", session: side.id, resume: "own-claude", model: undefined });
+});
+
+test("hubd 没说支持分叉（旧版会把侧边对话写进主对话的记录）：不发分叉，提示升级", () => {
+  const hub = fakeHub();
+  const store = new Store(hub.hub);
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true)], mem_available_mb: null });
+  hub.emit(event("s1", 0, INIT));
+  const session = store.sessions.get("s1")!;
+  store.forkSession(session, "侧边问题");
+  assert.equal(hub.of("start").length, 0);
+  assert.equal(store.sideSession("s1"), undefined);
+  assert.match(store.error ?? "", /hubd 版本较旧/);
+  // 还没拿到自己 Claude ID 的侧边对话，恢复时也要分叉：一样不发。
+  hub.emit({ type: "sessions", sessions: [sessionInfo("side", false, { parent: "s1" })] });
+  const side = store.sessions.get("side")!;
+  store.sendText(side, "接着问");
+  assert.equal(hub.of("start").length, 0);
+  assert.equal(store.draft("side"), "接着问", "没发出去的话放回输入框");
+  store.setDraft("side", "");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true)], mem_available_mb: null, features: ["fork"] });
+  store.forkSession(session, "现在可以了");
+  assert.equal(hub.of("start").length, 1);
+  assert.equal(hub.of("start")[0].fork, true);
+});
+
+test("主对话被清理（不在列表里）：侧边对话当普通会话显示，打开的就是它自己", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("lost", false, { parent: "gone" }), sessionInfo("kept", false, { parent: "s1" })] });
+  assert.deepEqual(store.mainSessions().map((s) => s.id).sort(), ["lost", "s1"]);
+  store.select("lost");
+  assert.equal(store.selected, "lost");
+  assert.notEqual(store.pane, "side");
+  store.select("kept");
+  assert.equal(store.selected, "s1", "主对话还在的侧边对话照旧打开主对话和侧边窗格");
+  assert.equal(store.pane, "side");
 });
 
 test("归档主会话同时关闭其所有未归档侧边，恢复时只恢复主会话", () => {

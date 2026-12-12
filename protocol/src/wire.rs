@@ -12,6 +12,13 @@ use crate::envelope::EventClass;
 /// 所有输入带 `id` 并有回执。版本不一致时双方都不再收发会话消息，界面提示升级。
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// 会话列表 `Sessions.features` 里的功能名。只登记旧版 `hubd` 会**悄悄忽略**、界面要先确认支持才能用的功能；
+/// 新增消息类型不用登记（旧版会回“无法解析消息”，界面照常提示升级）。放在列表里而不是 `Hello`：界面每次打开
+/// （含窗口重建、连接还在）都会要列表，`Hello` 只在建连时有一次。
+/// `fork`：`Start` 的 `fork` / `parent`（侧边对话）。旧版丢掉这两个字段，只拼出 `--resume <主对话>`，
+/// 侧边对话就会写进主对话的记录。
+pub const FEATURE_FORK: &str = "fork";
+
 /// 客户端连接地址里表示协议版本的查询参数名。
 pub const VERSION_QUERY: &str = "v";
 
@@ -253,6 +260,9 @@ pub enum ServerMsg {
         /// bot 对话（见 `bots.rs`）：服务器配了 bot 目录才有，没配和旧版 `hubd` 都不带。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bots: Option<Vec<BotInfo>>,
+        /// 这个 `hubd` 支持的、旧版会悄悄忽略的功能（见 `FEATURE_FORK`）；旧版不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        features: Option<Vec<String>>,
     },
     /// 回复 `Browse`。`entries` 是设备名或子目录的完整路径。
     Browse {
@@ -380,6 +390,9 @@ pub enum UiEvent {
         /// 见 `ServerMsg::Sessions`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bots: Option<Vec<BotInfo>>,
+        /// 见 `ServerMsg::Sessions`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        features: Option<Vec<String>>,
     },
     Browse {
         device: Option<String>,

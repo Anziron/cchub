@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use cchub_protocol::{
     classify, AckError, ClientMsg, EventClass, Frame, Inbound, InboundAction, ServerMsg,
-    PROTOCOL_VERSION,
+    FEATURE_FORK, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -241,6 +241,30 @@ impl Drop for Unit {
             .args(["stop", &self.0])
             .status();
     }
+}
+
+/// 会话列表说出旧版会悄悄忽略的功能，界面才敢用：侧边对话要 `fork`（旧版只拼出 `--resume <主对话>`）。
+#[tokio::test]
+async fn session_list_says_which_silent_features_hubd_supports() {
+    let temp = Temp::new("features");
+    let (mut hubd, addr) = spawn_hubd(&temp.0).await;
+    let mut socket = connect(&addr).await;
+    send(&mut socket, ClientMsg::List).await;
+    let features = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let Message::Text(text) = socket.next().await.expect("连接断开").unwrap() else {
+                continue;
+            };
+            let frame: Frame = serde_json::from_str(text.as_str()).unwrap();
+            if let ServerMsg::Sessions { features, .. } = frame.msg {
+                return features;
+            }
+        }
+    })
+    .await
+    .expect("等会话列表超时");
+    assert_eq!(features, Some(vec![FEATURE_FORK.to_string()]));
+    let _ = hubd.kill().await;
 }
 
 #[tokio::test]

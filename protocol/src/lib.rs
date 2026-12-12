@@ -26,5 +26,5 @@ pub use uplink::{Dedupe, Outbox};
 pub use wire::{
     client_version, with_version_query, AckError, ClientMsg, ConnectionState, DeviceInfo, Frame,
     Health, HostLoad, ImageData, ProcessLoad, ServerMsg, SessionInfo, SessionLoad, UiEvent,
-    PROTOCOL_VERSION,
+    FEATURE_FORK, PROTOCOL_VERSION,
 };

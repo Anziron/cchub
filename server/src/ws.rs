@@ -12,7 +12,7 @@ use axum::http::{header::ORIGIN, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cchub_protocol::{
     bot_name, client_version, is_user_message, line_images, wants_deflate, ClientMsg, DeviceInfo,
-    Frame, FrameEncoder, ServerMsg, PROTOCOL_VERSION,
+    Frame, FrameEncoder, ServerMsg, FEATURE_FORK, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -792,6 +792,8 @@ async fn list(app: Arc<App>, tx: mpsc::Sender<Frame>) {
             sessions,
             mem_available_mb: mem_available_mb(),
             bots,
+            // 旧版会悄悄忽略的功能（见 `FEATURE_FORK`）：界面看到才用。
+            features: Some(vec![FEATURE_FORK.to_string()]),
         },
     };
     let _ = tx.send(frame).await;
