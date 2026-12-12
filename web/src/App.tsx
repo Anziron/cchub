@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { AgentsMain, AgentsSide } from "./AgentsPane.tsx";
 import { BotList } from "./BotList.tsx";
 import { BotMain } from "./BotThread.tsx";
 import { CachePanel } from "./CachePanel.tsx";
@@ -104,6 +105,8 @@ const VIEWS: ViewDef[] = [
   { id: "home", label: "新会话", tab: "会话", icon: "home", side: SessionsPane, main: HomeMain, activate: (store) => store.goHome() },
   // 服务器配了 bot 才有；角标是所有 bot 里等你批准的卡片。
   { id: "bots", label: "Bot", icon: "bot", side: BotList, main: BotMain, shown: (store) => store.bots.available, badge: (store) => store.bots.openCount(), badgeHint: "张卡片等你批准" },
+  // 设备 / 智能体登记表的配置：自动指派、派活记录、各执行器的设置。
+  { id: "agents", label: "设备", tab: "设备", icon: "devices", side: AgentsSide, main: AgentsMain },
 ];
 
 const RAIL_WIDTH = 48;

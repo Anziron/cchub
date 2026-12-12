@@ -16,6 +16,7 @@ import { saved, savedCollab, savedModels, stampContextWindows, stampTaskTimes, w
 import { AUTO_EFFORT, lastCollabTag, parseOptions, splitCollab, withCollab, type CollabSetting, type OptionsState } from "./collab.ts";
 import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { BotStore } from "./botStore.ts";
+import { AgentsStore } from "./agentsStore.ts";
 import { isBotKey } from "./bots.ts";
 import type { DeviceInfo } from "./generated/DeviceInfo.ts";
 import {
@@ -189,9 +190,16 @@ export class Store {
   readonly imageFetcher: ImageFetcher;
   /** bot 对话（键 `@<bot>`），见 `botStore.ts`。 */
   readonly bots: BotStore;
+  /** 设备 / 智能体的配置页，见 `agentsStore.ts`。 */
+  readonly agents: AgentsStore;
 
   constructor(hub: Hub) {
     this.hub = hub;
+    this.agents = new AgentsStore({
+      send: (op, body) => hub.send({ type: "agents", op, body }),
+      connected: () => this.connection === "connected",
+      changed: () => this.changed(),
+    });
     this.imageFetcher = new ImageFetcher((msg) => hub.send(msg));
     registerFetcher(this.imageFetcher);
     dropLegacyImages();
@@ -257,6 +265,7 @@ export class Store {
       // 重连的可能是升级过的 hubd：之前不支持负载统计、取图片的，再试一次；断线前没等到回复的图补发。
       this.hostLoad = { ...this.hostLoad, unsupported: false };
       this.imageFetcher.reconnected();
+      this.agents.connected();
       this.refresh();
       this.requestDevices();
     } else {
@@ -264,6 +273,7 @@ export class Store {
       for (const [cwd, state] of this.collabOptions) {
         if ("loading" in state) this.collabOptions.set(cwd, { error: "连接断了，连上后请重新读取" });
       }
+      this.agents.disconnected();
     }
   }
 
@@ -486,6 +496,9 @@ export class Store {
       case "host_load":
         this.hostLoad = applyHostLoad(this.hostLoad, event.load, event.error);
         break;
+      case "agents":
+        this.agents.onEvent(event);
+        break;
       case "images":
         // 等着的缩略图自己刷新，不用重画整个界面。
         this.imageFetcher.receive(event.session, event.seq, event.images, event.error);
@@ -497,6 +510,8 @@ export class Store {
           }
           break;
         }
+        // 旧 hubd 不认识 `agents`：配置页自己提示，不弹错误。
+        if (!event.session && this.agents.onUnsupported(event.message)) break;
         // 旧 hubd 不认识顺带发的 `host_load`：不弹错误，之后不再问，会话栏照旧显示可用内存。
         if (!event.session && isUnsupported(event.message)) {
           this.hostLoad = { ...this.hostLoad, unsupported: true };

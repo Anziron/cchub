@@ -97,7 +97,22 @@ $shots = @(
   @("bots-small", "/?view=bots&theme=light&pane=", "900,460"),
   @("bots-narrow", "/?view=bots&theme=light&pane=", "600,900"),
   @("bots-narrow-list", "/?view=bots&theme=dark&pane=&click=.drawer-open", "600,900"),
-  @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700")
+  @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700"),
+  # 设备 / 智能体配置页（假数据在 web/src/demoAgents.ts）：自动指派、派活记录（展开一条、排队）、执行器详情（在线、离线未登录停用）、小窗和窄屏、旧 hubd、空登记表、保存出错、登记表读不出
+  @("agents-light", "/?view=agents&theme=light&pane=&frame=custom", "1200,800"),
+  @("agents-dark", "/?view=agents&theme=dark&pane=&frame=custom", "1200,800"),
+  @("agents-log", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-rec:nth-child(3)%20.ag-rec-head", "1200,1100"),
+  @("agents-log-dark", "/?view=agents&agent=log&theme=dark&pane=&frame=custom&click=.ag-rec:nth-child(4)%20.ag-rec-head", "1200,1000"),
+  @("agents-detail", "/?view=agents&agent=laptop/codex&theme=light&pane=&frame=custom", "1200,1100"),
+  @("agents-detail-dark", "/?view=agents&agent=laptop/codex&theme=dark&pane=&frame=custom", "1200,1100"),
+  @("agents-detail-off", "/?view=agents&agent=desktop/cursor&theme=light&pane=&frame=custom", "1200,800"),
+  @("agents-small", "/?view=agents&theme=light&pane=", "900,460"),
+  @("agents-narrow", "/?view=agents&agent=laptop/codex&theme=light&pane=", "600,900"),
+  @("agents-narrow-list", "/?view=agents&theme=dark&pane=&click=.drawer-open", "600,900"),
+  @("agents-old", "/?view=agents&scene=agents-old&theme=light&pane=&frame=custom", "1200,700"),
+  @("agents-empty", "/?view=agents&scene=agents-empty&theme=light&pane=&frame=custom", "1200,700"),
+  @("agents-error", "/?view=agents&scene=agents-error&theme=light&pane=&frame=custom&click=.ag-switch", "1200,800"),
+  @("agents-broken", "/?view=agents&scene=agents-broken&theme=dark&pane=&frame=custom", "1200,800")
 )
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }

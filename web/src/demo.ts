@@ -4,6 +4,7 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
+import { demoAgents } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -320,6 +321,12 @@ export function setupDemo(store: Store): void {
     if (!params.has("s")) store.select("approval");
     store.openPane("side");
   }
+  // `?view=agents`：打开设备 / 智能体配置页（`&agent=<key>|auto|log` 选中一项）；假数据在 demoAgents.ts。
+  if (params.get("view") === "agents") {
+    store.clickView("agents", false);
+    const agent = params.get("agent");
+    if (agent) store.agents.select(agent);
+  }
   // 「服务器」窗格的走势图：先放 10 分钟的记录，截图时不用真等。
   store.hostLoad.history = Array.from({ length: 119 }, (_, i) => {
     const load = demoHostLoad();
@@ -433,6 +440,8 @@ export const demoHub: Hub = {
         };
       }).filter((d) => d.messages);
       setTimeout(() => emit({ type: "usage", stats: JSON.stringify({ version: 2, generatedAt: Math.floor(Date.now() / 1000) - 120, tzOffset: 480, days }), error: scene === "usage-error" ? "统计命令没有安装，或运行超时" : null }), 300);
+    } else if (msg.type === "agents") {
+      demoAgents(msg.op, msg.body, scene, emit);
     } else if (msg.type === "host_load") {
       // `?scene=load-old`：旧 hubd 不认识这个请求（会话栏照旧只显示可用内存，窗格提示升级）。
       if (scene === "load-old") emit({ type: "error", session: null, message: "无法解析消息：unknown variant `host_load`, expected one of `start`, `list`" });
