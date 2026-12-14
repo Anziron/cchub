@@ -1173,6 +1173,16 @@ button.proc-row:hover { background: var(--hover); }
 .bot-status.failed { color: var(--del); }
 .bot-reply { display: flex; align-items: baseline; gap: 10px; }
 .bot-reply .reply { flex: 1; min-width: 0; margin: 0; }
+.bot-reply .bot-undo { flex: none; align-self: center; color: var(--accent); box-shadow: inset 0 0 0 1px var(--line-2); }
+.bot-user.pending .user-text { opacity: .7; }
+.bot-user.pending .bot-pending { margin: 0; }
+.bot-user-meta .link-btn { font-size: 11.5px; }
+/* bot 的输入框：一行，发送键在右边；上面一行放“太长了”“正在同步”。 */
+.bot-dock .box { flex-direction: row; align-items: flex-end; gap: 8px; padding: 7px 7px 7px 14px; }
+.bot-dock .box textarea { flex: 1; width: auto; min-width: 0; padding: 3px 0; }
+.bot-dock-note { height: 22px; margin: 0; padding: 0 4px; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 22px; white-space: nowrap; text-overflow: ellipsis; }
+.bot-dock-note.empty { height: 8px; }
+.bot-dock-note.warn { color: var(--del); }
 .bot-notice { margin: 14px 0; padding: 10px 14px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 3px 0 0 var(--line-2), 0 0 0 1px var(--line); }
 .bot-notice.warn { box-shadow: inset 3px 0 0 var(--warn), 0 0 0 1px var(--line); }
 .bot-notice.alert { box-shadow: inset 3px 0 0 var(--del), 0 0 0 1px var(--line); }

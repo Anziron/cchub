@@ -16,6 +16,11 @@
  * - `seen`：发输入时屏幕上画出的最后一行的 `n`，随输入发给 bot，“要”“第 N 条”只认你看到过的。
  * - 已读按设备记（`cchub.botRead`：bot 键 → n），未读只数 bot 发来的消息（日报、卡片、回话、提醒）。
  * - 你点的按钮：发出 → 回执（已送达）→ bot 回显成一行 user（已收下）→ 卡片状态或回话到了才算办完，期间按钮锁住。
+ * - 你打的字（输入框，第六阶段第 12 步）：`{"kind":"text",…}`，同样回执 → 回显；这句话的回话、进度，或之后的卡片状态、
+ *   设置到了算办完（“要”“静音”办成了不回话）。没送到、30 秒没处理的重发用同一个编号（bot 服务按编号只办一次）。
+ *   一条最多 16KB（UTF-8），同步中、“系统”这类 bot 服务自己的对话不发。
+ * - 快捷回复只有两处（用户 12-14 定）：「撤回」放在最近一条带撤回提示的回话上，「细说」放在“第 N 条”会落到的那份日报上
+ *   （填进输入框，不直接发）。卡片下不放：按“第 N 张”填字时，界面和 bot 服务数卡片的办法不一样（确认卡不算），会办错卡。
  */
 import type { AckResult } from "./uplink.ts";
 
@@ -25,6 +30,12 @@ export const BOT_PREFIX = "@";
 export const SYSTEM_BOT = "@_system";
 
 export const isBotKey = (key: string | null | undefined): key is string => !!key && key.startsWith(BOT_PREFIX);
+
+/**
+ * 能不能在这个对话里打字。名字以 `_` 开头的是 bot 服务自己的对话（“系统”“派活”）：只认静音、撤回这几句，
+ * 静音有铃铛，所以不给输入框（用户 12-14 定）。
+ */
+export const typable = (key: string): boolean => isBotKey(key) && !key.startsWith(`${BOT_PREFIX}_`);
 
 /** `[键, 显示的字]` 的列表：卡片的字段和按钮、条目按钮、链接。 */
 export type Pairs = [string, string][];
@@ -55,6 +66,8 @@ export interface ReportResult {
   summary?: string;
   meta: string[];
   items: ReportItem[];
+  /** `result.items` 原来有几条（含认不出的）：bot 服务认“带条目的日报”按它。 */
+  count: number;
   document?: string;
 }
 
@@ -118,6 +131,7 @@ function reportResult(v: Json): ReportResult {
     meta: strList(v.meta),
     // 认不出的条目不显示，但不挪别的条目的编号。
     items: items.flatMap((item, i) => reportItem(item, i) ?? []),
+    count: items.length,
     document: optStr(v.document),
   };
 }
@@ -410,17 +424,61 @@ export function dayLabel(at: number, now: number): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+// ---- 快捷回复（用户 12-14 定：「撤回」和「细说」，卡片下不放） ----
+
+/** bot 服务办成能撤回的事（反馈、记住）后回话里带的这句，同 bot-demo `chat_input.py` 的 `UNDO_HINT`。 */
+export const UNDO_HINT = "说“撤回”可以撤掉";
+/** bot 服务只撤一天以内的（同 bot-demo 的 `UNDO_WINDOW`）。 */
+const UNDO_FOR_MS = 24 * 3600_000;
+
+/**
+ * 放「撤回」的那条回话的 `n`：最近一条带撤回提示的回话，一天以内，而且你后来没再说过话——“撤回”撤的是最近一件，
+ * 你又说了别的（可能又办了一件、或已经撤过），旧回话上的「撤回」就不一定撤它了。没有为 null。
+ */
+export function undoOffer(lines: BotLine[], now: number): number | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.kind === "user") return null;
+    if (line.kind === "reply" && line.text.includes(UNDO_HINT)) return now - line.at < UNDO_FOR_MS ? line.n : null;
+  }
+  return null;
+}
+
+/**
+ * 放「细说」的那份日报的 `n`：你说“第 N 条细说”时 bot 服务落到的那份——`seen` 以内最新一份带条目的日报
+ * （按原来的条数，含认不出的）。旧日报上不放，不然问的会是新日报的第 N 条。没有为 null。
+ */
+export function followupReport(lines: BotLine[], seen: number): number | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.kind === "report" && line.n <= seen && line.result.count > 0) return line.n;
+  }
+  return null;
+}
+
+const FOLLOWUP_FILL = /^第 \d+ 条细说$/;
+
+/** 点「细说」后输入框里的字：空的、只有上次填的就换掉，有别的字就另起一行接在后面（不吞掉你打了一半的话）。 */
+export function fillFollowup(draft: string, no: number): string {
+  const ask = `第 ${no} 条细说`;
+  const kept = draft.trim();
+  return !kept || FOLLOWUP_FILL.test(kept) ? ask : `${draft.trimEnd()}\n${ask}`;
+}
+
 // ---- 你发给 bot 的 ----
 
-/** 你点的按钮：卡片上的（批准、拒绝）、日报条目上的（有用、没用）、静音。 */
+/** 你点的按钮：卡片上的（批准、拒绝）、日报条目上的（有用、没用）、静音；还有输入框里打的字。 */
 export type BotAction =
   | { kind: "card"; action: string; card: string; hash: string; label: string }
   | { kind: "item"; action: string; n: number; no: number; label: string }
-  | { kind: "settings"; muted: boolean };
+  | { kind: "settings"; muted: boolean }
+  | { kind: "text"; text: string };
 
 /** 发给 bot 的输入行（收件格式 v1 的 `line`）。 */
 export function inputLine(action: BotAction, seen: number): string {
   switch (action.kind) {
+    case "text":
+      return JSON.stringify({ kind: "text", text: action.text, seen });
     case "card":
       return JSON.stringify({ kind: "action", action: action.action, card: action.card, hash: action.hash, seen });
     case "item":
@@ -430,11 +488,21 @@ export function inputLine(action: BotAction, seen: number): string {
   }
 }
 
-/** 本机发出、还没办完的一次点击。只在内存里：刷新后以日志为准。 */
+/** 一条输入最多这么多字节（UTF-8），同 protocol/src/bots.rs 的 `INPUT_LINE_MAX`：超了 hubd 回执 invalid、不写。 */
+export const INPUT_LINE_MAX = 16 * 1024;
+
+const encoder = new TextEncoder();
+
+/** 这条输入 hubd 收不收（只看长度；是一行、是 JSON 对象由 `inputLine` 保证）。 */
+export const fitsInput = (line: string): boolean => encoder.encode(line).length <= INPUT_LINE_MAX;
+
+/** 本机发出、还没办完的一次点击或一句话。只在内存里：刷新后以日志为准。 */
 export interface PendingInput {
   /** 输入的 id：回执、回显的 user 行、回话的 `for` 都是它。 */
   id: string;
   action: BotAction;
+  /** 发出的输入行原文：重发时一字不差地再发（同一个编号，bot 服务按编号只办一次）。 */
+  line?: string;
   sentAt: number;
   ackAt?: number;
   /** 没写进收件的原因（回执报错、根本没发出去）。 */
@@ -465,7 +533,9 @@ export function pendingStage(p: PendingInput, lines: BotLine[], running: boolean
   const settled = lines.some((line) => line.n > echo.n && (
     (line.kind === "reply" && line.for === p.id)
     || (p.action.kind === "card" && line.kind === "card_state" && line.card === p.action.card)
-    || (p.action.kind === "settings" && line.kind === "settings")));
+    || (p.action.kind === "settings" && line.kind === "settings")
+    // 打的字办成了不一定回话：去查、追问先写进度；“要”只出卡片状态，“静音”只出设置。
+    || (p.action.kind === "text" && ((line.kind === "status" && line.for === p.id) || line.kind === "card_state" || line.kind === "settings"))));
   return settled || now - p.ackAt >= SETTLE_WAIT_MS ? "done" : "echoed";
 }
 
@@ -498,7 +568,7 @@ export function botAckReason(error: AckResult): string {
     case "invalid":
       return "bot 不认这条消息（格式不对，或服务器上没有这个 bot）";
     case "stalled":
-      return "服务器暂时写不进去，稍后再点一次";
+      return "服务器暂时写不进去，稍后再试";
     case "not_running":
       return "bot 服务没在运行";
     case "send":

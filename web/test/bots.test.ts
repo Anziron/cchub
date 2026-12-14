@@ -6,6 +6,9 @@ import {
   botOrder,
   botView,
   cardFace,
+  fillFollowup,
+  fitsInput,
+  followupReport,
   inputLine,
   insertLine,
   openCards,
@@ -13,6 +16,8 @@ import {
   pendingLocks,
   pendingStage,
   preview,
+  typable,
+  undoOffer,
   unreadCount,
   type BotLine,
   type CardLine,
@@ -168,6 +173,24 @@ test("按钮发出的输入和收件样本一字不差", () => {
   assert.equal(inputLine({ kind: "settings", muted: true }, 27), INBOX[4].line);
 });
 
+test("打的字发出的输入和收件样本一字不差", () => {
+  assert.equal(inputLine({ kind: "text", text: "要" }, 5), INBOX[0].line);
+});
+
+test("一条输入最多 16KB（按 UTF-8 字节，hubd 同样查）：汉字一个占 3 字节", () => {
+  // {"kind":"text","text":"","seen":5} 是 34 字节，剩 16350 字节给字。
+  assert.ok(fitsInput(inputLine({ kind: "text", text: "a".repeat(16350) }, 5)));
+  assert.ok(!fitsInput(inputLine({ kind: "text", text: "a".repeat(16351) }, 5)));
+  assert.ok(fitsInput(inputLine({ kind: "text", text: "字".repeat(5450) }, 5)));
+  assert.ok(!fitsInput(inputLine({ kind: "text", text: "字".repeat(5451) }, 5)));
+});
+
+test("“系统”这类 bot 服务自己的对话（名字以 _ 开头）不能打字：只认静音、撤回，铃铛就够了", () => {
+  assert.ok(!typable("@_system"));
+  assert.ok(typable("@demo-a"));
+  assert.ok(!typable("s1"), "会话不是 bot");
+});
+
 test("日报条目的编号从 1 数，按 result.items 里的位置，不跳过认不出的", () => {
   const report = parseLine(line({ n: 1, kind: "report", routine: "daily", run: "r1", title: "日报", result: { items: [{ title: "一" }, { text: "没有标题" }, { title: "三", folded: true }] } }))!;
   assert.equal(report.kind, "report");
@@ -210,4 +233,65 @@ test("bot 服务没在运行：一直等它恢复；在运行但 30 秒没回显
 test("没送到的可以再点", () => {
   assert.equal(pendingStage({ ...approve, error: "连接断了，没发出去" }, [], true, T0), "failed");
   assert.ok(!pendingLocks("failed"));
+});
+
+// ---- 快捷回复 ----
+
+test("「撤回」放在最近一条带撤回提示的回话上；你后来又说了话、过了一天就不放", () => {
+  const T = "2026-12-14T08:00:00Z";
+  const said = parseLine(line({ n: 30, at: T, kind: "user", id: "u1", text: "第 3 条没用", seen: 29 }))!;
+  const done = parseLine(line({ n: 31, at: T, kind: "reply", for: "u1", text: "记下了：第 3 条（某个项目）没用。说“撤回”可以撤掉。" }))!;
+  const later = parseLine(line({ n: 32, at: T, kind: "notice", level: "info", title: "运行完了", text: "" }))!;
+  assert.equal(undoOffer([...LINES, said, done, later], ms(T) + 60_000), 31);
+  assert.equal(undoOffer([...LINES, said, done, later], ms(T) + 23 * 3600_000), 31);
+  assert.equal(undoOffer([...LINES, said, done, later], ms(T) + 24 * 3600_000), null);
+  const again = parseLine(line({ n: 33, at: T, kind: "user", id: "u2", text: "好的", seen: 32 }))!;
+  assert.equal(undoOffer([...LINES, said, done, later, again], ms(T) + 60_000), null);
+  const second = parseLine(line({ n: 34, at: T, kind: "reply", for: "u2", text: "记住了（m3）：以后要点写英文。说“撤回”可以撤掉。" }))!;
+  assert.equal(undoOffer([...LINES, said, done, later, again, second], ms(T) + 60_000), 34);
+  assert.equal(undoOffer(LINES, ms(T)), null, "样本里没有能撤回的");
+});
+
+test("「细说」只放在“第 N 条”会落到的那份日报上：看得到的最新一份带条目的", () => {
+  assert.equal(followupReport(LINES, 28), 2);
+  assert.equal(followupReport(LINES, 1), null, "还没看到日报");
+  const empty = parseLine(line({ n: 29, kind: "report", routine: "daily", run: "r2", title: "日报", result: { items: [] } }))!;
+  assert.equal(followupReport([...LINES, empty], 29), 2, "没有条目的日报不算");
+  const newer = parseLine(line({ n: 30, kind: "report", routine: "daily", run: "r3", title: "日报", result: { items: [{ title: "一" }] } }))!;
+  assert.equal(followupReport([...LINES, empty, newer], 30), 30);
+  assert.equal(followupReport([...LINES, empty, newer], 29), 2, "没看到的不算");
+  // 条目都认不出（没有标题）的日报，bot 服务照样算它带条目：“第 1 条”落到它，旧日报上就不能放「细说」。
+  const odd = parseLine(line({ n: 31, kind: "report", routine: "daily", run: "r4", title: "日报", result: { items: [{ text: "没有标题" }] } }))!;
+  assert.equal(followupReport([...LINES, empty, newer, odd], 31), 31);
+});
+
+test("点「细说」填进输入框：空的、只有上次填的就换掉，有别的字就另起一行接在后面", () => {
+  assert.equal(fillFollowup("", 3), "第 3 条细说");
+  assert.equal(fillFollowup("  \n", 3), "第 3 条细说");
+  assert.equal(fillFollowup("第 1 条细说", 3), "第 3 条细说");
+  assert.equal(fillFollowup("重点讲怎么部署 ", 3), "重点讲怎么部署\n第 3 条细说");
+});
+
+// ---- 你打的字走到哪了 ----
+
+test("打的字：回显后等 bot 想好；这句话的进度、回话到了算办完", () => {
+  // 样本第 13 行是“帮我查一下…”，第 14 行是它的进度（正在联网查）。
+  const ask: PendingInput = { id: "5d2e8f10-3a4b-4c5d-8e9f-0a1b2c3d4e5f", action: { kind: "text", text: "帮我查一下 owner/repo 的许可证" }, sentAt: 0, ackAt: T0 };
+  assert.equal(pendingStage(ask, LINES.slice(0, 12), true, T0 + 1000), "delivered");
+  assert.equal(pendingStage(ask, LINES.slice(0, 13), true, T0 + 1000), "echoed");
+  assert.equal(pendingStage(ask, LINES.slice(0, 14), true, T0 + 1000), "done");
+  const reply = parseLine(line({ n: 14, kind: "reply", text: "第 1 条没有这么多内容", for: ask.id }))!;
+  assert.equal(pendingStage(ask, [...LINES.slice(0, 13), reply], true, T0 + 1000), "done");
+});
+
+test("打的字办成了不一定回话：批准（卡片状态）、静音（设置）到了也算办完", () => {
+  // 样本第 6 行是打字说的“要”，第 7 行是那张卡片的状态。
+  const yes: PendingInput = { id: "0b6c9a5e-1f0e-4d3a-9c2b-7d4e5f6a7b8c", action: { kind: "text", text: "要" }, sentAt: 0, ackAt: T0 };
+  assert.equal(pendingStage(yes, LINES.slice(0, 6), true, T0 + 1000), "echoed");
+  assert.equal(pendingStage(yes, LINES.slice(0, 7), true, T0 + 1000), "done");
+  const echo = parseLine(line({ n: 30, kind: "user", id: "m1", text: "静音", seen: 29 }))!;
+  const muted = parseLine(line({ n: 31, kind: "settings", muted: true }))!;
+  const mute: PendingInput = { id: "m1", action: { kind: "text", text: "静音" }, sentAt: 0, ackAt: T0 };
+  assert.equal(pendingStage(mute, [echo], true, T0 + 1000), "echoed");
+  assert.equal(pendingStage(mute, [echo, muted], true, T0 + 1000), "done");
 });

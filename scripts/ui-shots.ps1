@@ -97,6 +97,18 @@ $shots = @(
   @("bots-small", "/?view=bots&theme=light&pane=", "900,460"),
   @("bots-narrow", "/?view=bots&theme=light&pane=", "600,900"),
   @("bots-narrow-list", "/?view=bots&theme=dark&pane=&click=.drawer-open", "600,900"),
+  # 输入框（第 12 步）：打了一半的字、发出后（已送达、bot 正在想、追问的进度、回话和「撤回」、没送到和重发）、
+  # 点「细说」填进输入框、太长、小窗和窄屏；“系统”对话没有输入框（见 bots-system-dark）
+  @("bots-say-draft", "/?view=bots&theme=light&pane=&frame=custom&botdraft=%E7%AC%AC%202%20%E6%9D%A1%E7%BB%86%E8%AF%B4%EF%BC%8C%E9%87%8D%E7%82%B9%E8%AE%B2%E6%80%8E%E4%B9%88%E9%83%A8%E7%BD%B2", "1200,800"),
+  @("bots-say-sent", "/?view=bots&theme=light&pane=&botreply=none&botsay=%E7%AC%AC%202%20%E6%9D%A1%E6%B2%A1%E7%94%A8", "1200,800"),
+  @("bots-say-thinking", "/?view=bots&theme=dark&pane=&botreply=echo&botsay=%E8%BF%99%E4%B8%A4%E4%B8%AA%E9%83%BD%E5%92%8C%E6%88%91%E5%85%B3%E7%B3%BB%E4%B8%8D%E5%A4%A7", "1200,800"),
+  @("bots-say-working", "/?view=bots&theme=light&pane=&botreply=working&botsay=%E7%AC%AC%201%20%E6%9D%A1%E7%BB%86%E8%AF%B4", "1200,800"),
+  @("bots-say-done", "/?view=bots&theme=light&pane=&botsay=%E7%AC%AC%202%20%E6%9D%A1%E6%B2%A1%E7%94%A8", "1200,800"),
+  @("bots-say-fail", "/?view=bots&theme=dark&pane=&botreply=fail&botsay=%E7%AC%AC%202%20%E6%9D%A1%E6%B2%A1%E7%94%A8", "1200,800"),
+  @("bots-followup", "/?view=bots&theme=light&pane=&click=.bot-item%20.bot-text-btn", "1200,900"),
+  @("bots-say-long", "/?view=bots&theme=light&pane=&botdraft=long", "1200,800"),
+  @("bots-say-small", "/?view=bots&theme=light&pane=&botdraft=%E7%AC%AC%202%20%E6%9D%A1%E7%BB%86%E8%AF%B4", "900,460"),
+  @("bots-say-narrow", "/?view=bots&theme=light&pane=&botsay=%E7%AC%AC%202%20%E6%9D%A1%E6%B2%A1%E7%94%A8", "600,900"),
   @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700"),
   # 设备 / 智能体配置页（假数据在 web/src/demoAgents.ts）：自动指派、派活记录（展开一条、排队）、执行器详情（在线、离线未登录停用）、小窗和窄屏、旧 hubd、空登记表、保存出错、登记表读不出
   @("agents-light", "/?view=agents&theme=light&pane=&frame=custom", "1200,1000"),

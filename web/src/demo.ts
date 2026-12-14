@@ -4,6 +4,7 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
+import { botView } from "./bots.ts";
 import { demoAgents } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
@@ -312,10 +313,20 @@ if (params.get("fold") === "1") localStorage.setItem("cchub.collapsedProjects", 
 
 export function setupDemo(store: Store): void {
   // `?view=bots`：打开 bot 视图，默认选每日热门（`&bot=<键>` 选别的，`&bot=` 不选）；假 bot 在 demoBots.ts。
+  // `&botdraft=<字>` 在输入框挂载前放好草稿（`long` 是超过 16KB 的一段）；`&botsay=<字>` 对话出来后替你发一句
+  // （看发出后的样子，配 `?botreply=`）。
   if (params.get("view") === "bots") {
     const bot = params.has("bot") ? params.get("bot") : "@demo-trending";
     if (bot) store.openBot(bot);
     else store.clickView("bots", false);
+    const draft = params.get("botdraft") === "long" ? "很长的一段话，".repeat(3000) : params.get("botdraft");
+    // 不带就清空：无头 Edge 的本地存储会把上一张截图的草稿留下来。
+    if (bot) store.setDraft(bot, draft ?? "");
+    const say = params.get("botsay");
+    if (bot && say) whenPresent(".bot-column .bot-msg", () => {
+      const chat = store.bots.chats.get(bot);
+      if (chat) store.bots.say(bot, say, botView(chat.lines).seen);
+    });
   }
   if (params.get("pane") === "side") {
     if (!params.has("s")) store.select("approval");

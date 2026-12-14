@@ -1,6 +1,8 @@
-// 开发时的假 bot（demo.ts 用）：几个中性的 bot 和它们的对话，点按钮时像 bot 服务那样回显、改卡片状态。
+// 开发时的假 bot（demo.ts 用）：几个中性的 bot 和它们的对话，点按钮、打字时像 bot 服务那样回显、改卡片状态、回话。
 // `?view=bots` 打开 bot 视图（`&bot=@demo-lessons` 选别的，`&bot=` 不选）；`?scene=bots-down` bot 服务没在运行；
-// `?scene=nobots` 服务器没配 bot（看不到 bot 图标）；`?botreply=none` 点了没有下文（看“已送达，等 bot 处理…”）。
+// `?scene=nobots` 服务器没配 bot（看不到 bot 图标）；`?botreply=none` 点了没有下文（看“已送达，等 bot 处理…”），
+// `echo` 只回显（看“bot 正在想…”），`working` 追问只出进度，`fail` 回执报错（看“没送到”和重发）。
+// 打字的说法：“撤回”、“第 N 条细说”、“第 N 条没用 / 有用”，别的回一句“收到”。截图用 `?botdraft=` / `?botsay=`（demo.ts）。
 // 时间都按现在往前推，卡片的剩余时间、日期分隔线每次一样。
 import sample from "../../testdata/bots/lines.jsonl?raw";
 import type { BotInfo } from "./generated/BotInfo.ts";
@@ -19,6 +21,8 @@ function chat(lines: (Line & { ago: number })[]): string[] {
 }
 
 const LINKS = [["运行记录", "https://bots.example.com/"]];
+/** 同 bot 服务办成能撤回的事后回话里带的那句（bots.ts 的 `UNDO_HINT`）。 */
+const UNDO = "说“撤回”可以撤掉。";
 const ITEM_ACTIONS = [["useful", "有用"], ["useless", "没用"]];
 const SETTINGS = { kind: "settings", muted: false, hint: "可以说：第 3 条没用、记住……、帮我查一下……", links: LINKS };
 const digCard = (card: string, repo: string, why: string, expiresIn: number) => ({
@@ -152,10 +156,15 @@ export function demoBotAttach(key: string, scene: string | null, emit: (event: U
 
 /** 你点了按钮：回执，再像 bot 服务那样回显一句、办事（卡片状态、回话、settings）。用 queueMicrotask：无头截图的虚拟时钟跑在定时器前面。 */
 export function demoBotInput(key: string, id: string, line: string, emit: (event: UiEvent) => void): void {
+  const reply = params.get("botreply");
+  if (reply === "fail") {
+    queueMicrotask(() => emit({ type: "ack", session: key, id, error: "stalled" }));
+    return;
+  }
   queueMicrotask(() => emit({ type: "ack", session: key, id, error: null }));
   const c = CHATS[key];
-  if (!c || params.get("botreply") === "none") return;
-  const input = JSON.parse(line) as { kind: string; action?: string; card?: string; item?: { n: number; no: number }; muted?: boolean; seen?: number };
+  if (!c || reply === "none") return;
+  const input = JSON.parse(line) as { kind: string; action?: string; card?: string; item?: { n: number; no: number }; muted?: boolean; seen?: number; text?: string };
   const parsed = c.lines.map((l) => JSON.parse(l) as Line);
   const write = (o: object) => {
     const payload = JSON.stringify({ v: 1, n: c.lines.length + 1, at: iso(Date.now()), src: `demo:${c.lines.length + 1}`, ...o });
@@ -163,7 +172,31 @@ export function demoBotInput(key: string, id: string, line: string, emit: (event
     queueMicrotask(() => emit({ type: "event", session: key, class: "durable", seq: c.lines.length * 1000, payload }));
   };
   const echo = (text: string) => write({ kind: "user", id, text, seen: input.seen ?? 0, via: { login: "user@example.com", node: "laptop" } });
-  if (input.kind === "settings") {
+  /** 最新一份日报第 `no` 条的标题（“第 N 条”落到的那份）。 */
+  const itemTitle = (no: number) => {
+    const report = [...parsed].reverse().find((l) => l.kind === "report") as { result?: { items?: { title?: string }[] } } | undefined;
+    return report?.result?.items?.[no - 1]?.title ?? "";
+  };
+  if (input.kind === "text") {
+    const text = String(input.text ?? "");
+    echo(text);
+    if (reply === "echo") return;
+    const followup = /^第\s*(\d+)\s*条细说/.exec(text);
+    const feedback = /^第\s*(\d+)\s*条(没用|有用)/.exec(text);
+    if (text === "撤回") {
+      write({ kind: "reply", for: id, text: "撤回了：第 2 条（example/model-router）没用。" });
+    } else if (followup) {
+      const title = itemTitle(Number(followup[1]));
+      write({ kind: "status", for: id, state: "working", text: `正在看第 ${followup[1]} 条（${title}）…` });
+      if (reply === "working") return;
+      write({ kind: "reply", for: id, text: `**${title}**：README 里写的是……（演示：真的 bot 会读仓库说明、结合你的偏好答，约 15 秒）` });
+      write({ kind: "status", for: id, state: "done", text: "看完了 · 0.08 美元" });
+    } else if (feedback) {
+      write({ kind: "reply", for: id, text: `记下了：第 ${feedback[1]} 条（${itemTitle(Number(feedback[1]))}）${feedback[2]}。${UNDO}` });
+    } else {
+      write({ kind: "reply", for: id, text: "收到。（演示：真的 bot 按说法表办，认不出的交给模型理解；说“帮助”看能说什么）" });
+    }
+  } else if (input.kind === "settings") {
     echo(input.muted ? "静音" : "打开通知");
     write({ ...SETTINGS, muted: !!input.muted });
   } else if (input.card) {
@@ -182,6 +215,6 @@ export function demoBotInput(key: string, id: string, line: string, emit: (event
     const title = report?.result?.items?.[input.item.no - 1]?.title ?? "";
     const verdict = input.action === "useful" ? "有用" : "没用";
     echo(`第 ${input.item.no} 条（${title}）${verdict}`);
-    write({ kind: "reply", for: id, text: `记下了：第 ${input.item.no} 条（${title}）${verdict}。` });
+    write({ kind: "reply", for: id, text: `记下了：第 ${input.item.no} 条（${title}）${verdict}。${UNDO}` });
   }
 }

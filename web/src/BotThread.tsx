@@ -1,14 +1,19 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BotCard } from "./BotCard.tsx";
+import { BotComposer } from "./BotComposer.tsx";
 import type { BotChat } from "./botStore.ts";
 import {
   botView,
   clockText,
   dayLabel,
+  fillFollowup,
+  followupReport,
   pendingFor,
   pendingLocks,
   pendingStage,
   pendingText,
+  typable,
+  undoOffer,
   type BotItem,
   type NoticeLine,
   type Pairs,
@@ -46,7 +51,11 @@ function useNow(fast: boolean): number {
 /** 条目上的按钮（有用、没用）：有图标的画图标，字放在提示里。 */
 const ITEM_ICONS: Record<string, string> = { useful: "thumbUp", useless: "thumbDown" };
 
-function ItemActions({ store, chat, report, item, actions, seen, now }: { store: Store; chat: BotChat; report: ReportLine; item: ReportItem; actions: Pairs; seen: number; now: number }) {
+/**
+ * 条目上的按钮：bot 服务给的（有用、没用），和「细说」——只在“第 N 条”会落到的那份日报上有（见 `followupReport`），
+ * 点了把“第 N 条细说”填进输入框，回车才发（追问要花钱，用户 12-14 定）。
+ */
+function ItemActions({ store, chat, report, item, actions, followup, seen, now }: { store: Store; chat: BotChat; report: ReportLine; item: ReportItem; actions: Pairs; followup: boolean; seen: number; now: number }) {
   const pending = pendingFor(chat.pending, (a) => a.kind === "item" && a.n === report.n && a.no === item.no);
   const stage = pending ? pendingStage(pending, chat.lines, chat.running, now) : undefined;
   const locked = chat.syncing || (stage !== undefined && pendingLocks(stage));
@@ -69,6 +78,17 @@ function ItemActions({ store, chat, report, item, actions, seen, now }: { store:
           </button>
         );
       })}
+      {followup ? (
+        <button
+          type="button"
+          className="bot-text-btn"
+          title={`追问第 ${item.no} 条：填进输入框，回车发出`}
+          disabled={chat.syncing}
+          onClick={() => store.fillDraft(chat.key, fillFollowup(store.draft(chat.key), item.no))}
+        >
+          细说
+        </button>
+      ) : null}
       {pending && stage && stage !== "done" && !pendingLocks(stage) ? <small className={`bot-pending ${stage}`}>{pendingText(stage, pending)}</small> : null}
     </span>
   );
@@ -96,14 +116,14 @@ function Item({ item, children }: { item: ReportItem; children?: ReactNode }) {
   );
 }
 
-/** 一份日报：摘要、说明、条目（收起的放进“其余 N 条”）、全文。条目上有有用 / 没用。 */
-function Report({ store, chat, line, seen, now }: { store: Store; chat: BotChat; line: ReportLine; seen: number; now: number }) {
+/** 一份日报：摘要、说明、条目（收起的放进“其余 N 条”）、全文。条目上有有用 / 没用，最新一份上还有细说。 */
+function Report({ store, chat, line, followup, seen, now }: { store: Store; chat: BotChat; line: ReportLine; followup: boolean; seen: number; now: number }) {
   const { result } = line;
   const shown = result.items.filter((item) => !item.folded);
   const folded = result.items.filter((item) => item.folded);
   const item = (it: ReportItem) => (
     <Item key={it.no} item={it}>
-      {line.itemActions.length ? <ItemActions store={store} chat={chat} report={line} item={it} actions={line.itemActions} seen={seen} now={now} /> : null}
+      {line.itemActions.length || followup ? <ItemActions store={store} chat={chat} report={line} item={it} actions={line.itemActions} followup={followup} seen={seen} now={now} /> : null}
     </Item>
   );
   return (
@@ -128,14 +148,35 @@ function Report({ store, chat, line, seen, now }: { store: Store; chat: BotChat;
   );
 }
 
-function UserMessage({ line, status, now }: { line: UserLine; status?: StatusLine; now: number }) {
+/** 你说的话（bot 回显的）。`thinking`：你在输入框里打的，bot 收下了、还没回话（理解要 1～3 秒）。 */
+function UserMessage({ line, status, thinking, now }: { line: UserLine; status?: StatusLine; thinking: boolean; now: number }) {
   return (
     <div className="bot-user">
       <div className="user"><div className="user-text">{line.text}</div></div>
       <div className="bot-user-meta">
         {line.via.node ? <span>{line.via.node}</span> : null}
         <time dateTime={new Date(line.at).toISOString()}>{clockText(line.at, now)}</time>
-        {status ? <span className={`bot-status ${status.state}`}>{status.state === "working" ? <i className="state busy" /> : null}{status.text}</span> : null}
+        {status ? <span className={`bot-status ${status.state}`}>{status.state === "working" ? <i className="state busy" /> : null}{status.text}</span>
+          : thinking ? <span className="bot-status working"><i className="state busy" />bot 正在想…</span> : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 你刚打的、bot 还没回显的话：发送中、已送达、bot 服务停了（恢复后处理）、没送到或 30 秒没处理（能重发：同一个编号，
+ * bot 服务按编号只办一次）。回显了就换成对话里那一行。
+ */
+function PendingSay({ store, chat, pending, now }: { store: Store; chat: BotChat; pending: PendingInput; now: number }) {
+  const stage = pendingStage(pending, chat.lines, chat.running, now);
+  if (pending.action.kind !== "text" || stage === "echoed" || stage === "done") return null;
+  const retry = stage === "failed" || stage === "stuck";
+  return (
+    <div className="bot-user pending">
+      <div className="user"><div className="user-text">{pending.action.text}</div></div>
+      <div className="bot-user-meta">
+        <span className={`bot-pending ${stage}`}>{stage === "stuck" ? "30 秒了 bot 还没处理" : pendingText(stage, pending)}</span>
+        {retry ? <button type="button" className="link-btn" onClick={() => store.bots.retry(chat.key, pending.id)}>重发</button> : null}
       </div>
     </div>
   );
@@ -150,18 +191,30 @@ function Notice({ line, now }: { line: NoticeLine; now: number }) {
   );
 }
 
-function ItemView({ store, chat, item, seen, now }: { store: Store; chat: BotChat; item: BotItem; seen: number; now: number }) {
+/** 快捷回复落在哪：放「细说」的日报、放「撤回」的回话（都是 `n`，没有为 null）。 */
+interface Quick {
+  followup: number | null;
+  undo: number | null;
+}
+
+function ItemView({ store, chat, item, quick, seen, now }: { store: Store; chat: BotChat; item: BotItem; quick: Quick; seen: number; now: number }) {
   switch (item.kind) {
     case "report":
-      return <Report store={store} chat={chat} line={item.line} seen={seen} now={now} />;
+      return <Report store={store} chat={chat} line={item.line} followup={item.line.n === quick.followup} seen={seen} now={now} />;
     case "card":
       return <BotCard store={store} chat={chat} card={item.line} state={item.state} seen={seen} now={now} />;
-    case "user":
-      return <UserMessage line={item.line} status={item.status} now={now} />;
+    case "user": {
+      const id = item.line.id;
+      const pending = chat.pending.find((p) => p.id === id && p.action.kind === "text");
+      return <UserMessage line={item.line} status={item.status} thinking={!!pending && pendingStage(pending, chat.lines, chat.running, now) === "echoed"} now={now} />;
+    }
     case "reply":
       return (
         <div className="bot-msg bot-reply">
           <Markdown text={item.line.text} />
+          {item.line.n === quick.undo ? (
+            <button type="button" className="bot-text-btn bot-undo" title="撤掉刚才记下的（发一句“撤回”）" disabled={chat.syncing} onClick={() => store.bots.say(chat.key, "撤回", seen)}>撤回</button>
+          ) : null}
           <time dateTime={new Date(item.line.at).toISOString()}>{clockText(item.line.at, now)}</time>
         </div>
       );
@@ -190,6 +243,11 @@ function BotThread({ store, chat }: { store: Store; chat: BotChat }) {
   const [shown, setShown] = useState(VISIBLE_ITEMS);
   const hidden = Math.max(0, view.items.length - shown);
   const items = hidden ? view.items.slice(hidden) : view.items;
+  // 快捷回复：你打的字还没回话时不放「撤回」（撤的可能就是那一句办的事）。
+  const saying = chat.pending.some((p) => p.action.kind === "text" && pendingStage(p, chat.lines, chat.running, now) !== "done");
+  const quick: Quick = typable(chat.key)
+    ? { followup: followupReport(chat.lines, view.seen), undo: saying ? null : undoOffer(chat.lines, now) }
+    : { followup: null, undo: null };
 
   // 打开着、窗口看得见就算看过了；新消息到了也一样。
   const last = chat.lines[chat.lines.length - 1]?.n ?? 0;
@@ -200,6 +258,13 @@ function BotThread({ store, chat }: { store: Store; chat: BotChat }) {
     return () => document.removeEventListener("visibilitychange", read);
   }, [store, chat.key, last]);
 
+  // 你发了话：回到底部看它。
+  const lastSaid = chat.pending.filter((p) => p.action.kind === "text").at(-1)?.id;
+  useLayoutEffect(() => {
+    if (!lastSaid) return;
+    pinned.current = true;
+    setAway(false);
+  }, [lastSaid]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
@@ -271,10 +336,11 @@ function BotThread({ store, chat }: { store: Store; chat: BotChat }) {
             return (
               <Fragment key={item.line.n}>
                 {divider}
-                <ItemView store={store} chat={chat} item={item} seen={view.seen} now={now} />
+                <ItemView store={store} chat={chat} item={item} quick={quick} seen={view.seen} now={now} />
               </Fragment>
             );
           })}
+          {chat.pending.map((p) => <PendingSay key={p.id} store={store} chat={chat} pending={p} now={now} />)}
         </div>
       </section>
       {away ? (
@@ -330,7 +396,7 @@ export function BotMain({ store }: { store: Store }) {
         <div className="notice on"><Icon name="alert" /><span>与服务器的连接已断开，显示的是本机存的。正在重连…</span></div>
       ) : null}
       {chat && !chat.running ? (
-        <div className="notice on"><Icon name="alert" /><span>bot 服务没在运行：你点的会先收下，恢复后处理。</span></div>
+        <div className="notice on"><Icon name="alert" /><span>bot 服务没在运行：你点的、说的会先收下，恢复后处理。</span></div>
       ) : null}
       {store.error ? (
         <div className="notice on"><Icon name="alert" /><span>{store.error}</span><button onClick={() => store.dismissError()}>知道了</button></div>
@@ -338,7 +404,10 @@ export function BotMain({ store }: { store: Store }) {
       <div className="body">
         <div className="chat">
           {chat ? (
-            <BotThread key={chat.key} store={store} chat={chat} />
+            <>
+              <BotThread key={chat.key} store={store} chat={chat} />
+              {view && typable(chat.key) ? <BotComposer key={chat.key} store={store} chat={chat} seen={view.seen} hint={view.hint} /> : null}
+            </>
           ) : (
             <div className="bot-none">
               <Icon name="bot" size={28} />

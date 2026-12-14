@@ -5,7 +5,7 @@
  */
 import type { BotInfo } from "./generated/BotInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
-import { botAckReason, botOrder, inputLine, insertLine, isBotKey, openCards, parseLine, pendingStage, unreadCount, type BotAction, type BotLine, type PendingInput } from "./bots.ts";
+import { botAckReason, botOrder, fitsInput, inputLine, insertLine, isBotKey, openCards, parseLine, pendingStage, typable, unreadCount, type BotAction, type BotLine, type PendingInput } from "./bots.ts";
 import { saved } from "./storage.ts";
 import type { AckResult } from "./uplink.ts";
 
@@ -149,15 +149,47 @@ export class BotStore {
   act(key: string, action: BotAction, seen: number): void {
     const chat = this.chats.get(key);
     if (!chat) return;
-    const id = crypto.randomUUID();
-    const pending: PendingInput = { id, action, sentAt: Date.now() };
+    const line = inputLine(action, seen);
+    const pending: PendingInput = { id: crypto.randomUUID(), action, line, sentAt: Date.now() };
     chat.pending = [...chat.pending.filter((p) => !sameTarget(p.action, action)), pending];
-    this.host.input(key, inputLine(action, seen), (error) => {
+    this.transmit(chat, pending, line);
+  }
+
+  /**
+   * 输入框里打的字（去掉首尾空白）。空的、太长的（hubd 不收）、同步中的（显示的可能是旧的，`seen` 不准）、
+   * bot 服务自己的对话（见 `typable`）不发，返回 `false`。每句各等各的，不顶替前一句。
+   */
+  say(key: string, text: string, seen: number): boolean {
+    const chat = this.chats.get(key);
+    const said = text.trim();
+    if (!chat || !said || chat.syncing || !typable(key)) return false;
+    const action: BotAction = { kind: "text", text: said };
+    const line = inputLine(action, seen);
+    if (!fitsInput(line)) return false;
+    const pending: PendingInput = { id: crypto.randomUUID(), action, line, sentAt: Date.now() };
+    chat.pending = [...chat.pending, pending];
+    this.transmit(chat, pending, line);
+    return true;
+  }
+
+  /** 重发没送到、太久没处理的那句：同一个编号、同一行（bot 服务和 hubd 都按编号只办一次）。 */
+  retry(key: string, id: string): void {
+    const chat = this.chats.get(key);
+    const old = chat?.pending.find((p) => p.id === id);
+    if (!chat || !old?.line) return;
+    const pending: PendingInput = { id, action: old.action, line: old.line, sentAt: Date.now() };
+    chat.pending = chat.pending.map((p) => (p === old ? pending : p));
+    this.transmit(chat, pending, old.line);
+  }
+
+  /** 发出去（只走 `store.ts` 的 `input()`），回执到了记下结果。 */
+  private transmit(chat: BotChat, pending: PendingInput, line: string): void {
+    this.host.input(chat.key, line, (error) => {
       if (error) pending.error = botAckReason(error);
       else pending.ackAt = Date.now();
       chat.pending = [...chat.pending];
       this.host.changed();
-    }, id);
+    }, pending.id);
     this.host.changed();
   }
 

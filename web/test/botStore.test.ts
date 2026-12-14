@@ -99,6 +99,61 @@ test("条目和静音的按钮：输入格式同收件样本", () => {
   ]);
 });
 
+test("打字：发出去掉首尾空白、带 seen 的输入；回执、回显、回话依次到了，等的那条跟着走、最后去掉", () => {
+  const { store, hub } = setup();
+  replay(hub);
+  const chat = store.bots.chats.get("@demo-a")!;
+  assert.equal(store.bots.say("@demo-a", "  第 1 条没用\n", 28), true);
+  const [input] = botInputs(hub);
+  assert.deepEqual(input.body, { kind: "text", text: "第 1 条没用", seen: 28 });
+  assert.equal(chat.pending[0].id, input.id);
+  assert.equal(pendingStage(chat.pending[0], chat.lines, true, Date.now()), "sending");
+  hub.ack(input);
+  assert.equal(pendingStage(chat.pending[0], chat.lines, true, Date.now()), "delivered");
+  hub.emit(event("@demo-a", 3000, line({ n: 29, kind: "user", id: input.id, text: "第 1 条没用", seen: 28, via: { login: "", node: "" } })));
+  assert.equal(pendingStage(chat.pending[0], chat.lines, true, Date.now()), "echoed");
+  hub.emit(event("@demo-a", 3100, line({ n: 30, kind: "reply", for: input.id, text: "记下了：第 1 条没用。说“撤回”可以撤掉。" })));
+  assert.deepEqual(chat.pending, []);
+});
+
+test("连着说两句：各等各的，不互相顶替", () => {
+  const { store, hub } = setup();
+  replay(hub);
+  store.bots.say("@demo-a", "第 1 条没用", 28);
+  store.bots.say("@demo-a", "第 2 条有用", 28);
+  assert.equal(botInputs(hub).length, 2);
+  assert.deepEqual(store.bots.chats.get("@demo-a")!.pending.map((p) => p.id), botInputs(hub).map((m) => m.id));
+});
+
+test("空的、太长的、同步中的不发；“系统”对话不能打字", () => {
+  const { store, hub } = setup([...BOTS, { id: "@_system", title: "系统", updated: 10, running: true }]);
+  replay(hub);
+  assert.equal(store.bots.say("@demo-a", " \n ", 28), false);
+  assert.equal(store.bots.say("@demo-a", "字".repeat(6000), 28), false);
+  hub.emit({ type: "attached", session: "@demo-b", live: 1000 });
+  assert.equal(store.bots.say("@demo-b", "要", 0), false, "同步中显示的可能是旧的");
+  assert.equal(store.bots.say("@_system", "撤回", 0), false);
+  assert.deepEqual(botInputs(hub), []);
+});
+
+test("没送到的可以重发：同一个编号、一字不差（bot 服务按编号只办一次）", () => {
+  const { store, hub } = setup();
+  replay(hub);
+  const chat = store.bots.chats.get("@demo-a")!;
+  store.bots.say("@demo-a", "第 1 条没用", 28);
+  const [first] = botInputs(hub);
+  hub.ack(first, "stalled");
+  assert.equal(pendingStage(chat.pending[0], chat.lines, true, Date.now()), "failed");
+  store.bots.retry("@demo-a", first.id);
+  const [, second] = botInputs(hub);
+  assert.equal(second.id, first.id);
+  assert.equal(second.line, first.line);
+  assert.equal(chat.pending.length, 1);
+  assert.equal(pendingStage(chat.pending[0], chat.lines, true, Date.now()), "sending");
+  hub.ack(second);
+  assert.equal(pendingStage(chat.pending[0], chat.lines, true, Date.now()), "delivered");
+});
+
 test("打开 bot 切到 bot 视图；选会话回到会话视图；后退回到那个 bot", () => {
   const { store } = setup();
   store.select("@demo-a");

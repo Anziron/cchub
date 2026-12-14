@@ -706,6 +706,13 @@ export class Store {
     saved.drafts.set(this.drafts);
   }
 
+  /** 输入框外面往草稿里填字（bot 对话的「细说」）：输入框按 `draftRev` 重读。 */
+  fillDraft(key: string, text: string): void {
+    this.setDraft(key, text);
+    this.draftRev++;
+    this.changed();
+  }
+
   commandsFor(session?: Session): SlashCommand[] {
     return withResume(session?.commands ?? this.commands);
   }
