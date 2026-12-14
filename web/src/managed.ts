@@ -250,6 +250,9 @@ export function undoState(c: Change, changes: Change[], agents: AgentInfo[] | nu
   // 探测定的暂停（登录失效、找不到、中枢暂停）撤了，下一趟探测还会再停：只有连续失败的能撤（同 pauseView 的“马上恢复”）。
   if (m[2] === "pause" && c.new && (c.new as Partial<Pause>).kind !== "failures") return null;
   if (changes.some((x) => x.undo === c.id)) return "undone";
+  // 同一项后来又改过（`changes` 新的在前），哪怕又改回同一个值，也只有最新那条能撤。
+  const at = changes.indexOf(c);
+  if (at > 0 && changes.slice(0, at).some((x) => x.path === c.path)) return "changed";
   const a = agents.find((x) => x.key === m[1]);
   if (!a) return "changed";
   const field = m[2]!;

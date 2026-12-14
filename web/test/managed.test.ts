@@ -162,6 +162,10 @@ test("托管记录能不能撤销：只有托管做的、有编号的；撤过�
   assert.equal(undoState(change({ path: "agents", by: "managed" }), [], [a]), null);
   assert.equal(undoState(modelChange, [], []), "changed", "执行器没了");
   assert.equal(undoState(modelChange, [], null), null, "登记表还没读到：先不说能不能撤");
+  const back = change({ id: "c7", old: "gpt-6.3-astra", new: "gpt-6.2-sol" });
+  const again = change({ id: "c8", old: "gpt-6.2-sol", new: "gpt-6.3-astra" });
+  assert.equal(undoState(modelChange, [again, back, modelChange], [a]), "changed", "同一项后来又改过（哪怕又改回同一个值）：只有最新那条能撤");
+  assert.equal(undoState(again, [again, back, modelChange], [a]), "ok");
   const locked = change({ path: "agents.laptop/codex.locked", old: [], new: ["model"] });
   assert.equal(undoState(locked, [], [agent({ locked: ["model"] })]), "ok", "列表、对象按内容比");
   const models = change({ path: "agents.laptop/codex.models", new: [{ id: "x", desc: "官方说明", efforts: ["low"], default_effort: "low" }, { id: "y" }] });
