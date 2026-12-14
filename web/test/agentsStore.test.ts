@@ -23,11 +23,11 @@ async function setup() {
 
 const requests = (hub: ReturnType<typeof fakeHub>) => hub.of("agents").map((m) => `${m.op} ${m.body}`.trim());
 
-test("refresh 问 list、log、queue 各一次；在读的不重复问", async () => {
+test("refresh 问 list、log、queue、changes 各一次；在读的不重复问", async () => {
   const { hub, agents } = await setup();
   agents.refresh();
   agents.refresh();
-  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "log", "queue"]);
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "log", "queue", "changes"]);
   assert.ok(agents.list.loading);
   hub.emit(reply("list", list()), reply("log", JSON.stringify({ version: 1, records: [{ id: "a", agent: "laptop/codex", at: "t" }] })), reply("queue", JSON.stringify({ version: 1, items: [] })));
   assert.ok(!agents.list.loading && agents.list.error === null);
@@ -81,38 +81,94 @@ test("几个 set 一个个发：回复靠顺序对上路径", async () => {
   assert.equal(agents.list.data!.agents[0]!.enabled, false);
 });
 
-test("对话里的指定：按回复里的 session 对应；出错时这个 op 在等的请求都报错", async () => {
+const participants = (session: string, collab: object, ps: object[] = []) => JSON.stringify({ version: 1, session, collab, participants: ps });
+const codexOnly = { mode: "only", agent: "codex", model: "", effort: "" };
+
+test("参与者和限制：按回复里的 session 对应；出错时这个 op 在等的请求都报错", async () => {
   const { hub, agents } = await setup();
   agents.loadSession("s1");
   agents.loadSession("s2");
-  assert.equal(requests(hub).at(-1), `session-get ${JSON.stringify({ session: "s2" })}`);
-  hub.emit(reply("session-get", JSON.stringify({ version: 1, session: "s2", value: { exec: "codex", model: "", effort: "high", fast: false } })));
-  assert.equal(agents.sessionChoice("s2").value!.effort, "high");
-  assert.ok(agents.sessionChoice("s2").loaded && !agents.sessionChoice("s2").loading);
-  assert.ok(agents.sessionChoice("s1").loading, "s1 还在等");
-  hub.emit(reply("session-get", null, "cc-agents: 读不出"));
-  assert.equal(agents.sessionChoice("s1").error, "cc-agents: 读不出");
-  assert.equal(agents.sessionChoice("s2").error, null, "已经回来的不受影响");
-  agents.setSession("s1", { exec: "codex", model: "", effort: "", fast: true });
-  assert.ok(agents.sessionChoice("s1").saving);
-  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: { exec: "codex", model: "", effort: "", fast: true } })));
-  assert.deepEqual([agents.sessionChoice("s1").saving, agents.sessionChoice("s1").value!.fast, agents.sessionChoice("s1").error], [false, true, null]);
-  agents.setSession("s1", null);
-  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: null })));
-  assert.equal(agents.sessionChoice("s1").value, null);
+  assert.equal(requests(hub).at(-1), `participants ${JSON.stringify({ session: "s2" })}`);
+  hub.emit(reply("participants", participants("s2", { mode: "only", agent: "codex" }, [{ agent: "laptop/codex", at: "2026-12-14T07:00:00Z" }])));
+  const s2 = agents.sessionState("s2");
+  assert.deepEqual([s2.collab, s2.participants.length, s2.loaded, s2.loading], [codexOnly, 1, true, false]);
+  assert.ok(agents.sessionState("s1").loading, "s1 还在等");
+  hub.emit(reply("participants", null, "cc-agents: 不认识的操作：participants"));
+  assert.equal(agents.sessionState("s1").error, "cc-agents: 不认识的操作：participants");
+  assert.equal(agents.sessionState("s2").error, null, "已经回来的不受影响");
 });
 
-test("改对话里的指定：马上显示新的（下拉框不跳回去），保存失败时退回原来的并说原因", async () => {
+test("改限制：马上显示新的；保存中读回来的参与者不盖掉正在存的限制；失败退回原来的并说原因", async () => {
   const { hub, agents } = await setup();
-  const codex = { exec: "codex", model: "", effort: "", fast: false };
-  agents.setSession("s1", codex);
-  assert.deepEqual(agents.sessionChoice("s1").value, codex);
-  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: codex })));
-  agents.setSession("s1", { ...codex, effort: "high" });
-  assert.equal(agents.sessionChoice("s1").value!.effort, "high");
-  hub.emit(reply("session-set", null, "cc-agents: 强度不对：'high'"));
-  assert.deepEqual(agents.sessionChoice("s1").value, codex);
-  assert.equal(agents.sessionChoice("s1").error, "cc-agents: 强度不对：'high'");
+  agents.setSession("s1", codexOnly as never);
+  assert.equal(requests(hub).at(-1), `session-set ${JSON.stringify({ session: "s1", value: { mode: "only", agent: "codex" } })}`);
+  assert.deepEqual(agents.sessionState("s1").collab, codexOnly);
+  agents.loadSession("s1");
+  hub.emit(reply("participants", participants("s1", { mode: "auto" })));
+  assert.deepEqual(agents.sessionState("s1").collab, codexOnly, "保存中不被读回来的旧值盖掉");
+  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: { exec: "codex", model: "", effort: "", fast: false }, collab: { mode: "only", agent: "codex" } })));
+  assert.deepEqual([agents.sessionState("s1").saving, agents.sessionState("s1").error], [false, null]);
+  agents.setSession("s1", { mode: "none" });
+  assert.deepEqual(agents.sessionState("s1").collab, { mode: "none" });
+  hub.emit(reply("session-set", null, "cc-agents: 写不进去"));
+  assert.deepEqual(agents.sessionState("s1").collab, codexOnly);
+  assert.equal(agents.sessionState("s1").error, "cc-agents: 写不进去");
+});
+
+test("连续改两次限制：第一次的回复不提前结束保存、不闪回；第二次失败时退回服务器上已经存下的第一次", async () => {
+  const { hub, agents } = await setup();
+  agents.setSession("s1", codexOnly as never);
+  agents.setSession("s1", { mode: "none" });
+  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: null, collab: { mode: "only", agent: "codex" } })));
+  assert.deepEqual([agents.sessionState("s1").collab, agents.sessionState("s1").saving], [{ mode: "none" }, true], "第二次还在存：仍显示刚选的");
+  agents.loadSession("s1");
+  hub.emit(reply("participants", participants("s1", { mode: "only", agent: "codex" })));
+  assert.deepEqual(agents.sessionState("s1").collab, { mode: "none" }, "保存中读回来的不盖掉");
+  hub.emit(reply("session-set", null, "cc-agents: 写不进去"));
+  assert.deepEqual(agents.sessionState("s1").collab, codexOnly, "退回服务器上存下的那次");
+  assert.deepEqual([agents.sessionState("s1").saving, agents.sessionState("s1").error], [false, "cc-agents: 写不进去"]);
+});
+
+test("撤销、交回托管和改配置排成一队一个个发；成功用回复替换登记表、重读托管记录；失败就近报错", async () => {
+  const { hub, agents } = await setup();
+  agents.refresh();
+  hub.emit(reply("list", list()), reply("log", JSON.stringify({ version: 1, records: [] })), reply("queue", JSON.stringify({ version: 1, items: [] })), reply("changes", JSON.stringify({ version: 1, changes: [] })));
+  const changesReads = () => hub.of("agents").filter((m) => m.op === "changes").length;
+  agents.undo("c1");
+  agents.unlock("laptop/codex", "model");
+  agents.set("agents.laptop/codex.notes", "说明");
+  assert.equal(requests(hub).at(-1), `undo ${JSON.stringify({ id: "c1" })}`);
+  assert.ok(agents.saveState("undo:c1").saving && agents.saveState("unlock:laptop/codex.model").saving);
+  hub.emit(reply("undo", list({}, [agent({ model: "gpt-6.2-sol" })])));
+  assert.equal(agents.list.data!.agents[0]!.model, "gpt-6.2-sol");
+  assert.deepEqual(agents.saveState("undo:c1"), { saving: false, error: null });
+  assert.equal(changesReads(), 2, "撤销成功后重读托管记录");
+  assert.ok(requests(hub).includes(`unlock ${JSON.stringify({ agent: "laptop/codex", field: "model" })}`), "接着发下一个");
+  hub.emit(reply("unlock", null, "cc-agents: 没有这一项：laptop/codex"));
+  assert.equal(agents.saveState("unlock:laptop/codex.model").error, "cc-agents: 没有这一项：laptop/codex");
+  assert.equal(agents.list.data!.agents[0]!.model, "gpt-6.2-sol", "失败不动登记表");
+  hub.emit(reply("set", list({}, [agent({ notes: "说明" })])));
+  assert.equal(agents.saveState("agents.laptop/codex.notes").saving, false);
+  hub.emit(reply("changes", JSON.stringify({ version: 1, changes: [{ id: "c1", at: "2026-12-14T07:00:00Z", path: "agents.laptop/codex.model", old: "a", new: "b", by: "managed" }] })));
+  assert.equal(changesReads(), 3, "托管记录在读时又改了：回来后再读一次");
+  assert.equal(agents.changes.data!.length, 1);
+});
+
+test("讨论原话：按编号读，回复按 id 对应；出错时在等的都报错；再读时保留上一次的", async () => {
+  const { hub, agents } = await setup();
+  agents.loadTalk("t-1");
+  agents.loadTalk("t-1");
+  agents.loadTalk("t-2");
+  assert.deepEqual(hub.of("agents").filter((m) => m.op === "talk").map((m) => JSON.parse(m.body).id), ["t-1", "t-2"]);
+  const talk = (id: string) => JSON.stringify({ version: 1, id, session: "s1", rounds: [{ round: 1, question: "分文件还是 SQLite？", agents: ["laptop/codex"], answers: [] }] });
+  hub.emit(reply("talk", talk("t-2")));
+  assert.equal(agents.talk("t-2").data!.rounds[0]!.question, "分文件还是 SQLite？");
+  assert.ok(agents.talk("t-1").loading);
+  hub.emit(reply("talk", null, "cc-agents: 没有讨论 t-1"));
+  assert.deepEqual([agents.talk("t-1").loading, agents.talk("t-1").error], [false, "cc-agents: 没有讨论 t-1"]);
+  assert.equal(agents.talk("t-2").error, null);
+  agents.loadTalk("t-2");
+  assert.ok(agents.talk("t-2").loading && agents.talk("t-2").data, "再读时保留上一次的");
 });
 
 test("ensureList：还没有登记表时读一次；有了、正在读的不再问；refreshList 只重读登记表", async () => {
@@ -141,7 +197,7 @@ test("旧 hubd：不弹全局错误，标成版本较旧，之后不再问；重
   agents.setOpen(true);
   hub.emit({ type: "connection", state: "disconnected" }, { type: "connection", state: "connected" });
   assert.ok(!agents.unsupported);
-  assert.equal(hub.of("agents").length, sent + 3, "重连后配置页开着，重新读");
+  assert.equal(hub.of("agents").length, sent + 4, "重连后配置页开着，重新读");
 });
 
 test("别的 hubd 报错照旧弹出", async () => {
@@ -155,16 +211,18 @@ test("断线：在等的请求都标错误；连上后配置页开着才重新�
   agents.refresh();
   agents.set("settings.auto", true);
   agents.loadSession("s1");
+  agents.loadTalk("t-1");
   hub.emit({ type: "connection", state: "disconnected" });
   assert.deepEqual([agents.list.loading, agents.list.error], [false, "连接已断开"]);
   assert.equal(agents.saveState("settings.auto").error, "连接已断开");
-  assert.equal(agents.sessionChoice("s1").error, "连接已断开");
+  assert.equal(agents.sessionState("s1").error, "连接已断开");
+  assert.deepEqual([agents.talk("t-1").loading, agents.talk("t-1").error], [false, "连接已断开"]);
   const sent = hub.of("agents").length;
   hub.emit({ type: "connection", state: "connected" });
   assert.equal(hub.of("agents").length, sent, "配置页没开不读");
   agents.setOpen(true);
   hub.emit({ type: "connection", state: "disconnected" }, { type: "connection", state: "connected" });
-  assert.equal(hub.of("agents").length, sent + 3);
+  assert.equal(hub.of("agents").length, sent + 4);
 });
 
 test("发送失败：这个请求标错误，不弹全局错误", async () => {

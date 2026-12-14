@@ -1,5 +1,6 @@
 // 「设备」配置页共用的小零件：开关、保存提示、标签、分组卡片、设置行、派活状态图标、数字卡片、档位按钮、设备颜色。
-// 总览和左栏在 AgentsPane.tsx，执行器详情在 AgentDetail.tsx，派活记录在 AgentsLog.tsx。
+// 总览和左栏在 AgentsPane.tsx，执行器详情在 AgentDetail.tsx，派活记录在 AgentsLog.tsx，托管在 AgentsManaged.tsx，讨论原话在 AgentsTalk.tsx；
+// 派活状态图标「协同」面板的参与者也用。
 import type { ReactNode } from "react";
 import type { StatTile, Tone } from "./agents.ts";
 import { deviceColorMap } from "./deviceColors.ts";
@@ -84,7 +85,7 @@ export function Tiles({ tiles }: { tiles: StatTile[] }) {
   );
 }
 
-/** 档位按钮（默认强度）：样式和「协同」面板的强度一样（`.seg`）。 */
+/** 档位按钮（默认强度，`.seg`）。 */
 export function Seg({ value, options, label, disabled, onChange }: { value: string; options: { value: string; label: string }[]; label: string; disabled?: boolean; onChange: (value: string) => void }) {
   return (
     <div className="seg" role="radiogroup" aria-label={label}>

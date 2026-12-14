@@ -1,15 +1,16 @@
-// 「设备」配置页的派活记录：按天分组的记录行（状态图标、标题、审查结果、细节、时间，点开看结论）、排队的活、按状态筛选。
-// 派活记录页、执行器详情的“最近的派活”、总览的“进行中和排队”共用。
+// 「设备」配置页的派活记录：按天分组的记录行（状态图标、标题、审查结果、细节、时间，点开看结论；讨论点开看各家原话）、
+// 排队的活、按状态筛选。派活记录页、执行器详情的“最近的派活”、总览的“进行中和排队”共用。
 import { useState } from "react";
 import {
   clockText, costText, dayGroups, defaultChoice, durationText, expiryText, filterRecords, modeText, originText, recordFilters, reviewText, reviewTone,
   statusText, statusTone, taskTitle, whenText, type LogRecord, type QueueItem, type RecordFilter,
 } from "./agents.ts";
 import { Section, StatusIcon, Tag } from "./AgentsParts.tsx";
+import { TalkBody } from "./AgentsTalk.tsx";
 import { Markdown } from "./Markdown.tsx";
 import type { Store } from "./store.ts";
 
-function RecordRow({ r, open, onToggle, showAgent, fullTime }: { r: LogRecord; open: boolean; onToggle: () => void; showAgent: boolean; fullTime: boolean }) {
+function RecordRow({ store, r, open, onToggle, showAgent, fullTime }: { store: Store; r: LogRecord; open: boolean; onToggle: () => void; showAgent: boolean; fullTime: boolean }) {
   const review = reviewText(r.review);
   const meta = [showAgent ? r.agent : "", r.task_type || modeText(r.mode), durationText(r.duration_s), costText(r.cost_usd), originText(r.origin)].filter(Boolean);
   return (
@@ -25,12 +26,12 @@ function RecordRow({ r, open, onToggle, showAgent, fullTime }: { r: LogRecord; o
         </span>
         <time className="ag-rec-time" dateTime={r.at}>{fullTime ? whenText(r.at) : clockText(r.at) || whenText(r.at)}</time>
       </button>
-      {open ? <RecordBody r={r} /> : null}
+      {open ? <RecordBody store={store} r={r} /> : null}
     </li>
   );
 }
 
-function RecordBody({ r }: { r: LogRecord }) {
+function RecordBody({ store, r }: { store: Store; r: LogRecord }) {
   const facts: [string, string][] = [
     ["执行器", r.agent],
     ["模型", defaultChoice(r.model ?? "")],
@@ -41,6 +42,7 @@ function RecordBody({ r }: { r: LogRecord }) {
     ["项目", r.project ?? ""],
     ["来源", originText(r.origin)],
     ["开始", whenText(r.at)],
+    ["讨论", r.talk ?? ""],
     ["编号", r.id],
   ];
   return (
@@ -49,14 +51,18 @@ function RecordBody({ r }: { r: LogRecord }) {
         {facts.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>
       {r.review_note ? <p className={`ag-review-note ${reviewTone(r.review)}`}><b>{reviewText(r.review) || "审查说明"}</b>{r.review_note}</p> : null}
-      <h4>结论</h4>
-      {r.summary ? <Markdown text={r.summary} /> : <p className="ag-none">没有结论（{r.status === "started" ? "还在进行中" : "没有记录"}）。</p>}
+      {r.talk ? <TalkBody store={store} record={{ ...r, talk: r.talk }} /> : (
+        <>
+          <h4>结论</h4>
+          {r.summary ? <Markdown text={r.summary} /> : <p className="ag-none">没有结论（{r.status === "started" ? "还在进行中" : "没有记录"}）。</p>}
+        </>
+      )}
     </div>
   );
 }
 
 /** 派活记录：按天分组（今天、昨天、月-日），新的在前；一次只展开一条。 */
-export function RecordList({ records, showAgent = true }: { records: LogRecord[]; showAgent?: boolean }) {
+export function RecordList({ store, records, showAgent = true }: { store: Store; records: LogRecord[]; showAgent?: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   return (
     <div className="ag-days">
@@ -64,7 +70,7 @@ export function RecordList({ records, showAgent = true }: { records: LogRecord[]
         <div key={g.label} className="ag-day">
           <div className="ag-day-label">{g.label}</div>
           <ul className="ag-recs">
-            {g.records.map((r) => <RecordRow key={r.id} r={r} showAgent={showAgent} fullTime={g.label === "时间不明"} open={open === r.id} onToggle={() => setOpen(open === r.id ? null : r.id)} />)}
+            {g.records.map((r) => <RecordRow key={r.id} store={store} r={r} showAgent={showAgent} fullTime={g.label === "时间不明"} open={open === r.id} onToggle={() => setOpen(open === r.id ? null : r.id)} />)}
           </ul>
         </div>
       ))}
@@ -128,7 +134,7 @@ export function LogView({ store }: { store: Store }) {
             ))}
           </div>
         ) : null}
-        {shown.length ? <RecordList records={shown} /> : <p className="ag-none">{log.data ? (records.length ? "没有这类记录。" : "还没有派过活。") : log.loading ? "正在读取…" : ""}</p>}
+        {shown.length ? <RecordList store={store} records={shown} /> : <p className="ag-none">{log.data ? (records.length ? "没有这类记录。" : "还没有派过活。") : log.loading ? "正在读取…" : ""}</p>}
       </Section>
     </>
   );

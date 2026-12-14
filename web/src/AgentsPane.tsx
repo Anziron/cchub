@@ -1,16 +1,19 @@
-// 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel）：左栏是总览、派活记录和按设备分组的执行器；
-// 主区域默认是总览（自动指派、派活规矩、各设备、进行中和排队），点执行器看详情（AgentDetail.tsx），记录在 AgentsLog.tsx。
+// 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管）：左栏是总览、派活记录、托管记录和按设备分组的执行器；
+// 主区域默认是总览（自动指派、派活规矩、各设备、进行中和排队），点执行器看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，
+// 托管记录在 AgentsManaged.tsx。
 import { useEffect, useState } from "react";
 import {
-  agentFlags, DAILY_CAP_MAX, defaultsText, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
-  type AgentInfo, type DeviceGroup,
+  agentFlags, DAILY_CAP_MAX, defaultsText, deviceCards, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
+  type AgentInfo, type DeviceCard as DeviceCardData,
 } from "./agents.ts";
 import { AgentView } from "./AgentDetail.tsx";
 import { LogView, QueueList, RecordList } from "./AgentsLog.tsx";
+import { ChangesView } from "./AgentsManaged.tsx";
 import { SaveNote, Section, Switch, useColors } from "./AgentsParts.tsx";
 import type { Load } from "./agentsStore.ts";
 import { deviceColorVars } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
+import { probeText } from "./managed.ts";
 import type { Store } from "./store.ts";
 
 /** 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。 */
@@ -66,10 +69,14 @@ export function AgentsSide({ store }: { store: Store }) {
           {running ? <span className="ag-pill busy" title={`${running} 个活在进行`}>{running} 进行</span> : null}
           {queued ? <span className="ag-pill wait" title={`${queued} 个活在排队`}>{queued} 排队</span> : null}
         </button>
+        <button type="button" className={`row ag-nav${sel === "changes" ? " current" : ""}`} onClick={() => a.select("changes")}>
+          <Icon name="shield" size={15} />
+          <span className="name">托管记录</span>
+        </button>
         {groups.map((g) => (
           <div key={g.device} className="ag-group">
             <div className="dev-rule" style={deviceColorVars(colors.get(g.device) ?? 0)} role="separator" aria-label={g.device}>
-              <span>{g.device}{g.online === false ? <small>离线</small> : null}</span>
+              <span>{deviceName(g.device)}{g.online === false ? <small>离线</small> : null}</span>
             </div>
             {g.agents.map((agent) => <AgentRow key={agent.key} store={store} agent={agent} current={sel === agent.key} />)}
           </div>
@@ -120,15 +127,18 @@ function Rule({ icon, title, text, tone }: { icon: string; title: string; text: 
   );
 }
 
-/** 总览里的一台设备：名字（设备颜色）、在线状态，下面是它的执行器，点了看详情。 */
-function DeviceCard({ store, group, color }: { store: Store; group: DeviceGroup; color: number }) {
+/** 总览里的一台设备：名字（设备颜色）、在线状态、上次探测，下面是它的执行器，点了看详情。 */
+function DeviceCard({ store, group, color }: { store: Store; group: DeviceCardData; color: number }) {
   const online = onlineView(group.online);
+  const probe = group.info ? probeText(group.info) : null;
   return (
     <div className="ag-device" style={deviceColorVars(color)}>
       <div className="ag-device-head">
-        <span className="ag-dev"><Icon name="devices" size={13} />{group.device}</span>
+        <span className="ag-dev"><Icon name="devices" size={13} />{deviceName(group.device)}</span>
         <span className={`ag-device-state${online.dot ? ` ${online.dot}` : ""}`}><i className={`dot ${online.dot}`} />{online.text === "不知道" ? "状态不知道" : online.text}</span>
       </div>
+      {probe ? <div className={`ag-device-probe tone-${probe.tone}`} title={probe.text}>{probe.text}</div> : null}
+      {!group.agents.length ? <p className="ag-device-none">没发现执行器</p> : null}
       {group.agents.map((agent) => {
         const flags = agentFlags(agent);
         return (
@@ -151,7 +161,7 @@ function OverviewView({ store }: { store: Store }) {
   const data = a.list.data!;
   const { settings } = data;
   const autoPath = settingPath("auto");
-  const groups = groupByDevice(data.agents);
+  const groups = deviceCards(data.agents, data.devices);
   const colors = useColors(store, groups.map((g) => g.device));
   const running = (a.log.data ?? []).filter((r) => r.status === "started");
   const queue = a.queue.data ?? [];
@@ -171,21 +181,23 @@ function OverviewView({ store }: { store: Store }) {
         </div>
         <SaveNote store={store} path={autoPath} />
         <div className="ag-auto-usage">
-          <div className="ag-usage-line"><span>今天自动派了</span><b>{data.used_today}</b><span>/ {settings.daily_cap} 次</span></div>
+          <div className="ag-usage-line"><span>今天按上限自动派了</span><b>{data.used_today}</b><span>/ {settings.daily_cap} 次</span></div>
           <span className={`ag-meter${ratio >= 1 ? " full" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={settings.daily_cap} aria-valuenow={data.used_today} aria-label="今天自动派的次数"><i style={{ width: `${Math.round(ratio * 100)}%` }} /></span>
         </div>
         <div className="ag-auto-cap">
-          <div className="ag-setting-text"><b>每天上限</b><small>按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}；只算自动派的</small></div>
+          <div className="ag-setting-text"><b>每天上限</b><small>只管读不到额度的（如 Cursor）；按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}</small></div>
           <CapField key={settings.daily_cap} store={store} cap={settings.daily_cap} />
         </div>
       </section>
 
       <Section title="开着时怎么派">
         <ul className="ag-rules">
-          <Rule icon="search" title="只读调查" text={`自动派，算进每天上限，超了出审批卡片${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
+          <Rule icon="search" title="只读调查" text={`自动派。看额度：任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
+          <Rule icon="agents" title="讨论" text="Claude 一次最多问 3 个，算只读；对方只看得到发过去的文字，碰不到项目" />
           <Rule icon="edit" title="改代码" text="每次出审批卡片，你批准了才派" />
+          <Rule icon="alert" title="按量计费（API key）、暂停中" text="按量计费的出审批卡片；暂停中的不派，恢复后接着派" />
           <Rule icon="ban" title="碰钱、账号、对外发消息" text="一律不派" tone="bad" />
-          <Rule icon="agents" title="你点名或「协同」指定的" text="照常派，不受这个开关影响" />
+          <Rule icon="pin" title="你点名或「协同」只用某一个" text="照常派，不受这个开关影响；「协同」选了“不找”的对话，没点名的都不派" />
         </ul>
       </Section>
 
@@ -202,7 +214,7 @@ function OverviewView({ store }: { store: Store }) {
       {running.length || queue.length ? (
         <Section title="进行中和排队" plain aside={<button type="button" className="link-btn" onClick={() => a.select("log")}>全部记录</button>}>
           {queue.length ? <div className="ag-card ag-card-list"><QueueList items={queue} /></div> : null}
-          {running.length ? <RecordList records={running} /> : null}
+          {running.length ? <RecordList store={store} records={running} /> : null}
         </Section>
       ) : null}
     </>
@@ -242,7 +254,7 @@ export function AgentsMain({ store }: { store: Store }) {
       <header className="top">
         <button className="icon drawer-open" aria-label="设备列表" onClick={() => store.openDrawer()}><Icon name="back" /></button>
         <div className="crumb ag-crumb">
-          {agent ? <><span className="proj">{agent.device}</span><span className="sep">/</span><b>{agent.exec}</b></> : <b>{sel === "log" ? "派活记录" : "总览"}</b>}
+          {agent ? <><span className="proj">{deviceName(agent.device)}</span><span className="sep">/</span><b>{agent.exec}</b></> : <b>{sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览"}</b>}
         </div>
         <div className="top-right">
           <button type="button" className="icon" aria-label="重新读取" title="重新读取" disabled={a.unsupported || a.list.loading} onClick={() => a.refresh()}>
@@ -262,7 +274,7 @@ export function AgentsMain({ store }: { store: Store }) {
                   {a.list.error ? (
                     <div className="ag-warn" role="alert"><Icon name="alert" size={15} /><span>重新读取失败，显示的是上一次的内容：{a.list.error}</span><button type="button" onClick={() => a.refresh()}>重新读取</button></div>
                   ) : null}
-                  {sel === "log" ? <LogView store={store} /> : agent ? <AgentView store={store} agent={agent} /> : <OverviewView store={store} />}
+                  {sel === "log" ? <LogView store={store} /> : sel === "changes" ? <ChangesView store={store} /> : agent ? <AgentView store={store} agent={agent} /> : <OverviewView store={store} />}
                 </>
               )}
             </div>

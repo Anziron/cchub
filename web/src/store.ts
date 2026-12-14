@@ -13,7 +13,7 @@ import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import type { SessionChoice } from "./agents.ts";
+import { COLLAB_AUTO, type Collab, type Participant } from "./agents.ts";
 import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { BotStore } from "./botStore.ts";
 import { AgentsStore } from "./agentsStore.ts";
@@ -150,8 +150,8 @@ export class Store {
   taskOutput: { path: string; text: string | null; error: string | null } | null = null;
   /** 整体用量（使用情况窗格），打开窗格或点刷新时向服务器要一次。 */
   usage: { stats: UsageStats | null; error: string | null; loading: boolean } = { stats: null, error: null, loading: false };
-  /** 新会话页、还没开始的侧边对话里「协同」选的（还没有会话 ID），开会话时存到服务器，见 `collab.ts`。 */
-  private collabDrafts = new Map<string, SessionChoice>();
+  /** 新会话页、还没开始的侧边对话里「协同」选的限制（还没有会话 ID），开会话时存到服务器，见 `collab.ts`。 */
+  private collabDrafts = new Map<string, Collab>();
   /** 服务器负载（会话栏底部和「服务器」窗格）：随会话列表刷新，窗格开着时每 5 秒要一次。 */
   hostLoad: HostLoadState = emptyHostLoad();
   /** 设置里的「本机缓存」面板：位置和占用、正在做的操作、上一次的错误。 */
@@ -755,6 +755,16 @@ export class Store {
     this.changed();
   }
 
+  /** 打开「设备」页（「协同」面板里点参与者、“去设备页管理”）：选中那个智能体，不带就是总览。 */
+  openAgents(sel?: string): void {
+    this.setView("agents");
+    this.agents.selected = sel ?? "auto";
+    this.showSettings = false;
+    this.showDrawer = false;
+    this.sideFloatOpen = false;
+    this.changed();
+  }
+
   private setView(id: string): void {
     if (this.view === id) return;
     this.view = id;
@@ -998,27 +1008,31 @@ export class Store {
   }
 
   /**
-   * 「协同」里的指定（见 `collab.ts`）。`key` 是会话 ID，或草稿的键（新会话页 `NEW_DRAFT`、侧边对话 `side:<主对话>`）：
-   * 会话的存服务器、草稿的记在窗口里。
+   * 「协同」的限制（见 `collab.ts`）。`key` 是会话 ID，或草稿的键（新会话页 `NEW_DRAFT`、侧边对话 `side:<主对话>`）：
+   * 会话的存服务器、草稿的记在窗口里（自动不记）。
    */
-  collabChoice(key: string): SessionChoice | null {
-    return isDraftKey(key) ? this.collabDrafts.get(key) ?? null : this.agents.sessionChoice(key).value;
+  collab(key: string): Collab {
+    return isDraftKey(key) ? this.collabDrafts.get(key) ?? COLLAB_AUTO : this.agents.sessionState(key).collab;
   }
 
-  setCollab(key: string, value: SessionChoice | null): void {
+  /** 这个对话里参与过的智能体；草稿还没有。 */
+  participants(key: string): Participant[] {
+    return isDraftKey(key) ? [] : this.agents.sessionState(key).participants;
+  }
+
+  setCollab(key: string, collab: Collab): void {
     if (!isDraftKey(key)) {
-      this.agents.setSession(key, value);
+      this.agents.setSession(key, collab);
       return;
     }
-    if (value) this.collabDrafts.set(key, value);
-    else this.collabDrafts.delete(key);
+    if (collab.mode === "auto") this.collabDrafts.delete(key);
+    else this.collabDrafts.set(key, collab);
     this.changed();
   }
 
-  /** 面板第一次看某个对话时去服务器读它的指定；读到过、正在读的不再问。 */
-  loadCollab(id: string): void {
-    const state = this.agents.sessionChoice(id);
-    if (!isDraftKey(id) && !state.loaded && !state.loading) this.agents.loadSession(id);
+  /** 读这个对话的参与者和限制（打开对话、Claude 跑了 `cc-exec`、一轮结束时由按钮调用，见 `collab.ts` 的 `execTick`）。草稿不读。 */
+  refreshCollab(key: string): void {
+    if (!isDraftKey(key)) this.agents.loadSession(key);
   }
 
   newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
@@ -1039,12 +1053,13 @@ export class Store {
   private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
     const now = Date.now();
     const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
-    // 草稿里「协同」选的先存到新会话的 ID 上再启动：服务器上第一轮就用得上。
+    // 草稿里「协同」选的限制先存到新会话的 ID 上再启动：服务器上第一轮就用得上（自动的不用存）。
+    // 没连上时发不出去：草稿留着，重连后再开还在。
     const draftKey = parent ? `side:${parent.id}` : NEW_DRAFT;
-    const choice = this.collabDrafts.get(draftKey);
-    if (choice) {
+    const collab = this.collabDrafts.get(draftKey);
+    if (collab && this.connection === "connected") {
       this.collabDrafts.delete(draftKey);
-      this.agents.setSession(id, choice);
+      if (collab.mode !== "auto") this.agents.setSession(id, collab);
     }
     const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
     const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });

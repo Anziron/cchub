@@ -1,34 +1,45 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { agoText, COLLAB_AUTO, deviceName, OLD_HUBD, taskTitle, type Collab, type Participant } from "./agents.ts";
+import { StatusIcon } from "./AgentsParts.tsx";
+import { collabButton, collabIcon, collabLabel, collabMode, execTick, kindRows, personStatus, type KindRow } from "./collab.ts";
 import { Dropdown } from "./Common.tsx";
-import { OLD_HUBD, type AgentInfo, type SessionChoice } from "./agents.ts";
-import { collabButton, collabEfforts, collabModels, collabRows, deviceAgents, projectDevice, validModelName, type CollabRow } from "./collab.ts";
 import { Icon } from "./Icon.tsx";
+import type { Thread } from "./model.ts";
 import type { Store } from "./store.ts";
 
 interface Props {
   store: Store;
-  /** 会话 ID；新会话页是 `NEW_DRAFT`，还没开始的侧边对话是 `side:<主对话>`（见 `store.collabChoice`）。 */
+  /** 会话 ID；新会话页是 `NEW_DRAFT`，还没开始的侧边对话是 `side:<主对话>`（见 `store.collab`）。 */
   draftKey: string;
-  cwd?: string;
+  /** 会话的对话内容：Claude 跑了 `cc-exec`、一轮结束时重读参与者（`execTick`）。草稿没有。 */
+  thread?: Thread;
 }
 
+/** 面板里最多列几个参与者，多的去设备页看。 */
+const PEOPLE_MAX = 6;
+
 /**
- * 输入框左下角的「协同」：这个对话派活用哪个执行器、模型、强度（规矩见 `collab.ts` 开头）。
- * 没指定是灰色的“协同”；指定了是强调色的执行器名，后面淡色写模型和强度（窄了只留名字）。
+ * 输入框左下角的「协同」（规矩见 `collab.ts` 开头；用户 12-12 晚定的样子）：按钮显示这个对话里参与过的智能体，
+ * 没人参与是灰色“协同”；图标跟着限制（自动、只用某一个、不找）。面板列参与者、设限制，底部去「设备」页。
  */
-export function CollabMenu(props: Props) {
-  const { store, draftKey } = props;
-  // 按钮上要显示服务器上的指定：打开对话时读一次。
-  useEffect(() => { store.loadCollab(draftKey); }, [store, draftKey]);
-  const button = collabButton(store.collabChoice(draftKey));
-  const label = button ? `协同：这个对话派活用 ${button.name}${button.detail ? `（${button.detail}）` : ""}` : "协同：指定这个对话派活用哪个执行器";
+export function CollabMenu({ store, draftKey, thread }: Props) {
+  const tick = thread ? execTick(thread) : "";
+  const connected = store.connection === "connected";
+  // 打开对话、连上服务器、Claude 跑了 cc-exec、一轮结束：重读参与者和限制。
+  useEffect(() => {
+    if (connected) store.refreshCollab(draftKey);
+  }, [store, draftKey, tick, connected]);
+  const collab = store.collab(draftKey);
+  const people = store.participants(draftKey);
+  const button = collabButton(people);
   return (
-    <Dropdown label={label} fixed up align="left" className={`collab-trigger${button ? " on" : ""}`} menuClass="collab-panel"
+    <Dropdown label={collabLabel(collab, people)} fixed up align="left" className={`collab-trigger${button ? " on" : ""} mode-${collab.mode}`} menuClass="collab-panel"
       button={<>
-        <Icon name="agents" size={14} />
-        {button ? <><b>{button.name}</b>{button.detail ? <em>{button.detail}</em> : null}</> : <span>协同</span>}
+        <Icon name={collabIcon(collab)} size={14} />
+        {button ? <b>{button.text}</b> : <span>协同</span>}
+        {button?.running ? <i className="collab-live" aria-hidden="true" /> : null}
       </>}>
-      {() => <CollabPanel {...props} />}
+      {(close) => <CollabPanel store={store} draftKey={draftKey} close={close} />}
     </Dropdown>
   );
 }
@@ -38,72 +49,81 @@ function Head() {
   return (
     <div className="collab-head">
       <b>协同</b>
-      <small>这个对话要派出去的活，交给设备上的哪个执行器</small>
+      <small>谁参与了这个对话，Claude 能找谁</small>
     </div>
   );
 }
 
-/** 面板里的提示（读取中、出错、没有可选的）。 */
+/** 面板里的提示（读取中、出错、旧 hubd）。 */
 function Note({ bad, action, children }: { bad?: boolean; action?: ReactNode; children: ReactNode }) {
   return <p className={`collab-note${bad ? " bad" : ""}`}><span>{children}</span>{action}</p>;
 }
 
-function CollabPanel({ store, draftKey, cwd }: Props) {
+function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: string; close: () => void }) {
   const agents = store.agents;
-  useEffect(() => { agents.ensureList(); }, [agents]);
-  const device = projectDevice(cwd);
-  if (!cwd) return <><Head /><Note>先选择工作区，再指定执行器。</Note></>;
-  if (agents.unsupported) return <><Head /><Note bad>{OLD_HUBD}</Note></>;
-  if (!device) return <><Head /><Note>这个对话的项目在服务器上。执行器只在项目所在的设备上干活，这里没有可选的。</Note></>;
-  const list = agents.list;
-  const reload = <button type="button" className="link-btn" onClick={() => agents.refreshList()}>重新读取</button>;
-  if (!list.data) return <><Head />{list.error ? <Note bad action={reload}>{list.error}</Note> : <Note>正在读取…</Note>}</>;
-  return <CollabForm store={store} draftKey={draftKey} device={device} options={deviceAgents(list.data.agents, device)} reload={reload} />;
-}
-
-function CollabForm({ store, draftKey, device, options, reload }: { store: Store; draftKey: string; device: string; options: AgentInfo[]; reload: ReactNode }) {
-  const choice = store.collabChoice(draftKey);
-  const saving = store.agents.sessionChoice(draftKey);
   const [picking, setPicking] = useState(false);
-  const current = choice ? options.find((a) => a.exec === choice.exec) : undefined;
-  const set = (value: SessionChoice | null) => store.setCollab(draftKey, value);
-  const update = (patch: Partial<SessionChoice>) => { if (choice) set({ ...choice, ...patch }); };
-  if (picking && choice) {
-    return <ModelPicker agent={current} value={choice.model} onBack={() => setPicking(false)} onPick={(model) => { update({ model }); setPicking(false); }} />;
+  useEffect(() => { agents.ensureList(); }, [agents]);
+  if (agents.unsupported) return <><Head /><Note bad>{OLD_HUBD}</Note></>;
+  const collab = store.collab(draftKey);
+  const state = agents.sessionState(draftKey);
+  const set = (value: Collab) => store.setCollab(draftKey, value);
+  if (picking) {
+    return <OnlyPicker store={store} collab={collab} onBack={() => setPicking(false)} onPick={(kind) => { set({ mode: "only", agent: kind, model: "", effort: "" }); setPicking(false); }} />;
   }
-  const efforts = choice ? collabEfforts(current, choice.effort) : [];
+  const reload = <button type="button" className="link-btn" onClick={() => store.refreshCollab(draftKey)}>重新读取</button>;
+  const people = store.participants(draftKey);
+  const draft = !draftKey || draftKey.startsWith("side:");
   return (
     <>
       <Head />
-      <Choice checked={!choice} label="不指定" hint="Claude 按规矩自己决定" onPick={() => set(null)} />
-      <div className="menu-title">{device} 上的执行器</div>
-      {collabRows(options, choice).map((row) => (
-        <Choice key={row.exec} checked={row.exec === choice?.exec} label={row.exec} hint={<RowHint row={row} />} disabled={row.disabled}
-          onPick={() => set({ exec: row.exec, model: "", effort: "", fast: false })} />
-      ))}
-      {!options.length ? <Note action={reload}>{device} 上还没有登记执行器，在服务器上运行 cc-exec detect 后会自动登记。</Note> : null}
-      {choice ? (
-        <div className="collab-tune">
-          <button type="button" className="collab-field" onClick={() => setPicking(true)}>
-            <span>模型</span>
-            <b>{choice.model || "自动"}</b>
-            <Icon name="chev" size={12} />
-          </button>
-          {efforts.length ? (
-            <div className="collab-field">
-              <span>强度</span>
-              <div className="seg" role="radiogroup" aria-label="强度">
-                {efforts.map((e) => (
-                  <button type="button" key={e.value} role="radio" aria-checked={e.value === choice.effort} className={e.value === choice.effort ? "on" : undefined} onClick={() => update({ effort: e.value })}>{e.label}</button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {saving.error ? <Note bad>保存失败：{saving.error}</Note> : null}
-      <p className="menu-foot collab-foot"><Icon name="server" size={11} />{saving.saving ? "正在保存…" : "存在服务器上，换台设备打开这个对话也一样"}</p>
+      <div className="menu-title">这个对话里</div>
+      {people.length ? (
+        <ul className="collab-people">
+          {people.slice(0, PEOPLE_MAX).map((p) => <Person key={p.agent} p={p} onOpen={() => { close(); store.openAgents(p.agent); }} />)}
+          {people.length > PEOPLE_MAX ? <li className="collab-more">还有 {people.length - PEOPLE_MAX} 个，在「设备」页看</li> : null}
+        </ul>
+      ) : (
+        <p className="collab-empty">{state.loading && !state.loaded ? "正在读取…" : "还没有智能体参与。Claude 派活或讨论后会列在这里。"}</p>
+      )}
+      {state.error ? <Note bad action={draft ? undefined : reload}>{state.error}</Note> : null}
+      <div className="menu-sep" />
+      <Choice checked={collab.mode === "auto"} label="自动" hint="Claude 自己挑" onPick={() => set(COLLAB_AUTO)} />
+      <button type="button" role="menuitemradio" aria-checked={collab.mode === "only"} className={`mi collab-choice collab-only${collab.mode === "only" ? " on" : ""}`} onClick={() => setPicking(true)}>
+        <i className="radio" aria-hidden="true" />
+        <span className="mi-label">{collab.mode === "only" ? collabMode(collab) : "只用…"}</span>
+        <Icon name="chev" size={12} className="collab-chev" />
+      </button>
+      <Choice checked={collab.mode === "none"} label="不找" hint="这个对话不找别的智能体" onPick={() => set({ mode: "none" })} />
+      <p className="menu-foot collab-foot"><Icon name="server" size={11} />{state.saving ? "正在保存…" : draft ? "开始对话时存到服务器" : "存在服务器上，换台设备打开这个对话也一样"}</p>
+      <div className="menu-sep" />
+      <button type="button" className="mi collab-manage" onClick={() => { close(); store.openAgents(); }}>
+        <Icon name="devices" size={14} className="mi-icon" />
+        <span className="mi-label">去「设备」页管理</span>
+        <Icon name="chev" size={12} className="collab-chev" />
+      </button>
     </>
+  );
+}
+
+/** 参与者一行：状态图标、名字和设备、类型 · 状态、多久以前，第二行是任务标题。点了去设备页看这个智能体。 */
+function Person({ p, onOpen }: { p: Participant; onOpen: () => void }) {
+  const status = personStatus(p);
+  const title = taskTitle({ task: p.task, id: p.task_type || p.agent });
+  return (
+    <li>
+      <button type="button" className="collab-person" title={`${p.agent} · ${p.task_type || "派活"} · ${status.text}${p.count > 1 ? ` · 共 ${p.count} 次` : ""}`} onClick={onOpen}>
+        <StatusIcon status={status.icon} />
+        <span className="collab-person-main">
+          <span className="collab-person-line">
+            <b>{p.exec}</b>
+            <small>{deviceName(p.device)}</small>
+            <span className={`tone-${status.tone}`}>{[p.task_type, status.text].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="collab-person-task">{title}</span>
+        </span>
+        <time dateTime={p.updated}>{agoText(p.updated)}</time>
+      </button>
+    </li>
   );
 }
 
@@ -118,45 +138,30 @@ function Choice({ checked, label, hint, disabled, onPick }: { checked: boolean; 
   );
 }
 
-/** 执行器那一行右边：在线、离线是带颜色的小点，其余是原因。 */
-function RowHint({ row }: { row: CollabRow }) {
-  const dot = row.online === true ? "online" : row.online === false ? "offline" : "";
-  if (!row.hint) return null;
-  return <>{dot && !row.disabled ? <i className={`dot ${dot}`} /> : null}{row.hint}</>;
-}
-
-/** 点“模型”进来的列表：自动、登记表里的模型（带说明）、自己填。 */
-function ModelPicker({ agent, value, onBack, onPick }: { agent?: AgentInfo; value: string; onBack: () => void; onPick: (model: string) => void }) {
-  const [typing, setTyping] = useState(false);
+/** “只用…”点进来：按种类列（名字下面一行是在哪几台、在线、额度或不能选的原因），选了就存、回到面板。 */
+function OnlyPicker({ store, collab, onBack, onPick }: { store: Store; collab: Collab; onBack: () => void; onPick: (kind: string) => void }) {
+  const list = store.agents.list;
+  const rows = list.data ? kindRows(list.data.agents, collab) : [];
+  const reload = <button type="button" className="link-btn" onClick={() => store.agents.refreshList()}>重新读取</button>;
+  const legacy = collab.mode === "only" ? [collab.model, collab.effort].filter(Boolean).join(" · ") : "";
   return (
     <>
-      <button type="button" className="menu-back" onClick={onBack}><Icon name="back" size={13} />模型</button>
-      {collabModels(agent, value).map((o) => (
-        <button type="button" key={o.value} role="menuitemradio" aria-checked={o.value === value} onClick={() => onPick(o.value)}>
-          <span><b>{o.label}</b>{o.hint ? <small>{o.hint}</small> : null}</span>
-          {o.value === value ? <Icon name="check" size={14} /> : <i className="check-space" />}
+      <button type="button" className="menu-back" onClick={onBack}><Icon name="back" size={13} />只用哪一个</button>
+      {!list.data ? (list.error ? <Note bad action={reload}>{list.error}</Note> : <Note>正在读取…</Note>) : null}
+      {rows.map((r) => (
+        <button type="button" key={r.kind} role="menuitemradio" aria-checked={r.checked} className={`mi collab-choice collab-kind${r.checked ? " on" : ""}`} disabled={r.disabled && !r.checked} onClick={() => { if (!r.checked) onPick(r.kind); }}>
+          <i className="radio" aria-hidden="true" />
+          <span className="collab-kind-text"><b>{r.kind}</b><small><RowHint row={r} /></small></span>
         </button>
       ))}
-      <div className="menu-sep" />
-      {typing ? <CustomModel value={value} onSave={onPick} /> : (
-        <button type="button" className="collab-custom" onClick={() => setTyping(true)}><span><b>自己填…</b><small>登记表里没有的模型名</small></span><Icon name="edit" size={13} /></button>
-      )}
+      {list.data && !rows.length ? <Note>登记表里还没有智能体，去「设备」页看看。</Note> : null}
+      <p className="menu-foot collab-foot">{legacy ? `旧版设的模型、强度（${legacy}）改选后就不再用；` : "模型、强度由托管定；"}要换在对话里跟 Claude 说</p>
     </>
   );
 }
 
-/** “自己填…”：回车或离开输入框时保存。 */
-function CustomModel({ value, onSave }: { value: string; onSave: (model: string) => void }) {
-  const [text, setText] = useState(value);
-  const ok = validModelName(text);
-  const save = () => { if (ok && text !== value) onSave(text); };
-  return (
-    <div className="collab-input">
-      <input value={text} placeholder="输入模型名，回车保存" aria-label="模型名" autoComplete="off" spellCheck={false} autoFocus
-        onChange={(event) => setText(event.target.value.trim())}
-        onBlur={save}
-        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } }} />
-      {text && !ok ? <small className="pane-error">模型名只能有字母、数字和 . _ : -，最多 60 个</small> : null}
-    </div>
-  );
+/** 种类那一行右边：在线、离线是带颜色的小点，后面是说明。 */
+function RowHint({ row }: { row: KindRow }) {
+  const dot = row.online === true ? "online" : row.online === false ? "offline" : "";
+  return <>{dot ? <i className={`dot ${dot}`} /> : null}{row.hint}</>;
 }

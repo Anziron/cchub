@@ -1,83 +1,116 @@
 /**
- * 输入框「协同」面板的纯逻辑：对话里手动指定这个对话派活用哪个执行器、模型、强度（设计 D11，接手 PR #36）。
- *
- * 指定存在服务器上（`cc-agents session-set`，按 cchub 的会话 ID；状态在 `agentsStore.ts`），别的设备打开同一个
- * 对话也看得到。用法在服务器那边：会话里的 `cc-exec run` 按它挑执行器（手动的优先）、钩子把它当成用户点了名、
- * 每条用户消息前由钩子告诉 Claude 现在的指定（agent-config 的 `collab-context`）。所以消息里不再带标签。
- * 面板是单选列表：第一行“不指定”（存 null），下面是项目所在设备的执行器，点了就存；不能选的也列出来、写明原因。
- * 模型、强度选“自动”时存空串：`cc-exec` 用 Claude 在命令行写的 `-m` / `-e`，没写才用登记表的默认。
- * 新会话页和还没开始的侧边对话还没有会话 ID：选的先记在窗口里，开会话时先存到新 ID 上再启动（`store.ts`）。
+ * 输入框「协同」的纯逻辑（设计 D11，托管轮 3；用户 12-12 晚定的样子）：按钮显示这个对话里参与过的智能体，
+ * 面板列参与者、设限制。限制存在服务器上（`cc-agents session-set`，按 cchub 的会话 ID；状态在 `agentsStore.ts`）：
+ * 自动（Claude 自己挑，不存）、只用某一个（种类或 `<设备>/<种类>`）、这个对话不找别的智能体。服务器按它挑人和把关，
+ * 每条用户消息前由钩子告诉 Claude（agent-config 的 `collab-context`）。模型、强度不在这里选（要换在对话里说），
+ * 12-12 的旧 exe 存过的照样显示。新会话页和还没开始的侧边对话还没有会话 ID：选的先记在窗口里，开会话时先存到新 ID 上
+ * 再启动（`store.ts`）。参与者来自派活记录（`hub participants`）：Claude 跑 `cc-exec` 前后、一轮结束时重读（`execTick`）。
  */
-import type { AgentInfo, SessionChoice } from "./agents.ts";
+import { deviceName, statusText, statusTone, type AgentInfo, type Collab, type Participant, type Tone } from "./agents.ts";
+import { quotaMax } from "./managed.ts";
+import type { Thread } from "./model.ts";
 
-/** 项目在哪台设备上（`/mnt/<设备>/…`）。服务器上的目录没有设备执行器：执行器只在项目所在的设备上干活。 */
-export function projectDevice(cwd: string | undefined): string | null {
-  const parts = (cwd ?? "").split("/").filter(Boolean);
-  return parts[0] === "mnt" && parts[1] ? parts[1] : null;
+/** `<设备>/<种类>` 或种类 → 种类。 */
+export const kindOf = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
+
+/** 参与过的种类，按参与者的顺序（服务器排好了：在跑的在前，再按最近动静），两台的同一种算一个。 */
+function kinds(ps: Participant[]): string[] {
+  return [...new Set(ps.map((p) => p.exec || kindOf(p.agent)))];
 }
 
-/** 这台设备上登记的执行器，按登记表的顺序；不能选的也列出来，看得到为什么不能选。 */
-export function deviceAgents(agents: AgentInfo[], device: string): AgentInfo[] {
-  return agents.filter((a) => a.device === device);
+/** 按钮上的字：没人参与是 null（灰色“协同”）；1 个写名字，2 个用 · 连起来，3 个以上写第一个 +N；有在跑的带圆点。 */
+export function collabButton(ps: Participant[]): { text: string; running: boolean } | null {
+  const names = kinds(ps);
+  if (!names.length) return null;
+  const text = names.length === 1 ? names[0]! : names.length === 2 ? `${names[0]} · ${names[1]}` : `${names[0]} +${names.length - 1}`;
+  return { text, running: ps.some((p) => p.running) };
 }
 
-/** 能不能选：启用了、没说没装或没登录（没检测过的让选，`cc-exec` 派的时候会再查）。 */
-export function selectable(agent: AgentInfo): boolean {
-  return agent.enabled && agent.login !== "未登录" && agent.login !== "未安装";
+/** 参与者那一行的状态：在跑的是进行中；开始了没结束、服务器已不算在跑的（3 小时）写很久没动静；其余照派活记录。 */
+export function personStatus(p: Pick<Participant, "status" | "running">): { text: string; tone: Tone; icon: string } {
+  if (p.running) return { text: "进行中", tone: "busy", icon: "started" };
+  if (p.status === "started") return { text: "很久没动静", tone: "muted", icon: "unknown" };
+  return { text: statusText(p.status), tone: statusTone(p.status), icon: p.status };
 }
 
-/** 面板里的一个执行器：右边的小字说为什么不能选，或在不在线（`online` 给小圆点上色）。 */
-export interface CollabRow {
-  exec: string;
+/** 按钮的图标跟着限制：自动是两个人，只用某一个是图钉，不找是禁止。 */
+export function collabIcon(c: Collab): "agents" | "pin" | "ban" {
+  return c.mode === "only" ? "pin" : c.mode === "none" ? "ban" : "agents";
+}
+
+/** 限制写成一句话；只用某一个时带上旧 exe 存的模型、强度。 */
+export function collabMode(c: Collab): string {
+  if (c.mode === "none") return "这个对话不找别的智能体";
+  if (c.mode === "auto") return "自动，Claude 自己挑";
+  const detail = [c.model, c.effort].filter(Boolean).join(" · ");
+  return `只用 ${c.agent}${detail ? `（${detail}）` : ""}`;
+}
+
+/** 按钮的悬停说明：限制 + 参与过谁。 */
+export function collabLabel(c: Collab, ps: Participant[]): string {
+  return `协同：${collabMode(c)}；${ps.length ? `参与过：${kinds(ps).join("、")}` : "还没有智能体参与"}`;
+}
+
+const KIND_ORDER = ["codex", "cursor", "grok", "antigravity"];
+/** 接派活的种类；别的（grok、反重力）只接讨论。 */
+const DISPATCH = ["codex", "cursor"];
+const rank = (kind: string) => (KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length);
+
+/** 面板“只用…”的一行（按种类）。 */
+export interface KindRow {
+  kind: string;
   hint: string;
   disabled: boolean;
+  /** 能用的里有在线的是 true、全离线是 false；不能用、不知道是 null（不画圆点）。 */
   online: boolean | null;
+  checked: boolean;
 }
 
-function rowHint(a: AgentInfo): string {
-  if (!a.enabled) return "已停用";
-  if (a.login === "未登录" || a.login === "未安装") return a.login;
-  if (a.online === false) return "设备离线，派的活会排队";
-  return a.online ? "在线" : "";
-}
+const usable = (a: AgentInfo) => a.enabled && !a.pause && a.login !== "未登录" && a.login !== "未安装";
+const whyNot = (a: AgentInfo) => (!a.enabled ? "已停用" : a.pause ? "暂停中" : a.login);
 
-/** 面板的执行器行：这台设备上登记的执行器；指定的执行器已不在登记表时也列出来（标明），好改成别的或“不指定”。 */
-export function collabRows(options: AgentInfo[], choice: SessionChoice | null): CollabRow[] {
-  const rows: CollabRow[] = options.map((a) => ({ exec: a.exec, hint: rowHint(a), disabled: !selectable(a), online: a.online }));
-  if (choice && !options.some((a) => a.exec === choice.exec)) rows.push({ exec: choice.exec, hint: "登记表里没有了", disabled: false, online: null });
+/**
+ * “只用…”按种类列：在哪几台、在线、额度（新鲜的才写）或按量计费、只接讨论；这一种都不能用的写原因、不能选。
+ * 只用的那种已不在登记表也列出来（打勾），好改掉。
+ */
+export function kindRows(agents: AgentInfo[], collab: Collab, now: number = Date.now()): KindRow[] {
+  const chosen = collab.mode === "only" ? kindOf(collab.agent) : null;
+  const order = [...new Set(agents.map((a) => a.exec))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const rows: KindRow[] = order.map((kind) => {
+    const all = agents.filter((a) => a.exec === kind);
+    const devices = [...new Set(all.map((a) => deviceName(a.device)))].join("、");
+    const ok = all.filter(usable);
+    if (!ok.length) return { kind, hint: `${devices} · ${whyNot(all[0]!)}`, disabled: true, online: null, checked: kind === chosen };
+    const online = ok.some((a) => a.online === true) ? true : ok.every((a) => a.online === false) ? false : null;
+    // 几台都有额度时写用得最多的：任一窗口到 80% 就要审批。
+    const used = ok.map((a) => quotaMax(a, now)).filter((m): m is number => m !== null);
+    const quota = used.length ? `额度用了 ${Math.round(Math.max(...used))}%` : ok.some((a) => a.billing === "metered") ? "按量计费" : "";
+    const hint = [devices, online === true ? "在线" : online === false ? "离线" : "", quota, DISPATCH.includes(kind) ? "" : "只接讨论"].filter(Boolean).join(" · ");
+    return { kind, hint, disabled: false, online, checked: kind === chosen };
+  });
+  if (chosen && !rows.some((r) => r.kind === chosen)) rows.push({ kind: chosen, hint: "登记表里没有了", disabled: false, online: null, checked: true });
   return rows;
 }
 
-export interface CollabOption {
-  value: string;
-  label: string;
-  hint?: string;
-}
+/** 命令里跑了 `cc-exec`（前面可以是路径、`&&`、`;`）。 */
+const CC_EXEC = /(^|[\s;&|(/])cc-exec(\s|$)/;
 
-/** 模型列表：“自动”（空串）、登记表里的模型和说明；自己填的不在列表里也列出来。 */
-export function collabModels(agent: AgentInfo | undefined, current: string): CollabOption[] {
-  const models = agent?.models ?? [];
-  const options = [{ value: "", label: "自动", hint: "Claude 按难易选" }, ...models.map((m) => ({ value: m.id, label: m.id, hint: m.notes }))];
-  if (current && !models.some((m) => m.id === current)) options.push({ value: current, label: current, hint: "自己填的" });
-  return options;
-}
-
-/** 强度档位：“自动”（空串）和执行器支持的强度；不支持强度的没有档位。登记表变了，现在选的也留着。 */
-export function collabEfforts(agent: AgentInfo | undefined, current: string): CollabOption[] {
-  const efforts = agent?.efforts ?? [];
-  if (!efforts.length && !current) return [];
-  const options = [{ value: "", label: "自动" }, ...efforts.map((e) => ({ value: e, label: e }))];
-  if (current && !efforts.includes(current)) options.push({ value: current, label: current });
-  return options;
-}
-
-/** 工具栏按钮：没指定是 null（按钮写“协同”）；指定了是执行器名和淡色的细节（模型、强度，“自动”的不写）。 */
-export function collabButton(choice: SessionChoice | null): { name: string; detail: string } | null {
-  if (!choice) return null;
-  return { name: choice.exec, detail: [choice.model, choice.effort].filter(Boolean).join(" · ") };
-}
-
-/** 自己填的模型名：和服务器上 `cc-agents` 的规矩一样（1～60 个字母、数字或 `. _ : -`）。 */
-export function validModelName(name: string): boolean {
-  return /^[A-Za-z0-9._:-]{1,60}$/.test(name);
+/**
+ * 什么时候重读参与者：Claude 跑 `cc-exec` 的调用开始、出结果、转后台的跑完，一轮结束（子代理里派的看不到调用，
+ * 一轮结束时也能读到）。返回的字符串变了就重读。
+ */
+export function execTick(t: Pick<Thread, "items" | "tasks" | "stats">): string {
+  let calls = 0;
+  let results = 0;
+  const ids = new Set<string>();
+  for (const item of t.items) {
+    if (item.kind !== "tool" || item.name !== "Bash") continue;
+    const command = item.input.command;
+    if (typeof command !== "string" || !CC_EXEC.test(command)) continue;
+    calls += 1;
+    ids.add(item.id);
+    if (item.result !== undefined) results += 1;
+  }
+  const tasks = [...t.tasks.values()].filter((x) => x.toolUseId && ids.has(x.toolUseId)).map((x) => x.status).join(",");
+  return `${t.stats.turns}:${calls}:${results}:${tasks}`;
 }

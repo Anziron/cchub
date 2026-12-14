@@ -20,7 +20,63 @@ export const NOTES_MAX = 2000;
 
 export interface AgentModel {
   id: string;
+  /** 中文说明（手写的，托管同步时保留）。 */
   notes: string;
+  /** 官方的显示名和说明（托管按官方清单同步，原文照录）；没有是空串。 */
+  name: string;
+  desc: string;
+  /** 这个模型支持的强度；空表示不知道。 */
+  efforts: string[];
+  /** API key 接中转的：中转有没有这个模型；不适用是 null。 */
+  relay: boolean | null;
+}
+
+/** 一个额度窗口：用了百分之几（0～100）、窗口多长（分钟）、几点恢复（ISO，可能没有）。 */
+export interface QuotaWindow {
+  name: string;
+  used: number;
+  minutes: number | null;
+  resets_at: string | null;
+}
+
+export interface Quota {
+  /** 后台说这个账号现在还能不能用（false 不能用）；没说是 null。 */
+  allowed: boolean | null;
+  plan: string;
+  windows: QuotaWindow[];
+  /** 什么时候读的；超过 2 小时没更新就当读不到（见 managed.ts）。 */
+  checked_at: string;
+}
+
+/** 托管探测到的（`observed.json`，额度 30 分钟一变，不进改动记录）。 */
+export interface Observed {
+  installed: boolean;
+  version: string;
+  /** `account`（账号登录）/ `apikey` / `none`。 */
+  login: string;
+  plan: string;
+  /** API key 接的中转在设备配置里的名字。 */
+  provider: string;
+  device_model: string;
+  device_effort: string;
+  /** npm 全局装的是 `npm`（托管自动升级只管这种）。 */
+  install: string;
+  quota: Quota | null;
+  quota_error: string;
+  relay_error: string;
+  /** 上次探测失败的原因。 */
+  error: string;
+  probed_at: string;
+  models_at: string;
+}
+
+/** 正在生效的暂停：探测定的（登录失效 login、找不到 missing、中枢暂停 exec）、连续失败 failures、正在升级 upgrade。 */
+export interface Pause {
+  kind: string;
+  reason: string;
+  at: string;
+  /** 到期自动解除的时间；没有表示要等情况变了才解除。 */
+  until: string | null;
 }
 
 export interface AgentStats {
@@ -47,9 +103,38 @@ export interface AgentInfo {
   scratch: string;
   /** true 在线、false 离线、null 查不到。 */
   online: boolean | null;
-  /** `已登录` / `未登录` / `未安装` / `没检测过`。 */
+  /** `已登录` / `已登录（API key）` / `未登录` / `未安装` / `没检测过`。 */
   login: string;
   stats: AgentStats;
+  /** 手动改过、托管不再动的字段（`cc-agents unlock` 交回托管）。 */
+  locked: string[];
+  /** 登记表记的版本（托管自动升级的 codex 有）；空串看 `observed.version`。 */
+  version: string;
+  /** `subscription`（账号登录）/ `metered`（API key，按量计费）/ null 不知道。 */
+  billing: string | null;
+  pause: Pause | null;
+  observed: Observed | null;
+  /** 能不能讨论（`cc-exec ask`）。 */
+  talk: boolean;
+}
+
+/** 托管探测到的设备上的执行器（登记了没有）。 */
+export interface FoundAgent {
+  exec: string;
+  installed: boolean | null;
+  version: string;
+  login: string;
+  registered: boolean;
+}
+
+/** 设备：在线、上次探测的时间和失败原因。中枢自己叫 `server`。 */
+export interface DeviceInfo {
+  name: string;
+  os: string;
+  online: boolean | null;
+  probed_at: string;
+  error: string;
+  found: FoundAgent[];
 }
 
 export interface AgentSettings {
@@ -65,6 +150,8 @@ export interface AgentList {
   settings: AgentSettings;
   used_today: number;
   agents: AgentInfo[];
+  /** 旧 cc-agents 没有，是空列表。 */
+  devices: DeviceInfo[];
 }
 
 export interface LogRecord {
@@ -88,6 +175,8 @@ export interface LogRecord {
   session?: string;
   queued?: boolean;
   expires?: string;
+  /** 讨论的编号（`cc-exec ask` 的记录才有），展开看原话用。 */
+  talk?: string;
 }
 
 export interface QueueItem {
@@ -105,21 +194,88 @@ export interface QueueItem {
   expired?: boolean;
 }
 
-/** 对话里手动指定的执行器（输入框「协同」面板用）。 */
-export interface SessionChoice {
-  exec: string;
-  model: string;
-  effort: string;
-  fast: boolean;
-}
+/**
+ * 对话里的「协同」限制（输入框「协同」面板）：自动（Claude 自己挑，不存）、只用某一个（种类或 `<设备>/<种类>`；
+ * 模型、强度只有 12-12 的旧 exe 会存，新界面不再选）、这个对话不找别的智能体。
+ */
+export type Collab = { mode: "auto" } | { mode: "none" } | { mode: "only"; agent: string; model: string; effort: string };
+
+export const COLLAB_AUTO: Collab = { mode: "auto" };
 
 export interface SessionReply {
   session: string;
-  value: SessionChoice | null;
+  collab: Collab;
 }
 
-/** 配置页里选中的一项：自动指派、派活记录，或某个执行器的 `key`。 */
-export type AgentSel = "auto" | "log" | (string & {});
+/** 这个对话里参与过的一个智能体：最新那条派活或讨论的状态、任务、类型，共几次。 */
+export interface Participant {
+  agent: string;
+  exec: string;
+  device: string;
+  status: string;
+  /** 在跑（开始了、没结束，3 小时内）。 */
+  running: boolean;
+  task: string;
+  task_type: string;
+  /** 讨论编号；不是讨论是空串。 */
+  talk: string;
+  at: string;
+  updated: string;
+  count: number;
+}
+
+export interface ParticipantsReply {
+  session: string;
+  collab: Collab;
+  participants: Participant[];
+}
+
+/** 托管记录（登记表的改动记录）的一条：谁（`managed` 托管、`ui` cchub 里、`cli` 命令行、`device` 设备上换的）、为什么。 */
+export interface Change {
+  /** 早期的记录没有编号（不能撤销）。 */
+  id: string;
+  at: string;
+  path: string;
+  old: unknown;
+  new: unknown;
+  by: string;
+  source: string;
+  reason: string;
+  /** 这一条是撤销，撤的是哪条。 */
+  undo: string;
+}
+
+export interface TalkAnswer {
+  agent: string;
+  /** 这家这一轮的派活编号（`<讨论编号>-<轮>-<序号>`）。 */
+  record: string;
+  status: string;
+  model: string;
+  effort: string;
+  text: string;
+  error: string;
+  duration_s: number | undefined;
+  at: string;
+}
+
+export interface TalkRound {
+  round: number;
+  at: string;
+  question: string;
+  /** 这一轮问了谁；还没答完的不在 answers 里。 */
+  agents: string[];
+  answers: TalkAnswer[];
+}
+
+/** 一场讨论（`cc-exec ask`）的原话，追问是后面的轮。 */
+export interface Talk {
+  id: string;
+  session: string;
+  rounds: TalkRound[];
+}
+
+/** 配置页里选中的一项：总览（`auto`）、派活记录、托管记录，或某个执行器的 `key`。 */
+export type AgentSel = "auto" | "log" | "changes" | (string & {});
 
 // ---- 解析 ----
 
@@ -186,6 +342,68 @@ function parse<T>(text: string, what: string, run: (o: Obj) => T): Parsed<T> {
   }
 }
 
+/** 可以没有的字符串（null 也算没有），没有是空串。 */
+const optionalText = (o: Obj, key: string, what: string): string => optional<string>(o, key, what, isStr, "字符串") ?? "";
+/** 可以没有的布尔值，没有是 null。 */
+const maybeBool = (o: Obj, key: string, what: string): boolean | null => optional<boolean>(o, key, what, isBool, "布尔值") ?? null;
+
+function model(x: unknown, what: string): AgentModel {
+  const o = object(x, what);
+  return {
+    id: str(o, "id", what),
+    notes: optionalText(o, "notes", what),
+    name: optionalText(o, "name", what),
+    desc: optionalText(o, "desc", what),
+    efforts: o.efforts === undefined || o.efforts === null ? [] : strings(o, "efforts", what),
+    relay: maybeBool(o, "relay", what),
+  };
+}
+
+function quota(x: unknown, what: string): Quota {
+  const o = object(x, what);
+  return {
+    allowed: maybeBool(o, "allowed", what),
+    plan: optionalText(o, "plan", what),
+    checked_at: optionalText(o, "checked_at", what),
+    windows: o.windows === undefined || o.windows === null ? [] : list(o, "windows", what).map((w) => {
+      const wo = object(w, `${what}窗口`);
+      return {
+        name: str(wo, "name", `${what}窗口`),
+        used: num(wo, "used", `${what}窗口`),
+        minutes: optional<number>(wo, "minutes", `${what}窗口`, isNum, "数字") ?? null,
+        resets_at: optional<string>(wo, "resets_at", `${what}窗口`, isStr, "字符串") ?? null,
+      };
+    }),
+  };
+}
+
+function observed(x: unknown, what: string): Observed | null {
+  if (x === undefined || x === null) return null;
+  const o = object(x, what);
+  return {
+    installed: optional<boolean>(o, "installed", what, isBool, "布尔值") ?? true,
+    version: optionalText(o, "version", what),
+    login: optionalText(o, "login", what),
+    plan: optionalText(o, "plan", what),
+    provider: optionalText(o, "provider", what),
+    device_model: optionalText(o, "device_model", what),
+    device_effort: optionalText(o, "device_effort", what),
+    install: optionalText(o, "install", what),
+    quota: o.quota === undefined || o.quota === null ? null : quota(o.quota, `${what}的额度`),
+    quota_error: optionalText(o, "quota_error", what),
+    relay_error: optionalText(o, "relay_error", what),
+    error: optionalText(o, "error", what),
+    probed_at: optionalText(o, "probed_at", what),
+    models_at: optionalText(o, "models_at", what),
+  };
+}
+
+function pause(x: unknown, what: string): Pause | null {
+  if (x === undefined || x === null) return null;
+  const o = object(x, what);
+  return { kind: str(o, "kind", what), reason: str(o, "reason", what), at: optionalText(o, "at", what), until: optional<string>(o, "until", what, isStr, "字符串") ?? null };
+}
+
 function agent(x: unknown): AgentInfo {
   const o = object(x, "执行器");
   const key = str(o, "key", "执行器");
@@ -199,18 +417,39 @@ function agent(x: unknown): AgentInfo {
     device: str(o, "device", what),
     exec: str(o, "exec", what),
     enabled: bool(o, "enabled", what),
-    model: optional<string>(o, "model", what, isStr, "字符串") ?? "",
-    effort: optional<string>(o, "effort", what, isStr, "字符串") ?? "",
+    model: optionalText(o, "model", what),
+    effort: optionalText(o, "effort", what),
     efforts: o.efforts === undefined ? [] : strings(o, "efforts", what),
-    models: o.models === undefined ? [] : list(o, "models", what).map((m) => {
-      const mo = object(m, `${what}的模型`);
-      return { id: str(mo, "id", `${what}的模型`), notes: optional<string>(mo, "notes", `${what}的模型`, isStr, "字符串") ?? "" };
-    }),
-    notes: optional<string>(o, "notes", what, isStr, "字符串") ?? "",
-    scratch: optional<string>(o, "scratch", what, isStr, "字符串") ?? "",
+    models: o.models === undefined ? [] : list(o, "models", what).map((m) => model(m, `${what}的模型`)),
+    notes: optionalText(o, "notes", what),
+    scratch: optionalText(o, "scratch", what),
     online: typeof online === "boolean" ? online : null,
     login: optional<string>(o, "login", what, isStr, "字符串") ?? "没检测过",
     stats: { total: count("total"), done: count("done"), failed: count("failed"), review_pass: count("review_pass"), review_fail: count("review_fail") },
+    locked: o.locked === undefined || o.locked === null ? [] : strings(o, "locked", what),
+    version: optionalText(o, "version", what),
+    billing: optional<string>(o, "billing", what, isStr, "字符串") ?? null,
+    pause: pause(o.pause, `${what}的暂停`),
+    observed: observed(o.observed, `${what}的探测`),
+    talk: optional<boolean>(o, "talk", what, isBool, "布尔值") ?? false,
+  };
+}
+
+function device(x: unknown): DeviceInfo {
+  const o = object(x, "设备");
+  const name = str(o, "name", "设备");
+  const what = `设备 ${name}`;
+  return {
+    name,
+    os: optionalText(o, "os", what),
+    online: maybeBool(o, "online", what),
+    probed_at: optionalText(o, "probed_at", what),
+    error: optionalText(o, "error", what),
+    found: o.found === undefined || o.found === null ? [] : list(o, "found", what).map((f) => {
+      const fo = object(f, `${what}探测到的执行器`);
+      const fw = `${what}探测到的执行器`;
+      return { exec: str(fo, "exec", fw), installed: maybeBool(fo, "installed", fw), version: optionalText(fo, "version", fw), login: optionalText(fo, "login", fw), registered: optional<boolean>(fo, "registered", fw, isBool, "布尔值") ?? false };
+    }),
   };
 }
 
@@ -228,6 +467,7 @@ export function parseAgentList(text: string): Parsed<AgentList> {
       },
       used_today: optional<number>(o, "used_today", "登记表", isNum, "数字") ?? 0,
       agents: list(o, "agents", "登记表").map(agent),
+      devices: o.devices === undefined || o.devices === null ? [] : list(o, "devices", "登记表").map(device),
     };
   });
 }
@@ -258,6 +498,7 @@ function record(x: unknown): LogRecord {
     session: s("session"),
     queued: optional<boolean>(o, "queued", what, isBool, "布尔值"),
     expires: s("expires"),
+    talk: s("talk"),
   };
 }
 
@@ -291,23 +532,113 @@ export function parseQueue(text: string): Parsed<QueueItem[]> {
   );
 }
 
-/** `session-get` / `session-set` 的回复。 */
+/** 新格式的「协同」限制（`collab`）。 */
+function collab(x: unknown, what: string): Collab {
+  const o = object(x, what);
+  const mode = str(o, "mode", what);
+  if (mode === "auto" || mode === "none") return { mode };
+  if (mode !== "only") throw new Bad(`${what}的 mode 不对：${mode}`);
+  return { mode, agent: str(o, "agent", what), model: optionalText(o, "model", what), effort: optionalText(o, "effort", what) };
+}
+
+/** 回复里的限制：有新格式 `collab` 用它；只有旧格式 `value`（旧 cc-agents）的读成只用某一个，没有就是自动。 */
+function replyCollab(o: Obj, what: string): Collab {
+  if (o.collab !== undefined && o.collab !== null) return collab(o.collab, what);
+  if (o.value === undefined || o.value === null) return COLLAB_AUTO;
+  const c = object(o.value, what);
+  return { mode: "only", agent: str(c, "exec", what), model: optionalText(c, "model", what), effort: optionalText(c, "effort", what) };
+}
+
+/** `session-set`（和旧 exe 用的 `session-get`）的回复。 */
 export function parseSessionReply(text: string): Parsed<SessionReply> {
-  return parse(text, "对话的执行器指定", (o) => {
-    const session = str(o, "session", "对话的执行器指定");
-    const v = o.value;
-    if (v === null || v === undefined) return { session, value: null };
-    const c = object(v, "对话的执行器指定");
+  const what = "对话的「协同」限制";
+  return parse(text, what, (o) => ({ session: str(o, "session", what), collab: replyCollab(o, what) }));
+}
+
+/** `participants`：这个对话里的参与者，连同「协同」限制。 */
+export function parseParticipants(text: string): Parsed<ParticipantsReply> {
+  const what = "对话的参与者";
+  return parse(text, what, (o) => ({
+    session: str(o, "session", what),
+    collab: replyCollab(o, what),
+    participants: list(o, "participants", what).map((x) => {
+      const p = object(x, "参与者");
+      const agentKey = str(p, "agent", "参与者");
+      const pw = `参与者 ${agentKey}`;
+      const at = str(p, "at", pw);
+      return {
+        agent: agentKey,
+        exec: optionalText(p, "exec", pw) || agentKey.slice(agentKey.lastIndexOf("/") + 1),
+        device: optionalText(p, "device", pw) || (agentKey.includes("/") ? agentKey.slice(0, agentKey.indexOf("/")) : ""),
+        status: optionalText(p, "status", pw),
+        running: optional<boolean>(p, "running", pw, isBool, "布尔值") ?? false,
+        task: optionalText(p, "task", pw),
+        task_type: optionalText(p, "task_type", pw),
+        talk: optionalText(p, "talk", pw),
+        at,
+        updated: optionalText(p, "updated", pw) || at,
+        count: optional<number>(p, "count", pw, isNum, "数字") ?? 1,
+      };
+    }),
+  }));
+}
+
+/** `talk`：一场讨论的原话。 */
+export function parseTalk(text: string): Parsed<Talk> {
+  return parse(text, "讨论原话", (o) => {
+    const id = str(o, "id", "讨论原话");
+    const what = `讨论 ${id}`;
     return {
-      session,
-      value: {
-        exec: str(c, "exec", "对话的执行器指定"),
-        model: optional<string>(c, "model", "对话的执行器指定", isStr, "字符串") ?? "",
-        effort: optional<string>(c, "effort", "对话的执行器指定", isStr, "字符串") ?? "",
-        fast: optional<boolean>(c, "fast", "对话的执行器指定", isBool, "布尔值") ?? false,
-      },
+      id,
+      session: optionalText(o, "session", what),
+      rounds: list(o, "rounds", what).map((x) => {
+        const r = object(x, `${what}的一轮`);
+        const rw = `${what}的一轮`;
+        return {
+          round: num(r, "round", rw),
+          at: optionalText(r, "at", rw),
+          question: str(r, "question", rw),
+          agents: r.agents === undefined || r.agents === null ? [] : strings(r, "agents", rw),
+          answers: (r.answers === undefined || r.answers === null ? [] : list(r, "answers", rw)).map((y) => {
+            const a = object(y, `${rw}的回答`);
+            const aw = `${rw}的回答`;
+            return {
+              agent: str(a, "agent", aw),
+              record: str(a, "record", aw),
+              status: optionalText(a, "status", aw),
+              model: optionalText(a, "model", aw),
+              effort: optionalText(a, "effort", aw),
+              text: optionalText(a, "text", aw),
+              error: optionalText(a, "error", aw),
+              duration_s: optional<number>(a, "duration_s", aw, isNum, "数字"),
+              at: optionalText(a, "at", aw),
+            };
+          }),
+        };
+      }),
     };
   });
+}
+
+/** `changes`：托管记录，新的在前。 */
+export function parseChanges(text: string): Parsed<Change[]> {
+  return parse(text, "托管记录", (o) =>
+    list(o, "changes", "托管记录").map((x) => {
+      const c = object(x, "托管记录");
+      const what = `托管记录 ${typeof c.id === "string" ? c.id : ""}`.trim();
+      return {
+        id: optionalText(c, "id", what),
+        at: str(c, "at", what),
+        path: str(c, "path", what),
+        old: c.old ?? null,
+        new: c.new ?? null,
+        by: optionalText(c, "by", what),
+        source: optionalText(c, "source", what),
+        reason: optionalText(c, "reason", what),
+        undo: optionalText(c, "undo", what),
+      };
+    }),
+  );
 }
 
 /** 旧 hubd 不认识 `agents` 请求时回的报错（见 ws.rs 的 `serve`、model.ts 的 `serverErrorText`）。 */
@@ -322,8 +653,18 @@ export const settingPath = (name: "auto" | "daily_cap") => `settings.${name}`;
 export const agentPath = (key: string, name: "enabled" | "notes" | "model" | "effort") => `agents.${key}.${name}`;
 
 export const setBody = (path: string, value: unknown) => JSON.stringify({ path, value });
-export const sessionGetBody = (session: string) => JSON.stringify({ session });
-export const sessionSetBody = (session: string, value: SessionChoice | null) => JSON.stringify({ session, value });
+export const participantsBody = (session: string) => JSON.stringify({ session });
+export const talkBody = (id: string) => JSON.stringify({ id });
+export const undoBody = (id: string) => JSON.stringify({ id });
+export const unlockBody = (agent: string, field: string) => JSON.stringify({ agent, field });
+
+/** 存「协同」限制：自动不存（null）；只用某一个只带非空的模型、强度（只有旧 exe 存过）。 */
+export function sessionSetBody(session: string, collab: Collab): string {
+  if (collab.mode === "auto") return JSON.stringify({ session, value: null });
+  if (collab.mode === "none") return JSON.stringify({ session, value: { mode: "none" } });
+  const value = { mode: "only", agent: collab.agent, ...(collab.model ? { model: collab.model } : {}), ...(collab.effort ? { effort: collab.effort } : {}) };
+  return JSON.stringify({ session, value });
+}
 
 // ---- 校验 ----
 
@@ -415,6 +756,21 @@ export function whenText(iso: string | undefined, now: number = Date.now()): str
   return d.getFullYear() === today.getFullYear() ? `${date} ${clock}` : `${d.getFullYear()}-${date} ${clock}`;
 }
 
+/** 多久以前：刚刚、N 分钟前、N 小时前，一天以上写时间（同 `whenText`）；读不懂原样返回。 */
+export function agoText(iso: string | undefined, now: number = Date.now()): string {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return iso;
+  const minutes = Math.floor((now - t) / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`;
+  return whenText(iso, now);
+}
+
+/** 设备的显示名：中枢自己在登记表里叫 `server`。 */
+export const deviceName = (device: string): string => (device === "server" ? "服务器" : device);
+
 /** 只写时分（按天分组的记录行用）；读不懂写空。 */
 export function clockText(iso: string | undefined): string {
   const d = new Date(iso ?? "");
@@ -484,10 +840,11 @@ export function onlineView(online: boolean | null): { text: string; dot: "online
   return { text: "不知道", dot: "" };
 }
 
-/** 执行器行上要看得出来的状态：停用、未登录、未安装。 */
-export function agentFlags(a: Pick<AgentInfo, "enabled" | "login">): { text: string; tone: Tone }[] {
+/** 执行器行上要看得出来的状态：停用、暂停、未登录、未安装。 */
+export function agentFlags(a: Pick<AgentInfo, "enabled" | "login" | "pause">): { text: string; tone: Tone }[] {
   const flags: { text: string; tone: Tone }[] = [];
   if (!a.enabled) flags.push({ text: "已停用", tone: "muted" });
+  else if (a.pause) flags.push({ text: "暂停", tone: "wait" });
   if (a.login === "未登录") flags.push({ text: "未登录", tone: "bad" });
   else if (a.login === "未安装") flags.push({ text: "未安装", tone: "bad" });
   return flags;
@@ -521,6 +878,19 @@ export function groupByDevice(agents: AgentInfo[]): DeviceGroup[] {
     });
 }
 
+/** 总览的一台设备：登记了执行器的、托管探测过的都算（中枢自己叫 `server`）。 */
+export interface DeviceCard extends DeviceGroup {
+  info?: DeviceInfo;
+}
+
+/** 总览的设备卡片：登记表里的执行器按设备分组，再补上探测过、还没有执行器的设备；在线以探测的设备状态为准（不知道时用执行器的）。 */
+export function deviceCards(agents: AgentInfo[], devices: DeviceInfo[]): DeviceCard[] {
+  const cards: DeviceCard[] = groupByDevice(agents).map((g) => ({ ...g, info: devices.find((d) => d.name === g.device) }));
+  for (const d of devices) if (!cards.some((c) => c.device === d.name)) cards.push({ device: d.name, agents: [], online: d.online, info: d });
+  for (const c of cards) if (c.info && c.info.online !== null) c.online = c.info.online;
+  return cards.sort((a, b) => a.device.localeCompare(b.device));
+}
+
 /** 派活记录的筛选：全部、进行中、排队、完成、失败，其余（过期、撤销、不认识的）算“其他”。 */
 export type RecordFilter = "all" | "started" | "queued" | "done" | "failed" | "other";
 
@@ -543,7 +913,7 @@ export const recordsOf = (records: LogRecord[], key: string, limit = 10): LogRec
 
 /** 当前选中项还在不在（登记表变了，选中的执行器可能没了）：没了回到自动指派。 */
 export function validSel(sel: AgentSel, agents: AgentInfo[]): AgentSel {
-  return sel === "auto" || sel === "log" || agents.some((a) => a.key === sel) ? sel : "auto";
+  return sel === "auto" || sel === "log" || sel === "changes" || agents.some((a) => a.key === sel) ? sel : "auto";
 }
 
 /** 模型下拉的选项：设备上的默认（空串）+ `models`；当前值不在列表里也要能看到。 */

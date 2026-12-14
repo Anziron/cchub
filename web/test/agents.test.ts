@@ -5,8 +5,8 @@ import { test } from "node:test";
 import {
   agentFlags, agentPath, clockText, costText, dayGroups, defaultsText, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
   usageRatio,
-  parseAgentList, parseDailyCap, parseLog, parseQueue, parseSessionReply, recordsOf, reviewText, sessionSetBody, setBody, settingPath, statTiles, statusText, statusTone,
-  taskTitle, validSel, VERSION_MISMATCH, whenText, type AgentInfo,
+  parseAgentList, parseChanges, parseDailyCap, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
+  statTiles, statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceCards, deviceName, type AgentInfo,
 } from "../src/agents.ts";
 
 const agent = (extra: object = {}) => ({
@@ -57,11 +57,94 @@ test("排队的活和对话里的指定", () => {
   const q = parseQueue(JSON.stringify({ version: 1, items: [{ id: "q1", agent: "desktop/codex", title: "统计覆盖率", online: false, expired: false }] }));
   assert.equal(q.value![0]!.online, false);
   assert.match(parseQueue(JSON.stringify({ version: 1, items: [{ agent: "x" }] })).error!, /id/);
-  const none = parseSessionReply(JSON.stringify({ version: 1, session: "s1", value: null }));
-  assert.deepEqual(none.value, { session: "s1", value: null });
-  const some = parseSessionReply(JSON.stringify({ version: 1, session: "s1", value: { exec: "codex", model: "", effort: "high", fast: true } }));
-  assert.deepEqual(some.value!.value, { exec: "codex", model: "", effort: "high", fast: true });
+});
+
+test("对话的「协同」限制：新格式 collab 优先；只有旧格式 value 的（旧 cc-agents）读成只用某一个，没有就是自动", () => {
+  const reply = (extra: object) => parseSessionReply(JSON.stringify({ version: 1, session: "s1", ...extra }));
+  assert.deepEqual(reply({ value: null, collab: { mode: "none" } }).value, { session: "s1", collab: { mode: "none" } });
+  assert.deepEqual(reply({ value: { exec: "codex", model: "", effort: "", fast: false }, collab: { mode: "only", agent: "laptop/codex" } }).value!.collab, { mode: "only", agent: "laptop/codex", model: "", effort: "" });
+  assert.deepEqual(reply({ value: { exec: "codex", model: "gpt-6.1-sol", effort: "high", fast: true } }).value!.collab, { mode: "only", agent: "codex", model: "gpt-6.1-sol", effort: "high" });
+  assert.deepEqual(reply({ value: null }).value!.collab, { mode: "auto" });
+  assert.deepEqual(reply({ value: null, collab: { mode: "auto" } }).value!.collab, { mode: "auto" });
+  assert.match(reply({ collab: { mode: "maybe" } }).error!, /mode/);
+  assert.match(reply({ collab: { mode: "only" } }).error!, /agent/);
   assert.match(parseSessionReply(JSON.stringify({ version: 1, value: null })).error!, /session/);
+});
+
+test("参与者：每个参与过的智能体一行（最新那条的状态、任务、类型，共几次，讨论编号），连同「协同」限制", () => {
+  const p = { agent: "laptop/codex", exec: "codex", device: "laptop", status: "started", running: true, task: "查一下 CI 为什么超时", task_type: "只读调查", talk: "", at: "2026-12-14T07:17:51Z", updated: "2026-12-14T07:18:06Z", count: 2 };
+  const reply = (extra: object) => parseParticipants(JSON.stringify({ version: 1, session: "s1", collab: { mode: "auto" }, participants: [p], ...extra }));
+  const { value, error } = reply({});
+  assert.equal(error, null);
+  assert.deepEqual(value, { session: "s1", collab: { mode: "auto" }, participants: [p] });
+  const bare = reply({ participants: [{ agent: "server/antigravity", status: "done", at: "2026-12-14T07:18:58Z" }] }).value!.participants[0]!;
+  assert.deepEqual([bare.exec, bare.device, bare.running, bare.task, bare.talk, bare.updated, bare.count], ["antigravity", "server", false, "", "", "2026-12-14T07:18:58Z", 1], "缺的字段按 agent 和 at 补");
+  assert.deepEqual(reply({ collab: { mode: "only", agent: "grok", effort: "high" } }).value!.collab, { mode: "only", agent: "grok", model: "", effort: "high" });
+  assert.match(reply({ participants: [{ ...p, running: "yes" }] }).error!, /running 不是布尔值/);
+  assert.match(parseParticipants(JSON.stringify({ version: 1, collab: { mode: "auto" }, participants: [] })).error!, /session/);
+});
+
+test("讨论原话：每一轮的问题、问了谁、各家回答（失败的带原因、还没答的不在 answers 里）", () => {
+  const answer = { agent: "laptop/codex", record: "t-20261214-071751-ad79e6-1-1", status: "done", model: "gpt-6.3-astra", effort: "low", text: "按会话分文件。", error: "", duration_s: 14, at: "2026-12-14T07:18:06Z" };
+  const talk = {
+    version: 1, id: "t-20261214-071751-ad79e6", session: "s1", created: "2026-12-14T07:17:51Z", updated: "2026-12-14T07:19:27Z",
+    rounds: [{ round: 1, at: "2026-12-14T07:17:51Z", question: "分文件还是 SQLite？", agents: ["laptop/codex", "server/antigravity"], answers: [answer, { agent: "server/antigravity", record: "t-20261214-071751-ad79e6-1-2", status: "failed", error: "越界：要读文件" }] }],
+  };
+  const { value, error } = parseTalk(JSON.stringify(talk));
+  assert.equal(error, null);
+  assert.equal(value!.id, "t-20261214-071751-ad79e6");
+  const round = value!.rounds[0]!;
+  assert.deepEqual([round.round, round.question, round.agents], [1, "分文件还是 SQLite？", ["laptop/codex", "server/antigravity"]]);
+  assert.deepEqual(round.answers[0], answer);
+  assert.deepEqual(round.answers[1], { agent: "server/antigravity", record: "t-20261214-071751-ad79e6-1-2", status: "failed", model: "", effort: "", text: "", error: "越界：要读文件", duration_s: undefined, at: "" });
+  assert.match(parseTalk(JSON.stringify({ ...talk, rounds: [{ ...talk.rounds[0], round: "1" }] })).error!, /round 不是数字/);
+});
+
+test("托管记录：原样带回旧值、新值、谁改的、来源、原因、撤销的是哪条；早期没有编号、来源的也能读", () => {
+  const changes = [
+    { id: "c2", at: "2026-12-14T05:30:01Z", path: "agents.laptop/codex.model", old: "gpt-6.2-sol", new: "gpt-6.3-astra", by: "managed", source: "codex model/list", reason: "跟官方推荐的默认模型" },
+    { id: "c1", at: "2026-12-14T05:18:34Z", path: "agents.laptop/codex.version", old: "0.177.4", new: "0.169.1", by: "cli", undo: "c0", reason: "撤销升级" },
+    { at: "2026-12-12T06:14:53Z", path: "agents", old: null, new: { synced: ["laptop/codex"] }, by: "cli" },
+  ];
+  const { value, error } = parseChanges(JSON.stringify({ version: 1, changes }));
+  assert.equal(error, null);
+  assert.deepEqual(value![0], { ...changes[0], undo: "" });
+  assert.deepEqual([value![1]!.undo, value![1]!.source], ["c0", ""]);
+  assert.deepEqual([value![2]!.id, value![2]!.reason, value![2]!.new], ["", "", { synced: ["laptop/codex"] }]);
+  assert.match(parseChanges(JSON.stringify({ version: 1, changes: [{ id: "c", path: "agents.x.model", by: "ui" }] })).error!, /at 不是字符串/);
+});
+
+test("登记表的托管字段：锁定、版本、账号类型、暂停、探测到的（额度窗口）、能不能讨论、模型的官方说明和中转；设备的探测", () => {
+  const observed = {
+    installed: true, version: "0.177.4", login: "account", plan: "Plus", device_model: "gpt-6.1-sol", device_effort: "low", provider: "", quota_error: "", relay_error: "", error: "", paused: "",
+    probed_at: "2026-12-14T07:05:29Z", models_at: "2026-12-14T07:05:29Z", install: "npm", pending: null,
+    quota: { allowed: null, plan: "Plus", checked_at: "2026-12-14T07:05:29Z", windows: [{ name: "5 小时", used: 25.0, minutes: 300, resets_at: "2026-12-14T11:29:14Z" }, { name: "每周", used: 81.5, minutes: 10080, resets_at: null }] },
+  };
+  const pause = { kind: "failures", reason: "连续 3 次失败", at: "2026-12-14T07:00:00Z", until: "2026-12-14T08:00:00Z" };
+  const model = { id: "gpt-6.3-astra", name: "GPT-6.3-Astra", desc: "Our most capable model.", efforts: ["low", "high"], default_effort: "low", notes: "", relay: true };
+  const devices = [
+    { name: "laptop", os: "windows", online: true, probed_at: "2026-12-14T07:05:29Z", error: "", found: [{ exec: "codex", installed: true, version: "0.177.4", login: "account", registered: true }] },
+    { name: "desktop", os: "windows", online: false, probed_at: null, error: "ssh 超时", found: [] },
+  ];
+  const { value, error } = parseAgentList(list({ agents: [agent({ locked: ["enabled", "model"], version: "0.177.4", billing: "subscription", pause, observed, talk: true, models: [model] })], devices }));
+  assert.equal(error, null);
+  const a = value!.agents[0]!;
+  assert.deepEqual([a.locked, a.version, a.billing, a.talk, a.pause], [["enabled", "model"], "0.177.4", "subscription", true, pause]);
+  assert.deepEqual([a.observed!.plan, a.observed!.install, a.observed!.probed_at, a.observed!.quota!.checked_at], ["Plus", "npm", "2026-12-14T07:05:29Z", "2026-12-14T07:05:29Z"]);
+  assert.deepEqual(a.observed!.quota!.windows[1], { name: "每周", used: 81.5, minutes: 10080, resets_at: null });
+  assert.deepEqual(a.models[0], { id: "gpt-6.3-astra", notes: "", name: "GPT-6.3-Astra", desc: "Our most capable model.", efforts: ["low", "high"], relay: true });
+  assert.deepEqual(value!.devices.map((d) => [d.name, d.online, d.probed_at, d.error, d.found.map((f) => f.exec)]), [["laptop", true, "2026-12-14T07:05:29Z", "", ["codex"]], ["desktop", false, "", "ssh 超时", []]]);
+});
+
+test("托管字段都可以没有（旧 cc-agents）：不锁、没暂停、没探测、不能讨论、模型只有说明、没有设备列表", () => {
+  const a = info();
+  assert.deepEqual([a.locked, a.version, a.billing, a.pause, a.observed, a.talk], [[], "", null, null, null, false]);
+  assert.deepEqual(a.models[0], { id: "gpt-6.1-sol", notes: "复杂任务的默认选择", name: "", desc: "", efforts: [], relay: null });
+  assert.deepEqual(parseAgentList(list()).value!.devices, []);
+  const bare = info({ observed: { login: "apikey" } } as object);
+  assert.deepEqual([bare.observed!.login, bare.observed!.quota, bare.observed!.error, bare.observed!.installed], ["apikey", null, "", true]);
+  assert.match(parseAgentList(list({ agents: [agent({ observed: { quota: { checked_at: "t", windows: [{ name: "x", used: "25" }] } } })] })).error!, /used 不是数字/);
+  assert.match(parseAgentList(list({ agents: [agent({ pause: { kind: "login" } })] })).error!, /reason 不是字符串/);
 });
 
 test("旧 hubd 的报错认得出来", () => {
@@ -92,6 +175,16 @@ test("近 30 天的数字卡片：派活、完成（占比）、失败（有就�
   assert.deepEqual(statTiles({ total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }), [
     { label: "派活", value: "0" }, { label: "完成", value: "0" }, { label: "失败", value: "0" }, { label: "审查通过", value: "—", hint: "没审查过" },
   ]);
+});
+
+test("多久以前：刚刚、分钟、小时，一天以上写时间；中枢自己显示成“服务器”", () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  assert.deepEqual([at(0.5), at(2), at(59), at(61), at(23 * 60 + 59)].map((t) => agoText(t, now)), ["刚刚", "2 分钟前", "59 分钟前", "1 小时前", "23 小时前"]);
+  assert.equal(agoText(new Date(2026, 11, 11, 9, 5).toISOString(), now), "昨天 09:05");
+  assert.equal(agoText("乱写的", now), "乱写的");
+  assert.equal(agoText("", now), "");
+  assert.deepEqual([deviceName("server"), deviceName("laptop")], ["服务器", "laptop"]);
 });
 
 test("时间：今天、昨天、本年、跨年；作废时间", () => {
@@ -146,10 +239,11 @@ test("今天自动派的进度条：超过上限算满；上限是 0 时用过�
 
 test("在线状态和执行器行上的标记", () => {
   assert.deepEqual([true, false, null].map((o) => onlineView(o).text), ["在线", "离线", "不知道"]);
-  assert.deepEqual(agentFlags({ enabled: true, login: "已登录" }), []);
-  assert.deepEqual(agentFlags({ enabled: false, login: "未登录" }).map((f) => f.text), ["已停用", "未登录"]);
-  assert.deepEqual(agentFlags({ enabled: true, login: "未安装" }).map((f) => f.text), ["未安装"]);
-  assert.deepEqual(agentFlags({ enabled: true, login: "没检测过" }), []);
+  assert.deepEqual(agentFlags({ enabled: true, login: "已登录", pause: null }), []);
+  assert.deepEqual(agentFlags({ enabled: false, login: "未登录", pause: null }).map((f) => f.text), ["已停用", "未登录"]);
+  assert.deepEqual(agentFlags({ enabled: true, login: "未安装", pause: null }).map((f) => f.text), ["未安装"]);
+  assert.deepEqual(agentFlags({ enabled: true, login: "没检测过", pause: null }), []);
+  assert.deepEqual(agentFlags({ enabled: true, login: "已登录", pause: { kind: "login", reason: "登录失效", at: "t", until: null } }), [{ text: "暂停", tone: "wait" }]);
 });
 
 test("按设备分组：设备按名字、组内按种类排；设备在线取执行器里最好的", () => {
@@ -160,11 +254,19 @@ test("按设备分组：设备按名字、组内按种类排；设备在线取�
   assert.deepEqual(groupByDevice([]), []);
 });
 
+test("总览的设备卡片：登记了执行器的按设备分组，再补上探测过、还没有执行器的设备；在线以探测的设备状态为准", () => {
+  const agents = [info({ key: "laptop/codex", device: "laptop", online: null }), info({ key: "desktop/codex", device: "desktop", online: true })];
+  const dev = (name: string, online: boolean | null) => ({ name, os: "windows", online, probed_at: "", error: "", found: [] });
+  assert.deepEqual(deviceCards(agents, [dev("desktop", false), dev("laptop", true), dev("server", true)]).map((c) => [c.device, c.agents.length, c.online]), [["desktop", 1, false], ["laptop", 1, true], ["server", 0, true]]);
+  assert.deepEqual(deviceCards(agents, [dev("laptop", null)]).map((c) => [c.device, c.online, c.info?.name]), [["desktop", true, undefined], ["laptop", null, "laptop"]], "探测的状态不知道时用执行器的");
+});
+
 test("这个执行器最近的派活、选中项失效时回到自动指派", () => {
   const records = ["a", "b", "a", "c"].map((agent, i) => ({ id: String(i), agent, at: "t" }));
   assert.deepEqual(recordsOf(records, "a").map((r) => r.id), ["0", "2"]);
   assert.equal(recordsOf(records, "a", 1).length, 1);
   assert.equal(validSel("log", []), "log");
+  assert.equal(validSel("changes", []), "changes");
   assert.equal(validSel("laptop/codex", [info()]), "laptop/codex");
   assert.equal(validSel("gone/x", [info()]), "auto");
   assert.equal(taskTitle({ id: "i", task: "第一行\n第二行" }), "第一行");
@@ -191,5 +293,12 @@ test("每天上限：0 到 1000 的整数；说明最多 2000 字（按字算）
 test("请求体", () => {
   assert.deepEqual(JSON.parse(setBody(settingPath("daily_cap"), 30)), { path: "settings.daily_cap", value: 30 });
   assert.deepEqual(JSON.parse(setBody(agentPath("laptop/codex", "notes"), "说明")), { path: "agents.laptop/codex.notes", value: "说明" });
-  assert.deepEqual(JSON.parse(sessionSetBody("s1", null)), { session: "s1", value: null });
+  assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "auto" })), { session: "s1", value: null }, "自动不存");
+  assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "none" })), { session: "s1", value: { mode: "none" } });
+  assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "only", agent: "codex", model: "", effort: "" })), { session: "s1", value: { mode: "only", agent: "codex" } });
+  assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "only", agent: "codex", model: "m", effort: "high" })), { session: "s1", value: { mode: "only", agent: "codex", model: "m", effort: "high" } }, "旧 exe 存的模型、强度原样带上");
+  assert.deepEqual(JSON.parse(participantsBody("s1")), { session: "s1" });
+  assert.deepEqual(JSON.parse(talkBody("t-1")), { id: "t-1" });
+  assert.deepEqual(JSON.parse(undoBody("c1")), { id: "c1" });
+  assert.deepEqual(JSON.parse(unlockBody("laptop/codex", "model")), { agent: "laptop/codex", field: "model" });
 });

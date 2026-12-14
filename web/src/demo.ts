@@ -321,7 +321,7 @@ export function setupDemo(store: Store): void {
     if (!params.has("s")) store.select("approval");
     store.openPane("side");
   }
-  // `?view=agents`：打开设备 / 智能体配置页（`&agent=<key>|auto|log` 选中一项）；假数据在 demoAgents.ts。
+  // `?view=agents`：打开设备 / 智能体配置页（`&agent=<key>|auto|log|changes` 选中一项）；假数据和场景参数在 demoAgents.ts。
   if (params.get("view") === "agents") {
     store.clickView("agents", false);
     const agent = params.get("agent");

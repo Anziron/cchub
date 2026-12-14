@@ -1,6 +1,9 @@
-// 开发时的假登记表（demo.ts 用）：两台设备、几个执行器、十来条覆盖各状态的派活记录、一条排队的活。
-// `?view=agents` 打开配置页（`&agent=laptop/codex|auto|log` 选中一项）；`?scene=agents-old` 旧 hubd 不认识这个请求；
-// `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置总是失败；`?scene=agents-broken` 登记表读不出（带提示）。
+// 开发时的假登记表（demo.ts 用）：两台设备和中枢、几个执行器（订阅、按量计费、暂停、只接讨论）、托管记录、十来条覆盖各状态的
+// 派活记录（含一场两轮的讨论）、一条排队的活。
+// `?view=agents` 打开配置页（`&agent=laptop/codex|auto|log|changes` 选中一项）；`?scene=agents-old` 旧 hubd 不认识这个请求；
+// `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置、撤销总是失败；`?scene=agents-broken` 登记表读不出（带提示）；
+// `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%。
+// 输入框「协同」：`?people=1|2|3` 这个对话里有几个参与者（3 个时 codex 在跑），`?collab=only|none|legacy` 限制（legacy 是旧 exe 存的带模型、强度）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
 import type { UiEvent } from "./generated/UiEvent.ts";
 
@@ -11,30 +14,68 @@ const iso = (agoMinutes: number) => new Date(now - agoMinutes * MIN).toISOString
 type Obj = Record<string, unknown>;
 
 const efforts = ["low", "medium", "high", "xhigh"];
+const quota = (windows: [string, number, number | null, number | null][], checkedAgo = 6, plan = "") => ({
+  allowed: null, plan, checked_at: iso(checkedAgo),
+  windows: windows.map(([name, used, minutes, resetIn]) => ({ name, used, minutes, resets_at: resetIn === null ? null : iso(-resetIn) })),
+});
+const seen = (extra: Obj): Obj => ({
+  installed: true, version: "", login: "account", plan: "", provider: "", device_model: "", device_effort: "", install: "", quota: null,
+  quota_error: "", relay_error: "", error: "", probed_at: iso(4), models_at: iso(4), ...extra,
+});
+const official = (id: string, desc: string, extra: Obj = {}) => ({ id, name: id.toUpperCase(), desc, efforts: ["low", "medium", "high", "xhigh"], default_effort: "low", notes: "", ...extra });
+const stats = (total: number, done: number, failed: number, pass = 0, fail = 0) => ({ total, done, failed, review_pass: pass, review_fail: fail });
 
 const agents: Obj[] = [
   {
-    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "", effort: "", efforts,
+    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "", efforts, locked: [], version: "0.177.4", billing: "subscription", pause: null, talk: true,
     models: [
-      { id: "gpt-6.1-sol", notes: "复杂任务的默认选择" },
-      { id: "gpt-6.1-mini", notes: "快、便宜，适合找文件、批量小改" },
-      { id: "gpt-6-codex", notes: "长时间改代码时更稳" },
+      official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择" }),
+      official("gpt-6-astra", "Most capable model for hard problems."),
+      official("gpt-6-codex", "Long-running coding tasks.", { notes: "长时间改代码时更稳" }),
     ],
     notes: "主力执行器：只读调查和跨文件改动都可以。大任务先拆开再派。", scratch: "D:\\scratch\\public", online: true, login: "已登录",
-    stats: { total: 9, done: 6, failed: 1, review_pass: 4, review_fail: 1 },
+    observed: seen({ version: "0.177.4", plan: "Plus", install: "npm", device_model: "gpt-6.1-sol", quota: quota([["5 小时", 34, 300, 130], ["每周", 62, 10080, 3 * 1440]], 6, "Plus") }),
+    stats: stats(9, 6, 1, 4, 1),
   },
   {
-    key: "desktop/codex", device: "desktop", exec: "codex", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts,
-    models: [{ id: "gpt-6.1-sol", notes: "复杂任务的默认选择" }, { id: "gpt-6.1-mini", notes: "快、便宜，适合找文件、批量小改" }],
-    notes: "", scratch: "", online: false, login: "已登录",
-    stats: { total: 3, done: 1, failed: 1, review_pass: 0, review_fail: 0 },
+    key: "desktop/codex", device: "desktop", exec: "codex", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts, locked: ["enabled", "version"], version: "0.169.1", billing: "metered", pause: null, talk: true,
+    models: [
+      official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择", relay: true }),
+      official("gpt-6.1-mini", "Smaller, faster and cheaper.", { notes: "快、便宜，适合找文件、批量小改", relay: true }),
+      official("gpt-6-astra", "Most capable model for hard problems.", { relay: false }),
+    ],
+    notes: "", scratch: "", online: false, login: "已登录（API key）",
+    observed: seen({ version: "0.169.1", login: "apikey", provider: "relay-a", install: "npm", probed_at: iso(300), models_at: iso(300) }),
+    stats: stats(3, 1, 1),
   },
   {
-    key: "desktop/cursor", device: "desktop", exec: "cursor", enabled: false, model: "", effort: "", efforts: [],
+    key: "desktop/cursor", device: "desktop", exec: "cursor", enabled: true, model: "", effort: "", efforts: [], locked: [], version: "", billing: "subscription", talk: false,
+    pause: { kind: "exec", reason: "cursor 暂停作为执行器：只能用官方后台的模型，用不了设备上配的中转。需要时在服务器上恢复。", at: iso(1500), until: null },
     models: [{ id: "auto", notes: "由 cursor 自己挑模型" }],
-    notes: "还没登录，先别用。", scratch: "", online: false, login: "未登录",
-    stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 },
+    notes: "", scratch: "", online: false, login: "已登录",
+    observed: seen({ version: "2026.10.22", probed_at: iso(300) }),
+    stats: stats(0, 0, 0),
   },
+  {
+    key: "laptop/grok", device: "laptop", exec: "grok", enabled: true, model: "grok-4.7", effort: "", efforts: [], locked: [], version: "", billing: "subscription", pause: null, talk: true,
+    models: [{ id: "grok-4.7", name: "", desc: "", efforts: [], notes: "" }],
+    notes: "", scratch: "", online: true, login: "已登录",
+    observed: seen({ version: "2.0.21", plan: "Free", quota: quota([["grok 额度", 11, null, 25 * 1440]], 6, "Free") }),
+    stats: stats(2, 2, 0),
+  },
+  {
+    key: "server/antigravity", device: "server", exec: "antigravity", enabled: true, model: "", effort: "", efforts: ["low", "medium", "high", "xhigh", "max"], locked: [], version: "", billing: "subscription", pause: null, talk: true,
+    models: ["neon-high", "neon-xhigh", "neon-medium", "neon-low", "carbon-high", "carbon-medium", "hydrogen-high", "hydrogen-low", "orchestrator", "sonnet-5.5"].map((m) => ({ id: `gemini-4-${m}`, name: "", desc: "", efforts: [], notes: "" })),
+    notes: "", scratch: "", online: true, login: "已登录",
+    observed: seen({ version: "1.5.30", probed_at: iso(6), quota: quota([["Gemini 每周", 1, 10080, 6 * 1440], ["Gemini 5 小时", 1, 300, 200], ["Claude / GPT 每周", 0, 10080, null], ["Claude / GPT 5 小时", 0, 300, null]]) }),
+    stats: stats(2, 1, 0),
+  },
+];
+
+const devices: Obj[] = [
+  { name: "desktop", os: "windows", online: false, probed_at: iso(300), error: "", found: [] },
+  { name: "laptop", os: "windows", online: true, probed_at: iso(4), error: "", found: [] },
+  { name: "server", os: "linux", online: true, probed_at: iso(6), error: "", found: [] },
 ];
 
 const SUMMARY = `**结论**：登录失败的根因是令牌刷新那一步没带上租户。
@@ -56,8 +97,39 @@ def test_refresh_uses_current_tenant():
 
 const record = (id: string, agent: string, ago: number, extra: Obj): Obj => ({ id, agent, at: iso(ago), updated: iso(ago - 1), origin: "cc-exec", ...extra });
 
+// 一场两轮的讨论：第一轮问了三家，第二轮追问两家（反重力还在答）。
+const TALK = "t-20261214-101500-9f3c2a";
+const Q1 = `桌面客户端的本机缓存：按会话分文件存，还是全放进一个 SQLite 文件？
+背景：只有一个人用，会话几百个，每个几 MB 到几十 MB；要能按会话清理、搬目录。
+请各说一个最主要的优点，再给出你的选择，不超过 150 字。`;
+const Q2 = "接着上一轮：如果以后要在所有会话里搜索文字，你的选择会变吗？一句话。";
+const answers1 = [
+  { agent: "laptop/codex", record: `${TALK}-1-1`, status: "done", model: "gpt-6.1-sol", effort: "low", duration_s: 14, at: iso(24), error: "",
+    text: "**按会话分文件**。\n\n- 分文件：清理、搬目录就是删文件、挪文件，坏一个不牵连别的。\n- SQLite：跨会话查询快。\n\n单人本机缓存没有复杂查询，简单更重要。" },
+  { agent: "laptop/grok", record: `${TALK}-1-2`, status: "done", model: "grok-4.7", effort: "", duration_s: 34, at: iso(23), error: "",
+    text: "结论：**选 SQLite**。分文件的优点是会话隔离；SQLite 写入原子、便于列表和搜索。若只整段存取、从不跨会话查，分文件更简单。" },
+  { agent: "server/antigravity", record: `${TALK}-1-3`, status: "done", model: "gemini-4-neon-high", effort: "", duration_s: 31, at: iso(23), error: "",
+    text: "选**按会话分文件**：按会话清理和搬目录是硬需求，文件系统天然支持；SQLite 的优势在跨会话检索，这里用不上。" },
+];
+const answers2 = [
+  { agent: "laptop/codex", record: `${TALK}-2-1`, status: "done", model: "gpt-6.1-sol", effort: "low", duration_s: 9, at: iso(14), error: "",
+    text: "不变：搜索可以另建一个可重建的索引文件，缓存本身仍按会话分文件。" },
+];
+const talk: Obj = {
+  version: 1, id: TALK, session: "rich", created: iso(25), updated: iso(14),
+  rounds: [
+    { round: 1, at: iso(25), question: Q1, agents: answers1.map((a) => a.agent), answers: answers1 },
+    { round: 2, at: iso(15), question: Q2, agents: ["laptop/codex", "server/antigravity"], answers: answers2 },
+  ],
+};
+const talkRecord = (a: Obj, round: number, ago: number, question: string, status = String(a.status)) =>
+  record(String(a.record), String(a.agent), ago, { status, mode: "ro", task_type: "讨论", task: round > 1 ? `${Q1.split("\n")[0]}（第 ${round} 轮）` : question.split("\n")[0], talk: TALK, model: a.model, duration_s: a.duration_s, summary: a.text, session: "rich" });
+
 const records: Obj[] = [
-  record("20261212-143012-a1c9e0", "laptop/codex", 4, { status: "started", mode: "ro", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high" }),
+  record("20261212-143012-a1c9e0", "laptop/codex", 4, { status: "started", mode: "ro", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high", session: "rich" }),
+  record(`${TALK}-2-2`, "server/antigravity", 15, { status: "started", mode: "ro", task_type: "讨论", task: `${Q1.split("\n")[0]}（第 2 轮）`, talk: TALK, session: "rich" }),
+  talkRecord(answers2[0]!, 2, 15, Q2),
+  ...answers1.map((a) => talkRecord(a, 1, 25, Q1)),
   record("20261212-141500-b7d311", "desktop/codex", 38, { status: "queued", queued: true, mode: "ro", task_type: "只读调查", task: "统计各模块的测试覆盖率", project: "desktop:E:\\billing", expires: iso(-1380) }),
   record("20261212-091755-8004f1", "laptop/codex", 330, { status: "done", mode: "ro", task_type: "只读调查", task: "登录失败的根因\n（任务单第二行不显示在列表里）", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high", duration_s: 41, cost_usd: 0.12, summary: SUMMARY, review: "pass", review_note: "和我自己查到的一致，已按它改。", session: "rich" }),
   record("20261212-083000-c10aa2", "laptop/codex", 400, { status: "done", mode: "rw", task_type: "改代码", task: "把重试逻辑抽成一个函数", project: "laptop:D:\\demo-api", model: "gpt-6-codex", effort: "medium", duration_s: 312, cost_usd: 0.86, summary: "改了 `auth/retry.py`，抽出 `with_retry()`，测试全绿。", review: "fail", review_note: "漏改了一处调用，返工后才通过。" }),
@@ -75,18 +147,57 @@ const queue: Obj[] = [
   { id: "20261212-141500-b7d311", agent: "desktop/codex", device: "desktop", exec: "codex", mode: "ro", title: "统计各模块的测试覆盖率", origin: "cc-exec", session: "rich", at: iso(38), expires: iso(-1380), online: false, expired: false },
 ];
 
+const managedChange = (id: string, ago: number, path: string, old: unknown, value: unknown, source: string, reason: string): Obj => ({ id, at: iso(ago), path, old, new: value, by: "managed", source, reason });
+const ids = (list: Obj[]) => list.map((m) => ({ id: m.id }));
+const changes: Obj[] = [
+  managedChange("c20261214-06", 12, "agents.laptop/codex.model", "gpt-6-codex", "gpt-6.1-sol", "codex model/list", "跟官方推荐的默认模型（原来是 gpt-6-codex）"),
+  managedChange("c20261214-05", 12, "agents.laptop/codex.models", [...ids((agents[0]!.models as Obj[]).slice(1)), { id: "gpt-6-luna" }], agents[0]!.models, "codex model/list", "按官方模型清单同步：新增 gpt-6.1-sol，去掉 gpt-6-luna"),
+  managedChange("c20261214-04", 40, "agents.laptop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
+  { id: "c20261214-03", at: iso(180), path: "agents.desktop/codex.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c20261214-02", reason: "撤销升级：设备空闲时装回 0.169.1（15 分钟内），之后固定在这个版本，交回托管就接着自动升" },
+  managedChange("c20261214-02", 240, "agents.desktop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
+  managedChange("c20261213-01", 1500, "agents.desktop/cursor.pause", null, agents[2]!.pause, "cc-exec", "暂停：cursor 暂停作为执行器：只能用官方后台的模型，用不了设备上配的中转。"),
+  managedChange("c20261213-00", 1510, "agents.laptop/grok", null, "added", "probe", "探测到新的执行器，已登录，自动登记并启用"),
+  { id: "c20261212-09", at: iso(2900), path: "agents.desktop/codex.enabled", old: true, new: false, by: "ui" },
+  { at: iso(3000), path: "settings.daily_cap", old: 30, new: 20, by: "ui" },
+];
+
 const settings: Obj = { auto: false, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" };
 const choices = new Map<string, Obj | null>();
+const params = () => new URLSearchParams(location.search);
+
+/** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%）。 */
+function sceneAgents(scene: string | null): Obj[] {
+  if (scene === "agents-empty") return [];
+  return agents.map((a) => {
+    if (a.key !== "laptop/codex") return a;
+    const o = a.observed as Obj;
+    if (scene === "agents-paused" && !resumed) return { ...a, pause: PAUSED };
+    if (scene === "agents-stale") return { ...a, observed: { ...o, quota: { ...(o.quota as Obj), checked_at: iso(170) } } };
+    if (scene === "agents-over") return { ...a, observed: { ...o, quota: quota([["5 小时", 45, 300, 130], ["每周", 86, 10080, 2 * 1440]], 6, "Plus") } };
+    return a;
+  });
+}
+const PAUSED = { kind: "failures", reason: "连续 3 次派活失败，暂停 1 小时；最近一次：执行器退出：额度不足。", at: iso(20), until: iso(-40) };
+/** `?scene=agents-paused` 里点了“马上恢复”。 */
+let resumed = false;
 
 const listJson = (scene: string | null) =>
   JSON.stringify({
     version: 1,
     settings: scene === "agents-broken" ? { ...settings, broken: "registry.json 第 12 行不是合法的 JSON" } : settings,
     used_today: 3,
-    agents: scene === "agents-empty" ? [] : agents,
+    agents: sceneAgents(scene),
+    devices: scene === "agents-empty" ? [] : devices,
   });
 
-/** 改一个路径；不合格返回原因（和 `cc-agents hub set` 的话一样）。 */
+const changesJson = (scene: string | null) => {
+  const pause = managedChange("c20261214-pause", 20, "agents.laptop/codex.pause", null, PAUSED, "dispatch", `暂停：${PAUSED.reason}`);
+  const undone = { id: "c20261214-resume", at: iso(0), path: "agents.laptop/codex.pause", old: PAUSED, new: null, by: "ui", undo: "c20261214-pause", reason: "撤销托管的暂停，马上恢复" };
+  const extra = scene === "agents-paused" ? (resumed ? [undone, pause] : [pause]) : [];
+  return { version: 1, changes: scene === "agents-empty" ? [] : [...extra, ...changes] };
+};
+
+/** 改一个路径；不合格返回原因（和 `cc-agents hub set` 的话一样）。手动改的执行器字段锁定。 */
 function apply(path: string, value: unknown): string | null {
   if (path === "settings.auto") {
     if (typeof value !== "boolean") return "cc-agents: settings.auto 要是 true 或 false";
@@ -103,9 +214,58 @@ function apply(path: string, value: unknown): string | null {
   if (!m || !agent) return `cc-agents: 不能改 ${path}`;
   if (m[2] === "enabled" && typeof value !== "boolean") return `cc-agents: ${path} 要是 true 或 false`;
   if (m[2] !== "enabled" && typeof value !== "string") return `cc-agents: ${path} 要是字符串`;
+  changes.unshift({ id: `c-demo-${changes.length}`, at: iso(0), path, old: agent[m[2]], new: value, by: "ui" });
   agent[m[2]] = value;
+  agent.locked = [...new Set([...(agent.locked as string[]), m[2]])];
   return null;
 }
+
+/** 撤销一条托管改动（同 `cc-agents undo`）：恢复旧值并锁定；暂停撤了就是恢复、不锁。 */
+function undo(id: string): string | null {
+  const c = changes.find((x) => x.id === id);
+  if (!c) return `cc-agents: 没有编号 ${id} 的改动（cc-agents changes 看）`;
+  if (c.by !== "managed") return "cc-agents: 只能撤销托管做的改动；自己改的直接改回去";
+  const m = /^agents\.(.+)\.([a-z_]+)$/.exec(String(c.path));
+  const agent = m && agents.find((a) => a.key === m[1]);
+  if (!m || !agent) return `cc-agents: 这条改动撤不了：${String(c.path)}`;
+  if (JSON.stringify(agent[m[2]]) !== JSON.stringify(c.new)) return `cc-agents: ${m[1]} 的 ${m[2]} 已经又改过，这条撤不了`;
+  agent[m[2]] = c.old;
+  if (m[2] !== "pause") agent.locked = [...new Set([...(agent.locked as string[]), m[2]])];
+  changes.unshift({ id: `c-demo-${changes.length}`, at: iso(0), path: c.path, old: c.new, new: c.old, by: "ui", undo: id, reason: m[2] === "pause" ? "撤销托管的暂停，马上恢复" : "撤销托管改动，这一项锁定" });
+  return null;
+}
+
+/** 交回托管（同 `cc-agents unlock`）。 */
+function unlock(key: string, field: string): string | null {
+  const agent = agents.find((a) => a.key === key);
+  if (!agent) return `cc-agents: 没有这一项：${key}`;
+  const old = agent.locked as string[];
+  agent.locked = old.filter((f) => f !== field);
+  changes.unshift({ id: `c-demo-${changes.length}`, at: iso(0), path: `agents.${key}.locked`, old, new: agent.locked, by: "ui", reason: `${field} 交回托管` });
+  return null;
+}
+
+/** `?people=1|2|3`：这个对话里的参与者（3 个时 codex 在跑）。 */
+function people(): Obj[] {
+  const n = Number(params().get("people") ?? 0);
+  const all = [
+    { agent: "laptop/codex", exec: "codex", device: "laptop", status: n >= 3 ? "started" : "done", running: n >= 3, task: n >= 3 ? "查一下 CI 里为什么偶尔超时" : "登录失败的根因", task_type: "只读调查", talk: "", at: iso(n >= 3 ? 4 : 330), updated: iso(n >= 3 ? 1 : 329), count: 3 },
+    { agent: "laptop/grok", exec: "grok", device: "laptop", status: "done", running: false, task: Q1.split("\n")[0], task_type: "讨论", talk: TALK, at: iso(25), updated: iso(23), count: 1 },
+    { agent: "server/antigravity", exec: "antigravity", device: "server", status: "failed", running: false, task: `${Q1.split("\n")[0]}（第 2 轮）`, task_type: "讨论", talk: TALK, at: iso(15), updated: iso(13), count: 2 },
+  ];
+  return all.slice(0, Math.max(0, Math.min(3, n)));
+}
+
+/** `?collab=only|none|legacy`（`codex` 是旧参数，同 only）：每个对话一开始的限制。 */
+function presetCollab(): Obj | null {
+  const c = params().get("collab");
+  if (c === "only" || c === "codex") return { mode: "only", agent: "codex" };
+  if (c === "legacy") return { mode: "only", agent: "codex", model: "gpt-6.1-sol", effort: "high" };
+  if (c === "none") return { mode: "none" };
+  return null;
+}
+
+const collabOf = (session: string): Obj => (choices.has(session) ? choices.get(session) : presetCollab()) ?? { mode: "auto" };
 
 /** 处理一个 `agents` 请求（demo.ts 的假 hub 调用）。 */
 export function demoAgents(op: string, body: string, scene: string | null, emit: (event: UiEvent) => void): void {
@@ -117,33 +277,54 @@ export function demoAgents(op: string, body: string, scene: string | null, emit:
   const reply = (json: object | null, error: string | null = null) =>
     queueMicrotask(() => emit({ type: "agents", op, json: json ? JSON.stringify(json) : null, error }));
   const input = body ? (JSON.parse(body) as Obj) : {};
+  const write = (run: () => string | null) => {
+    // `?scene=agents-error`：不管改什么都失败，看就近的错误提示。
+    const error = scene === "agents-error" ? "cc-agents: 登记表文件只读，不能保存" : run();
+    if (error) reply(null, error);
+    else queueMicrotask(() => emit({ type: "agents", op, json: listJson(scene), error: null }));
+  };
   switch (op) {
     case "list":
       queueMicrotask(() => emit({ type: "agents", op, json: listJson(scene), error: null }));
       break;
     case "log":
-      reply({ version: 1, records: scene === "agents-empty" ? [] : records });
+      reply({ version: 1, records: scene === "agents-empty" ? [] : records, notices: [] });
       break;
     case "queue":
       reply({ version: 1, items: scene === "agents-empty" ? [] : queue });
       break;
-    case "set": {
-      // `?scene=agents-error`：不管改什么都失败，看就近的错误提示。
-      const error = scene === "agents-error" ? `cc-agents: ${String(input.path)} 不能保存，登记表文件只读` : apply(String(input.path), input.value);
-      if (error) reply(null, error);
-      else queueMicrotask(() => emit({ type: "agents", op, json: listJson(scene), error: null }));
+    case "changes":
+      reply(changesJson(scene));
+      break;
+    case "set":
+      write(() => apply(String(input.path), input.value));
+      break;
+    case "undo":
+      write(() => {
+        if (scene === "agents-paused" && input.id === "c20261214-pause") {
+          resumed = true;
+          return null;
+        }
+        return undo(String(input.id));
+      });
+      break;
+    case "unlock":
+      write(() => unlock(String(input.agent), String(input.field)));
+      break;
+    case "participants": {
+      const session = String(input.session);
+      reply({ version: 1, session, collab: collabOf(session), participants: people() });
       break;
     }
-    case "session-get": {
-      // `?collab=codex`：每个对话都已经在「协同」里指定了 codex（看按钮上的字和面板）。
-      const preset = new URLSearchParams(location.search).get("collab") === "codex" ? { exec: "codex", model: "gpt-6.1-sol", effort: "high", fast: false } : null;
-      const id = String(input.session);
-      reply({ version: 1, session: input.session, value: choices.has(id) ? choices.get(id) ?? null : preset });
+    case "session-set": {
+      const session = String(input.session);
+      choices.set(session, (input.value as Obj | null) ?? null);
+      reply({ version: 1, session, value: null, collab: collabOf(session) });
       break;
     }
-    case "session-set":
-      choices.set(String(input.session), (input.value as Obj | null) ?? null);
-      reply({ version: 1, session: input.session, value: choices.get(String(input.session)) ?? null });
+    case "talk":
+      if (input.id === TALK) reply(talk);
+      else reply(null, `cc-agents: 没有讨论 ${String(input.id)}`);
       break;
     default:
       reply(null, `cc-agents: 不认识的操作 ${op}`);

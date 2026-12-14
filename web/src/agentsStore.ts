@@ -1,31 +1,42 @@
 /**
- * 设备 / 智能体配置页的状态：登记表（`list`）、派活记录（`log`）、排队的活（`queue`）、改配置（`set`）、
- * 对话里手动指定的执行器（`session-get` / `session-set`）。`store.ts` 持有一个实例（`store.agents`），
- * 把 `agents` 事件和旧 hubd 的报错转给它；发送由 `store.ts` 给的 `host.send` 完成（hubd 原样交给服务器上的
- * `cc-agents hub <op>`）。解析和校验在 `agents.ts`。
+ * 设备 / 智能体配置页和输入框「协同」的状态：登记表（`list`）、派活记录（`log`）、排队的活（`queue`）、托管记录（`changes`）、
+ * 改配置（`set`）、撤销托管改动（`undo`）、交回托管（`unlock`）、对话的参与者和「协同」限制（`participants` / `session-set`）、
+ * 讨论原话（`talk`）。`store.ts` 持有一个实例（`store.agents`），把 `agents` 事件和旧 hubd 的报错转给它；发送由
+ * `store.ts` 给的 `host.send` 完成（hubd 原样交给服务器上的 `cc-agents hub <op>`）。解析和校验在 `agents.ts`。
  *
- * 回复里只有 `op`、没有请求编号，所以：`list` / `log` / `queue` 同一时间各只问一次；`set` 排队一个个发
- * （回复一定对得上正在改的那个路径）；`session-get` / `session-set` 按回复里的 `session` 对应，出错时回复里没有
- * `session`，这个 op 所有在等的请求一起报错。
+ * 回复里只有 `op`、没有请求编号，所以：`list` / `log` / `queue` / `changes` 同一时间各只问一次（在读时又要最新的，
+ * 回来后再读一次）；`set` / `undo` / `unlock` 排成一队一个个发（回复一定对得上正在发的那个，成功的都重读托管记录）；
+ * `participants` / `session-set` 按回复里的 `session`、`talk` 按回复里的 `id` 对应，出错时回复里没有这些，这个 op
+ * 所有在等的请求一起报错。
  */
 import type { UiEvent } from "./generated/UiEvent.ts";
 import {
+  COLLAB_AUTO,
   isAgentsUnsupported,
   OLD_HUBD,
   parseAgentList,
+  parseChanges,
   parseLog,
+  parseParticipants,
   parseQueue,
   parseSessionReply,
-  sessionGetBody,
+  parseTalk,
+  participantsBody,
   sessionSetBody,
   setBody,
+  talkBody,
+  undoBody,
+  unlockBody,
   validSel,
   type AgentList,
   type AgentSel,
+  type Change,
+  type Collab,
   type LogRecord,
   type Parsed,
+  type Participant,
   type QueueItem,
-  type SessionChoice,
+  type Talk,
 } from "./agents.ts";
 
 /** 一份读来的数据：还没有时 `data` 为 null；失败时保留上一次的结果，同时带错误。 */
@@ -40,9 +51,11 @@ export interface SaveState {
   error: string | null;
 }
 
+/** 一个对话的「协同」：限制和参与者（一个 `participants` 请求一起读回来）。 */
 export interface SessionState {
-  /** `null` 没有手动指定（按自动或总开关）；读到之前也是 null，看 `loaded`。 */
-  value: SessionChoice | null;
+  /** 读到之前是自动，看 `loaded`。 */
+  collab: Collab;
+  participants: Participant[];
   loaded: boolean;
   loading: boolean;
   saving: boolean;
@@ -60,22 +73,31 @@ const empty = <T>(): Load<T> => ({ data: null, loading: false, error: null });
 const NOT_CONNECTED = "没有连上服务器";
 const DISCONNECTED = "连接已断开";
 
-type ReadOp = "list" | "log" | "queue";
+type ReadOp = "list" | "log" | "queue" | "changes";
+/** 改登记表的操作：回复都是整份登记表，排成一队一个个发。 */
+type WriteOp = "set" | "undo" | "unlock";
 
 export class AgentsStore {
   list: Load<AgentList> = empty();
   log: Load<LogRecord[]> = empty();
   queue: Load<QueueItem[]> = empty();
+  changes: Load<Change[]> = empty();
   /** 旧 hubd 不认识 `agents`：不再问，重连后再试。 */
   unsupported = false;
   /** 配置页里选中的一项（只在内存里）。 */
   selected: AgentSel = "auto";
+  /** 保存状态，按键：`set` 是路径，撤销是 `undo:<编号>`，交回托管是 `unlock:<执行器>.<字段>`。 */
   private saves = new Map<string, SaveState>();
   private sessions = new Map<string, SessionState>();
-  /** 正在保存的指定改之前的值：保存失败时退回去。 */
-  private sessionBefore = new Map<string, SessionChoice | null>();
-  private setQueue: { path: string; value: unknown }[] = [];
-  private setActive: string | null = null;
+  /** 正在保存的限制改之前（服务器上已存下）的值：保存失败时退回去。 */
+  private sessionBefore = new Map<string, Collab>();
+  /** 每个对话还有几个 `session-set` 在等回复：最后一个回来才算存完。 */
+  private sessionSaves = new Map<string, number>();
+  private talks = new Map<string, Load<Talk>>();
+  /** 在读的时候又要最新的：回来后再读一次（读的 op，或 `s:<会话>`）。 */
+  private again = new Set<string>();
+  private writes: { op: WriteOp; key: string; body: string }[] = [];
+  private writing: { op: WriteOp; key: string } | null = null;
   private open = false;
   private host: AgentsHost;
 
@@ -98,10 +120,10 @@ export class AgentsStore {
     return validSel(this.selected, this.list.data?.agents ?? []);
   }
 
-  /** 读登记表、派活记录和排队的活。已经在读的不重复问。 */
+  /** 读登记表、派活记录、排队的活和托管记录。已经在读的不重复问。 */
   refresh(): void {
     if (this.unsupported) return;
-    for (const op of ["list", "log", "queue"] as const) this.read(op);
+    for (const op of ["list", "log", "queue", "changes"] as const) this.read(op);
     this.host.changed();
   }
 
@@ -124,9 +146,13 @@ export class AgentsStore {
     return this[op] as Load<unknown>;
   }
 
-  private read(op: ReadOp): void {
+  /** `fresh`：要改动之后的内容，在读的那次可能是改动前问的，回来后再读一次。 */
+  private read(op: ReadOp, fresh = false): void {
     const state = this.load(op);
-    if (state.loading) return;
+    if (state.loading) {
+      if (fresh) this.again.add(op);
+      return;
+    }
     if (!this.host.connected()) {
       state.error = NOT_CONNECTED;
       return;
@@ -151,34 +177,50 @@ export class AgentsStore {
     state.error = reason;
   }
 
-  /** 改一项配置（路径见 `agents.ts` 的 `settingPath` / `agentPath`）。成功后用回复里的整份登记表替换 `list`。 */
+  /** 改一项配置（路径见 `agents.ts` 的 `settingPath` / `agentPath`），手动改过的项服务器会锁定。成功后用回复里的整份登记表替换 `list`。 */
   set(path: string, value: unknown): void {
+    this.write("set", path, setBody(path, value));
+  }
+
+  /** 撤销一条托管改动（恢复旧值并锁定；服务器查“之后又改过”）。保存状态的键是 `undo:<编号>`。 */
+  undo(id: string): void {
+    this.write("undo", `undo:${id}`, undoBody(id));
+  }
+
+  /** 交回托管：去掉某一项的锁定，下一趟探测接管。保存状态的键是 `unlock:<执行器>.<字段>`。 */
+  unlock(agent: string, field: string): void {
+    this.write("unlock", `unlock:${agent}.${field}`, unlockBody(agent, field));
+  }
+
+  private write(op: WriteOp, key: string, body: string): void {
     if (this.unsupported) return;
-    this.saves.set(path, { saving: true, error: null });
-    this.setQueue.push({ path, value });
+    this.saves.set(key, { saving: true, error: null });
+    this.writes.push({ op, key, body });
     this.pump();
     this.host.changed();
   }
 
-  /** 一次只发一个 `set`：回复里没有路径，靠顺序对应。 */
+  /** 一次只发一个：回复里没有路径，靠顺序对应。 */
   private pump(): void {
-    if (this.setActive !== null) return;
-    const next = this.setQueue.shift();
+    if (this.writing !== null) return;
+    const next = this.writes.shift();
     if (!next) return;
     if (!this.host.connected()) {
-      this.saves.set(next.path, { saving: false, error: NOT_CONNECTED });
+      this.saves.set(next.key, { saving: false, error: NOT_CONNECTED });
       this.pump();
       return;
     }
-    this.setActive = next.path;
-    this.transmit("set", setBody(next.path, next.value), (reason) => this.finishSet(reason));
+    this.writing = { op: next.op, key: next.key };
+    this.transmit(next.op, next.body, (reason) => this.finishWrite(next.op, reason));
   }
 
-  private finishSet(error: string | null): void {
-    const path = this.setActive;
-    if (path === null) return;
-    this.setActive = null;
-    this.saves.set(path, { saving: false, error });
+  /** 改完：记下结果；成功的都会留一条改动记录，重读托管记录。 */
+  private finishWrite(op: WriteOp, error: string | null): void {
+    const active = this.writing;
+    if (active === null || active.op !== op) return;
+    this.writing = null;
+    this.saves.set(active.key, { saving: false, error });
+    if (error === null) this.read("changes", true);
     this.pump();
   }
 
@@ -195,41 +237,67 @@ export class AgentsStore {
     this.host.changed();
   }
 
-  // ---- 对话里手动指定的执行器 ----
+  // ---- 对话的「协同」：限制和参与者 ----
 
-  sessionChoice(id: string): SessionState {
-    return this.sessions.get(id) ?? { value: null, loaded: false, loading: false, saving: false, error: null };
+  sessionState(id: string): SessionState {
+    return this.sessions.get(id) ?? { collab: COLLAB_AUTO, participants: [], loaded: false, loading: false, saving: false, error: null };
   }
 
   private patchSession(id: string, patch: Partial<SessionState>): void {
-    this.sessions.set(id, { ...this.sessionChoice(id), ...patch });
+    this.sessions.set(id, { ...this.sessionState(id), ...patch });
   }
 
+  /** 读这个对话的参与者和限制；在读时又要读的，回来后再读一次（Claude 刚派了活，要最新的）。 */
   loadSession(id: string): void {
-    if (this.unsupported || this.sessionChoice(id).loading) return;
+    if (this.unsupported) return;
+    if (this.sessionState(id).loading) {
+      this.again.add(`s:${id}`);
+      return;
+    }
     if (!this.host.connected()) {
       this.patchSession(id, { error: NOT_CONNECTED });
       this.host.changed();
       return;
     }
     this.patchSession(id, { loading: true, error: null });
-    this.transmit("session-get", sessionGetBody(id), (reason) => this.patchSession(id, { loading: false, error: reason }));
+    this.transmit("participants", participantsBody(id), (reason) => this.patchSession(id, { loading: false, error: reason }));
     this.host.changed();
   }
 
-  /** 指定（`value`）或取消指定（`null`）这个对话用的执行器。 */
-  setSession(id: string, value: SessionChoice | null): void {
+  /** 改这个对话的限制（自动不存）。马上显示新的；失败时退回改之前的。 */
+  setSession(id: string, collab: Collab): void {
     if (this.unsupported) return;
     if (!this.host.connected()) {
       this.patchSession(id, { error: NOT_CONNECTED });
       this.host.changed();
       return;
     }
-    // 马上显示新的（下拉框不跳回去）；失败时退回改之前的。
-    const state = this.sessionChoice(id);
-    if (!this.sessionBefore.has(id)) this.sessionBefore.set(id, state.value);
-    this.patchSession(id, { saving: true, error: null, value });
-    this.transmit("session-set", sessionSetBody(id, value), (reason) => this.failSession(id, reason));
+    const state = this.sessionState(id);
+    if (!this.sessionBefore.has(id)) this.sessionBefore.set(id, state.collab);
+    this.sessionSaves.set(id, (this.sessionSaves.get(id) ?? 0) + 1);
+    this.patchSession(id, { saving: true, error: null, collab });
+    this.transmit("session-set", sessionSetBody(id, collab), (reason) => this.failSession(id, reason));
+    this.host.changed();
+  }
+
+  // ---- 讨论原话 ----
+
+  talk(id: string): Load<Talk> {
+    return this.talks.get(id) ?? empty();
+  }
+
+  /** 读一场讨论的原话（展开记录时）；再读时保留上一次的。 */
+  loadTalk(id: string): void {
+    if (this.unsupported) return;
+    const state = this.talk(id);
+    if (state.loading) return;
+    if (!this.host.connected()) {
+      this.talks.set(id, { ...state, error: NOT_CONNECTED });
+      this.host.changed();
+      return;
+    }
+    this.talks.set(id, { data: state.data, loading: true, error: null });
+    this.transmit("talk", talkBody(id), (reason) => this.talks.set(id, { ...this.talk(id), loading: false, error: reason }));
     this.host.changed();
   }
 
@@ -248,15 +316,25 @@ export class AgentsStore {
       case "queue":
         this.finishRead("queue", json, error, parseQueue);
         break;
-      case "set": {
+      case "changes":
+        this.finishRead("changes", json, error, parseChanges);
+        break;
+      case "set":
+      case "undo":
+      case "unlock": {
         const parsed = this.reply(json, error, parseAgentList);
         if (parsed.error === null) this.list = { data: parsed.value, loading: this.list.loading, error: null };
-        this.finishSet(parsed.error);
+        this.finishWrite(op, parsed.error);
         break;
       }
-      case "session-get":
+      case "participants":
+        this.finishParticipants(json, error);
+        break;
       case "session-set":
-        this.finishSession(op, json, error);
+        this.finishSessionSet(json, error);
+        break;
+      case "talk":
+        this.finishTalk(json, error);
         break;
     }
   }
@@ -271,30 +349,60 @@ export class AgentsStore {
     const parsed = this.reply(json, error, parse);
     // 失败时保留上一次的结果，界面同时提示错误。
     this[op] = { data: parsed.error === null ? (parsed.value as never) : this[op].data, loading: false, error: parsed.error } as never;
+    if (this.again.delete(op)) this.read(op);
   }
 
-  private finishSession(op: "session-get" | "session-set", json: string | null, error: string | null): void {
-    const busy = op === "session-get" ? "loading" : "saving";
-    const patch = (id: string, extra: Partial<SessionState>) => this.patchSession(id, { ...extra, [busy]: false });
-    const parsed = this.reply(json, error, parseSessionReply);
+  private finishParticipants(json: string | null, error: string | null): void {
+    const parsed = this.reply(json, error, parseParticipants);
     if (parsed.error === null) {
-      if (op === "session-set") this.sessionBefore.delete(parsed.value.session);
-      patch(parsed.value.session, { value: parsed.value.value, loaded: true, error: null });
+      const { session, collab, participants } = parsed.value;
+      // 正在存的限制以界面上的为准：这次读可能是保存前问的。
+      this.patchSession(session, { participants, loaded: true, loading: false, error: null, ...(this.sessionState(session).saving ? {} : { collab }) });
+      if (this.again.delete(`s:${session}`)) this.loadSession(session);
       return;
     }
-    // 出错的回复没有 `session`：这个 op 所有在等的请求都报错。
+    // 出错的回复没有 `session`：在等的都报错。
     for (const [id, state] of this.sessions) {
-      if (!state[busy]) continue;
-      if (op === "session-set") this.failSession(id, parsed.error);
-      else patch(id, { error: parsed.error });
+      if (!state.loading) continue;
+      this.again.delete(`s:${id}`);
+      this.patchSession(id, { loading: false, error: parsed.error });
     }
   }
 
-  /** 保存指定失败：退回改之前的值，记下原因。 */
+  private finishSessionSet(json: string | null, error: string | null): void {
+    const parsed = this.reply(json, error, parseSessionReply);
+    if (parsed.error === null) {
+      const { session, collab } = parsed.value;
+      const left = (this.sessionSaves.get(session) ?? 1) - 1;
+      if (left > 0) {
+        // 后面还有在存的：界面仍显示最后选的；这次存下的记成“改之前”，后面那次失败就退回到它。
+        this.sessionSaves.set(session, left);
+        this.sessionBefore.set(session, collab);
+        return;
+      }
+      this.sessionSaves.delete(session);
+      this.sessionBefore.delete(session);
+      this.patchSession(session, { collab, saving: false, error: null });
+      return;
+    }
+    for (const [id, state] of this.sessions) if (state.saving) this.failSession(id, parsed.error);
+  }
+
+  private finishTalk(json: string | null, error: string | null): void {
+    const parsed = this.reply(json, error, parseTalk);
+    if (parsed.error === null) {
+      this.talks.set(parsed.value.id, { data: parsed.value, loading: false, error: null });
+      return;
+    }
+    for (const [id, state] of this.talks) if (state.loading) this.talks.set(id, { ...state, loading: false, error: parsed.error });
+  }
+
+  /** 保存限制失败：退回改之前的值，记下原因。 */
   private failSession(id: string, reason: string): void {
-    const before = this.sessionBefore.has(id) ? this.sessionBefore.get(id)! : this.sessionChoice(id).value;
+    const before = this.sessionBefore.get(id) ?? this.sessionState(id).collab;
     this.sessionBefore.delete(id);
-    this.patchSession(id, { saving: false, error: reason, value: before });
+    this.sessionSaves.delete(id);
+    this.patchSession(id, { saving: false, error: reason, collab: before });
   }
 
   /** 旧 hubd 的报错（`store.ts` 在通用错误处理之前问一次）；是就地处理掉，返回 true。 */
@@ -317,13 +425,15 @@ export class AgentsStore {
   }
 
   private failAll(reason: string): void {
-    for (const op of ["list", "log", "queue"] as const) this.failRead(op, reason);
-    this.setQueue = [];
-    for (const [path, state] of this.saves) if (state.saving) this.saves.set(path, { saving: false, error: reason });
-    this.setActive = null;
+    for (const op of ["list", "log", "queue", "changes"] as const) this.failRead(op, reason);
+    this.again.clear();
+    this.writes = [];
+    for (const [key, state] of this.saves) if (state.saving) this.saves.set(key, { saving: false, error: reason });
+    this.writing = null;
     for (const [id, state] of this.sessions) {
       if (state.saving) this.failSession(id, reason);
       if (state.loading) this.patchSession(id, { loading: false, error: reason });
     }
+    for (const [id, state] of this.talks) if (state.loading) this.talks.set(id, { ...state, loading: false, error: reason });
   }
 }
