@@ -121,7 +121,8 @@ function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject
         ) : null}
       </div>
       {shown.map((s) => <SessionRow key={s.id} store={store} session={s} project={withProject ? describeCwd(s.cwd).project || SERVER_GROUP : undefined} />)}
-      {hidden > 0 ? <button className="row more" onClick={() => setShowAll(true)}>展开显示（{hidden}）</button> : null}
+      {/* `show-all` 是给检查脚本认的（scripts/scroll-check.mjs），文案改了不影响。 */}
+      {hidden > 0 ? <button className="row more show-all" onClick={() => setShowAll(true)}>展开显示（{hidden}）</button> : null}
       {showAll && !collapsed && sessions.length > VISIBLE_SESSIONS ? <button className="row more" onClick={() => setShowAll(false)}>收起</button> : null}
     </div>
   );
