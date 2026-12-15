@@ -27,14 +27,13 @@ function agents(...raws: object[]): AgentInfo[] {
 const input = (extra: Partial<TodoInput> = {}): TodoInput => ({ agents: [], devices: [], queue: [], changes: [], sessions: [], ...extra });
 const brief = (extra: Partial<TodoInput>) => todoItems(input(extra), NOW).map((t) => [t.kind, t.text, t.hint, t.action.kind]);
 
-test("要你处理·智能体用不了了：启用着，登录失效、连续失败、找不到，或没登录、没装；你停用的、中枢暂停的、正在升级的不列", () => {
+test("要你处理·智能体用不了了：启用着，登录失效、连续失败、找不到，或没登录、没装；你停用的、正在升级的不列", () => {
   const list = agents(
     { key: "laptop/codex", pause: { kind: "failures", reason: "连续 3 次失败", at: ago(20), until: local(17, 40) } },
     { key: "laptop/grok", exec: "grok", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
     { key: "desktop/codex", device: "desktop", pause: { kind: "missing", reason: "找不到 codex", at: ago(60) } },
     { key: "server/antigravity", device: "server", exec: "antigravity", login: "未登录" },
     { key: "desktop/grok", device: "desktop", exec: "grok", login: "未安装" },
-    { key: "desktop/cursor", device: "desktop", exec: "cursor", pause: { kind: "exec", reason: "中枢暂停", at: ago(60) } },
     { key: "home/codex", device: "home", pause: { kind: "upgrade", reason: "正在升级", at: ago(1) } },
     { key: "home/grok", device: "home", exec: "grok", enabled: false, login: "未登录", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
   );
@@ -53,7 +52,7 @@ const device = (name: string, online: boolean | null, probedAgo: number | null =
 test("要你处理·设备离线还有活在排队：按设备合成一条（几个活、最早什么时候作废），点开是那几个活；作废的、设备在线的不算", () => {
   const queue = parseQueue(JSON.stringify({ version: 1, items: [
     { id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", at: ago(38), expires: local(15, 0, 15), online: false, expired: false },
-    { id: "q2", agent: "desktop/cursor", device: "desktop", title: "列出没用到的导出", at: ago(10), expires: local(10, 0, 15), online: false, expired: false },
+    { id: "q2", agent: "desktop/codex", device: "desktop", title: "列出没用到的导出", at: ago(10), expires: local(10, 0, 15), online: false, expired: false },
     { id: "q3", agent: "desktop/codex", device: "desktop", title: "已经作废的", online: false, expired: true },
     { id: "q4", agent: "laptop/codex", device: "laptop", title: "设备在线，马上派", online: true },
     { id: "q5", agent: "home/codex", title: "旧 cc-agents 不报设备和在线：看设备列表" },
@@ -169,9 +168,9 @@ test("详情的设置行：名字和当前值，托管着的不标、手动改�
   assert.deepEqual(detailRows(locked!, { records: null, changes: 0 }).map((r) => [r.key, r.value, r.manual]), [
     ["model", "gpt-6.1-mini", true], ["effort", "默认", false], ["version", "0.169.1 · 固定", true], ["notes", "没写", false], ["log", "正在读取", false], ["changes", "0 条", false],
   ]);
-  const [cursor] = agents({ key: "desktop/cursor", exec: "cursor", model: "", efforts: [], observed: { installed: true, login: "account", version: "2026.10.22", install: "" } });
-  assert.deepEqual(detailRows(cursor!, { records: 0, changes: 1 }).map((r) => [r.key, r.value]), [
-    ["model", "设备上的默认"], ["version", "2026.10.22"], ["notes", "没写"], ["log", "0 条"], ["changes", "1 条"],
+  const [grok] = agents({ key: "desktop/grok", exec: "grok", model: "", efforts: [], observed: { installed: true, login: "account", version: "2.0.21", install: "" } });
+  assert.deepEqual(detailRows(grok!, { records: 0, changes: 1 }).map((r) => [r.key, r.value]), [
+    ["model", "设备上的默认"], ["version", "2.0.21"], ["notes", "没写"], ["log", "0 条"], ["changes", "1 条"],
   ]);
 });
 
@@ -217,7 +216,8 @@ test("派活记录一行一句：谁、做到哪（在查 / 查完 / 改完 / �
 test("认出派活和讨论的命令（和服务器上把关的钩子 dispatch-gate 同一套）：前面带 timeout、环境变量、bash -c 的也认；heredoc 正文不算；讨论对象去掉模型和强度，auto 写“几个智能体”", () => {
   assert.equal(dispatchText("timeout 600 cc-exec run codex ro t.md"), "要派 codex 只读调查");
   assert.equal(dispatchText("FOO=1 cc-exec run codex rw t.md -m gpt-6.1-sol"), "要派 codex 改代码");
-  assert.equal(dispatchText("bash -c 'cc-exec run cursor ro t.md'"), "要派 cursor 只读调查");
+  assert.equal(dispatchText("bash -c 'cc-exec run codex ro t.md'"), "要派 codex 只读调查");
+  assert.equal(dispatchText("cc-exec run cursor ro t.md"), null, "12-15 起只派 codex（cursor 去掉了，cc-exec 和钩子都不认）");
   assert.equal(dispatchText("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
   assert.equal(dispatchText("cat > q.md <<EOF\n问题\nEOF\ncc-exec ask auto q.md"), "要问几个智能体");
   assert.equal(dispatchText("cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md"), "要问 codex、laptop 的 grok");

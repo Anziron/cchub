@@ -71,7 +71,7 @@ export interface Observed {
   models_at: string;
 }
 
-/** 正在生效的暂停：探测定的（登录失效 login、找不到 missing、中枢暂停 exec）、连续失败 failures、正在升级 upgrade。 */
+/** 正在生效的暂停：探测定的（登录失效 login、找不到 missing）、连续失败 failures、正在升级 upgrade（中枢暂停一种的 exec 12-15 随 cursor 去掉了）。 */
 export interface Pause {
   kind: string;
   reason: string;
@@ -792,6 +792,16 @@ export function zh(...parts: string[]): string {
 
 /** `<设备>/<种类>` 写成“laptop 的 codex”（中枢自己写“服务器的 antigravity”）；只有种类的原样。 */
 export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", ref.slice(ref.indexOf("/") + 1)) : ref);
+
+/** 有产品标志的种类（`AgentIcon.tsx` 画）。 */
+export type AgentBrand = "codex" | "grok" | "antigravity";
+const BRANDS: readonly string[] = ["codex", "grok", "antigravity"] satisfies AgentBrand[];
+
+/** 种类或 `<设备>/<种类>` 用哪个产品标志（用户 12-15 要真实的产品图标）；别的种类、空的是 null，画通用图标。 */
+export const agentBrand = (ref: string): AgentBrand | null => {
+  const kind = ref.slice(ref.lastIndexOf("/") + 1);
+  return BRANDS.includes(kind) ? (kind as AgentBrand) : null;
+};
 
 /** 只写时分（按天分组的记录行用）；读不懂写空。 */
 export function clockText(iso: string | undefined): string {

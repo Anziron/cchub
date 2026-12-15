@@ -50,7 +50,7 @@ export function collabLabel(c: Collab, ps: Participant[]): string {
   return `协同：${collabMode(c)}；${ps.length ? `参与过：${kinds(ps).join("、")}` : "还没有智能体参与"}`;
 }
 
-const KIND_ORDER = ["codex", "cursor", "grok", "antigravity"];
+const KIND_ORDER = ["codex", "grok", "antigravity"];
 const rank = (kind: string) => (KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length);
 
 /** 面板“只用…”的一行（按种类）：只写名字，用不了的写一个原因（用户 12-15 定）。 */

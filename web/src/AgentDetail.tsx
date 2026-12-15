@@ -8,6 +8,7 @@ import {
   type AgentInfo, type AgentModel,
 } from "./agents.ts";
 import { autoUpgrades, detailRows, quotaBrief, statsText, versionOf, type DetailRow } from "./agentsBrief.ts";
+import { AgentIcon } from "./AgentIcon.tsx";
 import { RecordList } from "./AgentsLog.tsx";
 import { ChangeList, ManagedNote, PauseBanner, QuotaBars } from "./AgentsManaged.tsx";
 import { ChoiceRow, Fact, ItemRow, LayerHead, SaveNote, Switch, Tag, useColors } from "./AgentsParts.tsx";
@@ -31,11 +32,11 @@ function Hero({ store, agent }: { store: Store; agent: AgentInfo }) {
   const online = onlineView(agent.online);
   const account = accountText(agent);
   const enabledPath = agentPath(agent.key, "enabled");
-  const talkOnly = agent.talk && agent.exec !== "codex" && agent.exec !== "cursor";
+  const talkOnly = agent.talk && agent.exec !== "codex";
   return (
     <>
       <div className="ag-hero">
-        <span className="ag-hero-icon" style={color}><Icon name="term" size={18} /></span>
+        <span className="ag-hero-icon"><AgentIcon kind={agent.exec} size={26} /></span>
         <div className="ag-hero-text">
           <h2>{agent.exec}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{talkOnly ? <Tag>只接讨论</Tag> : null}</h2>
           <div className="ag-hero-meta">

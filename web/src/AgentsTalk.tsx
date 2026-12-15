@@ -2,6 +2,7 @@
 // （这一条的在最前）。用户 12-12 定：原话在设备页的记录里看，对话里是 Claude 的汇总。
 import { useEffect, useState } from "react";
 import { defaultChoice, durationText, statusText, statusTone, type LogRecord, type TalkAnswer } from "./agents.ts";
+import { AgentIcon } from "./AgentIcon.tsx";
 import { StatusIcon } from "./AgentsParts.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { talkRound } from "./managed.ts";
@@ -26,9 +27,10 @@ function Answer({ a, mine }: { a: TalkAnswer; mine: boolean }) {
   return (
     <div className={`ag-talk-a${mine ? " mine" : ""}`}>
       <div className="ag-talk-who">
-        <StatusIcon status={a.status} />
+        <AgentIcon kind={a.agent} />
         <b>{a.agent}</b>
         <small>{detail}</small>
+        <StatusIcon status={a.status} />
         {a.status !== "done" ? <span className={`tone-${statusTone(a.status)}`}>{statusText(a.status)}</span> : null}
       </div>
       {a.text ? <Markdown text={a.text} /> : <p className="ag-none">{a.error ? `没有回答：${a.error}` : "没有回答。"}</p>}

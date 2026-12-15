@@ -6,7 +6,7 @@ import {
   agentFlags, agentPath, clockText, costText, dayGroups, defaultsText, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
   usageRatio,
   parseAgentList, parseChanges, parseDailyCap, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
-  statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, type AgentInfo,
+  statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, agentBrand, type AgentInfo,
 } from "../src/agents.ts";
 
 const agent = (extra: object = {}) => ({
@@ -240,11 +240,17 @@ test("在线状态和执行器行上的标记", () => {
 });
 
 test("按设备分组：设备按名字、组内按种类排；设备在线取执行器里最好的", () => {
-  const all = [info({ key: "desktop/cursor", device: "desktop", exec: "cursor", online: false }), info({ key: "laptop/codex" }), info({ key: "desktop/codex", device: "desktop", exec: "codex", online: false })];
+  const all = [info({ key: "desktop/grok", device: "desktop", exec: "grok", online: false }), info({ key: "laptop/codex" }), info({ key: "desktop/codex", device: "desktop", exec: "codex", online: false })];
   const groups = groupByDevice(all);
-  assert.deepEqual(groups.map((g) => [g.device, g.agents.map((a) => a.exec), g.online]), [["desktop", ["codex", "cursor"], false], ["laptop", ["codex"], true]]);
+  assert.deepEqual(groups.map((g) => [g.device, g.agents.map((a) => a.exec), g.online]), [["desktop", ["codex", "grok"], false], ["laptop", ["codex"], true]]);
   assert.equal(groupByDevice([info({ online: null })])[0]!.online, null);
   assert.deepEqual(groupByDevice([]), []);
+});
+
+test("产品标志按种类对应（用户 12-15 要真实的产品图标）：codex、grok、antigravity 各用自己的；写了设备的也认；别的种类（以后加的、12-15 去掉的 cursor）和空的用通用图标", () => {
+  assert.deepEqual(["codex", "grok", "antigravity"].map(agentBrand), ["codex", "grok", "antigravity"]);
+  assert.deepEqual(["laptop/codex", "server/antigravity"].map(agentBrand), ["codex", "antigravity"]);
+  for (const other of ["cursor", "laptop/cursor", "qwen", "", "Codex", "codex-ro"]) assert.equal(agentBrand(other), null, other);
 });
 
 test("这个执行器最近的派活、选中项失效时回到自动指派", () => {

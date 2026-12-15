@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { agoText, COLLAB_AUTO, deviceName, OLD_HUBD, taskTitle, type Collab, type Participant } from "./agents.ts";
+import { AgentIcon } from "./AgentIcon.tsx";
 import { StatusIcon } from "./AgentsParts.tsx";
 import { collabButton, collabIcon, collabLabel, collabMode, execTick, kindRows, personStatus } from "./collab.ts";
 import { Dropdown } from "./Common.tsx";
@@ -105,7 +106,7 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
   );
 }
 
-/** 参与者一行：状态图标、名字、状态（用户 12-15 定只留这些）；点开看在哪台、什么活、多久以前、任务，和“去设备页”。 */
+/** 参与者一行：产品标志、名字、状态图标和状态（用户 12-15 定只留这些，标志是同一天晚上加的）；点开看在哪台、什么活、多久以前、任务，和“去设备页”。 */
 function Person({ p, onOpen }: { p: Participant; onOpen: () => void }) {
   const [open, setOpen] = useState(false);
   const status = personStatus(p);
@@ -114,8 +115,9 @@ function Person({ p, onOpen }: { p: Participant; onOpen: () => void }) {
   return (
     <li className={open ? "open" : undefined}>
       <button type="button" className="collab-person" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <StatusIcon status={status.icon} />
+        <AgentIcon kind={p.exec || p.agent} />
         <b>{p.exec}</b>
+        <StatusIcon status={status.icon} />
         <span className={`collab-person-status tone-${status.tone}`}>{status.text}</span>
         <Icon name="down" size={12} className="collab-chev" />
       </button>
@@ -130,11 +132,12 @@ function Person({ p, onOpen }: { p: Participant; onOpen: () => void }) {
   );
 }
 
-/** 单选的一行：左边圆圈，右边小字。点已经选中的不再保存一次。 */
-function Choice({ checked, label, hint, disabled, onPick }: { checked: boolean; label: string; hint: ReactNode; disabled?: boolean; onPick: () => void }) {
+/** 单选的一行：左边圆圈（“只用…”里后面跟产品标志），右边小字。点已经选中的不再保存一次。 */
+function Choice({ checked, label, hint, icon, disabled, onPick }: { checked: boolean; label: string; hint: ReactNode; icon?: ReactNode; disabled?: boolean; onPick: () => void }) {
   return (
     <button type="button" role="menuitemradio" aria-checked={checked} className={`mi collab-choice${checked ? " on" : ""}`} disabled={disabled && !checked} onClick={() => { if (!checked) onPick(); }}>
       <i className="radio" aria-hidden="true" />
+      {icon}
       <span className="mi-label">{label}</span>
       <small className="mi-hint">{hint}</small>
     </button>
@@ -151,7 +154,7 @@ function OnlyPicker({ store, collab, onBack, onPick }: { store: Store; collab: C
     <>
       <button type="button" className="menu-back" onClick={onBack}><Icon name="back" size={13} />只用哪一个</button>
       {!list.data ? (list.error ? <Note bad action={reload}>{list.error}</Note> : <Note>正在读取…</Note>) : null}
-      {rows.map((r) => <Choice key={r.kind} checked={r.checked} label={r.kind} hint={r.reason} disabled={r.disabled} onPick={() => onPick(r.kind)} />)}
+      {rows.map((r) => <Choice key={r.kind} checked={r.checked} label={r.kind} hint={r.reason} icon={<AgentIcon kind={r.kind} />} disabled={r.disabled} onPick={() => onPick(r.kind)} />)}
       {list.data && !rows.length ? <Note>登记表里还没有智能体，去「设备」页看看。</Note> : null}
       <p className="menu-foot collab-foot">{legacy ? `旧版设的模型、强度（${legacy}）改选后就不再用；` : "模型、强度由托管定，"}要换在对话里说</p>
     </>

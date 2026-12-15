@@ -44,8 +44,7 @@ export interface Todo {
 const whose = (a: Pick<AgentInfo, "device" | "exec">) => agentText(`${a.device}/${a.exec}`);
 
 /**
- * 智能体用不了了：启用着，且登录失效、连续失败、找不到，或没登录、没装。你停用的、中枢暂停的（`exec`，要在服务器上恢复）、
- * 正在升级的（自己会好）不算。
+ * 智能体用不了了：启用着，且登录失效、连续失败、找不到，或没登录、没装。你停用的、正在升级的（自己会好）不算。
  */
 function agentTodo(a: AgentInfo, changes: Change[], now: number): Todo | null {
   if (!a.enabled) return null;
@@ -58,7 +57,7 @@ function agentTodo(a: AgentInfo, changes: Change[], now: number): Todo | null {
   }
   if (kind === "login") return todo(zh(whose(a), "登录失效"), "重新登录后自动恢复");
   if (kind === "missing") return todo(zh(deviceName(a.device), "上找不到", a.exec), "装回来后自动恢复");
-  if (kind === "exec" || kind === "upgrade") return null;
+  if (kind === "upgrade") return null;
   if (a.login === "未登录") return todo(zh(whose(a), "没登录"));
   if (a.login === "未安装") return todo(zh(deviceName(a.device), "上没装", a.exec));
   return null;
@@ -95,7 +94,7 @@ function queueTodos(queue: QueueItem[], devices: DeviceInfo[], now: number): Tod
 // 和服务器上把关的钩子（agent-config 的 dispatch-gate.py）同一套：等批准的派活就是它回了 ask 的那些。命令前面可以带路径、
 // 引号（`bash -c '…'`）、`timeout`、环境变量；heredoc 的正文是写进文件的文字，不算。
 const AT_COMMAND = String.raw`(?:^|[\s;&|(])["']?(?:[^\s;&|()"']*/)?`;
-const RUN = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+run\s+([\w./-]+)\s+(ro|rw)\b`);
+const RUN = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+run\s+(codex)\s+(ro|rw)\b`);   // 12-15 起只派 codex
 const ASK = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+ask\s+(?:--(?:follow|timeout)\s+\S+\s+)*["']?([^\s"';&|]+)`);
 const CODEX_RO = new RegExp(AT_COMMAND + String.raw`botctl["']?\s+codex-ro\b`);
 const HEREDOC = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/;

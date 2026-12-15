@@ -64,7 +64,6 @@ const PAUSES: Record<string, { title: string; back?: string }> = {
   failures: { title: "连续失败，暂停中" },
   login: { title: "登录失效", back: "重新登录后自动恢复" },
   missing: { title: "设备上找不到它", back: "装回来后自动恢复" },
-  exec: { title: "中枢暂停了这一种", back: "" },
   upgrade: { title: "正在升级" },
 };
 
@@ -213,7 +212,9 @@ export function changeSentence(c: Change, showAgent = true): string {
     return c.undo && m[2] !== "version" && m[2] !== "pause" ? `${sentence}（撤销托管的改动）` : sentence;
   }
   const whole = /^agents\.([^.]+)$/.exec(c.path);
-  if (whole) return c.new === "added" ? zh(who, "登记了", agentText(whole[1]!)) : zh(who, "改了", agentText(whole[1]!), "的登记");
+  if (whole && c.new === "added") return zh(who, "登记了", agentText(whole[1]!));
+  if (whole && c.new === "removed") return zh(who, "从登记表删掉了", agentText(whole[1]!));   // cc-agents remove（12-15 删 cursor 时加的）
+  if (whole) return zh(who, "改了", agentText(whole[1]!), "的登记");
   if (c.path === "agents") {
     const synced = c.new && typeof c.new === "object" ? names((c.new as { synced?: unknown }).synced) : [];
     return zh(who, "同步了登记表", synced.length ? `：${synced.join("、")}` : "");
@@ -264,7 +265,7 @@ export function undoState(c: Change, changes: Change[], agents: AgentInfo[] | nu
   const m = AGENT_FIELD.exec(c.path);
   // 登记表还没读到（`agents` 是 null）：先不说能不能撤。
   if (!c.id || c.by !== "managed" || !m || !agents) return null;
-  // 探测定的暂停（登录失效、找不到、中枢暂停）撤了，下一趟探测还会再停：只有连续失败的能撤（同 pauseView 的“马上恢复”）。
+  // 探测定的暂停（登录失效、找不到）撤了，下一趟探测还会再停：只有连续失败的能撤（同 pauseView 的“马上恢复”）。
   if (m[2] === "pause" && c.new && (c.new as Partial<Pause>).kind !== "failures") return null;
   if (changes.some((x) => x.undo === c.id)) return "undone";
   // 同一项后来又改过（`changes` 新的在前），哪怕又改回同一个值，也只有最新那条能撤。

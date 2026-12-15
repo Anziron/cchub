@@ -1,4 +1,4 @@
-// 开发时的假登记表（demo.ts 用）：两台设备和中枢、几个执行器（订阅、按量计费、暂停、只接讨论）、托管记录、十来条覆盖各状态的
+// 开发时的假登记表（demo.ts 用）：两台设备和中枢、几个执行器（订阅、按量计费、停用、只接讨论）、托管记录、十来条覆盖各状态的
 // 派活记录（含一场两轮的讨论）、一条排队的活。
 // `?view=agents` 打开配置页（`&agent=laptop/codex|auto|log|changes` 选中一项）；`?scene=agents-old` 旧 hubd 不认识这个请求；
 // `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置、撤销总是失败；`?scene=agents-broken` 登记表读不出（带提示）；
@@ -51,11 +51,10 @@ const agents: Obj[] = [
     stats: stats(3, 1, 1),
   },
   {
-    key: "desktop/cursor", device: "desktop", exec: "cursor", enabled: true, model: "", effort: "", efforts: [], locked: [], version: "", billing: "subscription", talk: false,
-    pause: { kind: "exec", reason: "cursor 暂停作为执行器：只能用官方后台的模型，用不了设备上配的中转。需要时在服务器上恢复。", at: iso(1500), until: null },
-    models: [{ id: "auto", notes: "由 cursor 自己挑模型" }],
+    key: "desktop/grok", device: "desktop", exec: "grok", enabled: false, model: "grok-4.7", effort: "", efforts: [], locked: [], version: "", billing: "subscription", pause: null, talk: true,
+    models: [{ id: "grok-4.7", name: "", desc: "", efforts: [], notes: "" }],
     notes: "", scratch: "", online: false, login: "已登录",
-    observed: seen({ version: "2026.10.22", probed_at: iso(300) }),
+    observed: seen({ version: "2.0.21", plan: "Premium", probed_at: iso(300), quota: quota([["每周", 9, 10080, 2 * 1440]], 300, "Premium") }),
     stats: stats(0, 0, 0),
   },
   {
@@ -157,7 +156,7 @@ const changes: Obj[] = [
   managedChange("c20261214-04", 40, "agents.laptop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
   { id: "c20261214-03", at: iso(180), path: "agents.desktop/codex.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c20261214-02", reason: "撤销升级：设备空闲时装回 0.169.1（15 分钟内），之后固定在这个版本，交回托管就接着自动升" },
   managedChange("c20261214-02", 240, "agents.desktop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
-  managedChange("c20261213-01", 1500, "agents.desktop/cursor.pause", null, agents[2]!.pause, "cc-exec", "暂停：cursor 暂停作为执行器：只能用官方后台的模型，用不了设备上配的中转。"),
+  { id: "c20261213-01", at: iso(1500), path: "agents.desktop/cursor", old: "registered", new: "removed", by: "cli", reason: "从登记表里删掉" },
   managedChange("c20261213-00", 1510, "agents.laptop/grok", null, "added", "probe", "探测到新的执行器，已登录，自动登记并启用"),
   { id: "c20261212-09", at: iso(2900), path: "agents.desktop/codex.enabled", old: true, new: false, by: "ui" },
   { at: iso(3000), path: "settings.daily_cap", old: 30, new: 20, by: "ui" },

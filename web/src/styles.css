@@ -1324,10 +1324,10 @@ button.proc-row:hover { background: var(--hover); }
 .collab-person-status { flex: none; font-size: 12px; }
 .collab-person .collab-chev { margin-left: 0; transition: transform .15s var(--ease); }
 .collab-person[aria-expanded="true"] .collab-chev { transform: rotate(180deg); }
-.collab-person-more { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 8px 40px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.collab-person-more { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 8px 36px; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .collab-person-task { color: var(--text-2); overflow-wrap: anywhere; }
 .collab-person-more .link-btn { align-self: flex-start; margin-top: 2px; font-size: 12px; }
-.collab-more { padding: 4px 10px 6px 40px; color: var(--faint); font-size: 11.5px; }
+.collab-more { padding: 4px 10px 6px 36px; color: var(--faint); font-size: 11.5px; }
 .collab-panel .tone-ok { color: var(--ok); }
 .collab-panel .tone-bad { color: var(--del); }
 .collab-panel .tone-wait { color: var(--warn); }
@@ -1355,6 +1355,12 @@ button.proc-row:hover { background: var(--hover); }
 .row.ag-row .title { overflow: hidden; color: var(--text); white-space: nowrap; text-overflow: ellipsis; }
 .row.ag-row small { overflow: hidden; color: var(--faint); font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; }
 .row.ag-row.off .title { color: var(--faint); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--faint) 60%, transparent); }
+/* 产品标志（AgentIcon.tsx）：左栏的在线圆点叠在标志右下角；停用的标志变灰 */
+.agent-icon { display: block; flex: none; }
+.agent-icon.generic { color: var(--muted); }
+.ag-row-icon { position: relative; display: grid; flex: none; place-items: center; width: 22px; height: 22px; }
+.ag-row-icon .dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--side); }
+.row.ag-row.off .agent-icon { opacity: .5; filter: grayscale(1); }
 .ag-flag { flex: none; padding: 0 6px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); font-size: 11px; line-height: 17px; }
 .ag-flag.bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--del) 45%, transparent); color: var(--del); }
 
@@ -1463,7 +1469,7 @@ button.proc-row:hover { background: var(--hover); }
 
 /* 执行器详情：页头（设备颜色的图标、名字、设备 · 在线 · 登录、启用开关） */
 .ag-hero { display: flex; align-items: center; gap: 14px; margin: 2px 0 0; }
-.ag-hero-icon { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: light-dark(hsl(var(--chip-h) var(--chip-s) 93%), hsl(var(--chip-h) var(--chip-s) 20%)); color: light-dark(hsl(var(--chip-h) var(--chip-s) 38%), hsl(var(--chip-h) var(--chip-s) 72%)); }
+.ag-hero-icon { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
 .ag-hero-text { flex: 1; min-width: 0; }
 .ag-hero-text h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 600; }
 .ag-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 4px; color: var(--muted); font-size: 12.5px; }

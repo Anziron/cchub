@@ -9,6 +9,7 @@ import {
 } from "./agents.ts";
 import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
 import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
+import { AgentIcon } from "./AgentIcon.tsx";
 import { LogView, QueueLines } from "./AgentsLog.tsx";
 import { ChangesView } from "./AgentsManaged.tsx";
 import { LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } from "./AgentsParts.tsx";
@@ -33,7 +34,10 @@ function AgentRow({ store, agent, current }: { store: Store; agent: AgentInfo; c
   const flags = agentFlags(agent);
   return (
     <button type="button" className={`row ag-row${current ? " current" : ""}${agent.enabled ? "" : " off"}`} title={`${agent.key} · ${online.text} · ${agent.login}`} onClick={() => store.agents.select(agent.key)}>
-      <i className={`dot ${online.dot}`} aria-label={online.text} />
+      <span className="ag-row-icon">
+        <AgentIcon kind={agent.exec} size={18} />
+        <i className={`dot ${online.dot}`} aria-label={online.text} />
+      </span>
       <span className="name">
         <span className="title">{agent.exec}</span>
         <small>{defaultsText(agent)}</small>
@@ -148,7 +152,7 @@ function RulesLayer({ store }: { store: Store }) {
       </section>
       <section className="ag-card ag-cap-card">
         <div className="ag-cap-head">
-          <div className="ag-setting-text"><b>每天上限</b><small>只管读不到额度的（如 Cursor）；按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}</small></div>
+          <div className="ag-setting-text"><b>每天上限</b><small>只管读不到额度的；按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}</small></div>
           <CapField key={settings.daily_cap} store={store} cap={settings.daily_cap} />
         </div>
         <div className="ag-usage-line"><span>今天按上限派了</span><b>{data.used_today}</b><span>/ {settings.daily_cap} 次</span></div>

@@ -50,18 +50,20 @@ test("图标和悬停说明跟着限制：自动、只用某一个（旧 exe 存
   assert.equal(collabLabel({ mode: "none" }, [person("laptop/codex"), person("server/antigravity")]), "协同：这个对话不找别的智能体；参与过：codex、antigravity");
 });
 
-test("“只用…”按种类列，每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
+test("“只用…”按种类列（codex、grok、antigravity 在前，别的种类按名字排在后面），每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
   const agents = [
-    agent("laptop/codex", withQuota([25.4, 10])), agent("desktop/codex", { online: false }),
-    agent("laptop/cursor", { talk: false, pause: { kind: "exec", reason: "中枢暂停", at: ago(60), until: null } }),
-    agent("laptop/grok", { enabled: false }), agent("server/antigravity"), agent("desktop/codex2", { exec: "codex", key: "desktop/codex2", billing: "metered", online: false }),
+    agent("laptop/qwen"), agent("laptop/codex", withQuota([25.4, 10])), agent("desktop/codex", { online: false }),
+    agent("laptop/grok", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } }),
+    agent("server/antigravity", { enabled: false }), agent("desktop/codex2", { exec: "codex", key: "desktop/codex2", billing: "metered", online: false }),
+    agent("laptop/cursor"),
   ];
   assert.deepEqual(kindRows(agents, AUTO), [
     { kind: "codex", reason: "", disabled: false, checked: false },
-    { kind: "cursor", reason: "暂停中", disabled: true, checked: false },
-    { kind: "grok", reason: "已停用", disabled: true, checked: false },
-    { kind: "antigravity", reason: "", disabled: false, checked: false },
-  ]);
+    { kind: "grok", reason: "暂停中", disabled: true, checked: false },
+    { kind: "antigravity", reason: "已停用", disabled: true, checked: false },
+    { kind: "cursor", reason: "", disabled: false, checked: false },
+    { kind: "qwen", reason: "", disabled: false, checked: false },
+  ], "12-15 去掉的 cursor 不再排在前面");
   assert.equal(kindRows([agent("laptop/codex", { login: "未登录" })], AUTO)[0]!.reason, "未登录");
   assert.equal(kindRows([agent("laptop/codex", { login: "未登录" }), agent("desktop/codex")], AUTO)[0]!.reason, "", "有一台能用就能选");
   assert.deepEqual(kindRows(agents, only("laptop/codex")).filter((r) => r.checked).map((r) => r.kind), ["codex"], "写了设备的也认种类");

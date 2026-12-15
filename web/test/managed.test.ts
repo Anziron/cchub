@@ -51,7 +51,7 @@ test("额度超过 2 小时没更新：整块灰掉，说太旧了、自动派�
 
 test("额度读不到：按量计费、执行器没有额度接口、读的时候出错、还没探测过、后台说不能用", () => {
   assert.match(quotaView(agent({ billing: "metered" }, { login: "apikey" }), NOW).note, /按量计费/);
-  assert.match(quotaView(agent({ exec: "cursor", key: "laptop/cursor" }, {}), NOW).note, /没有读额度的办法|读不到额度/);
+  assert.equal(quotaView(agent({ exec: "qwen", key: "laptop/qwen" }, {}), NOW).note, "读不到额度");
   assert.equal(quotaView(agent({}, { quota_error: "需要 ChatGPT 登录" }), NOW).note, "读不到额度：需要 ChatGPT 登录");
   assert.equal(quotaView(agent({}, null), NOW).note, "还没探测过");
   const blocked = quotaView(agent({}, quota([win("5 小时", 10)], { allowed: false })), NOW);
@@ -66,7 +66,7 @@ test("暂停横幅：各种暂停写什么时候恢复；只有连续失败的�
   assert.equal(failures!.canResume, true);
   assert.deepEqual(pauseView({ kind: "login", reason: "登录失效", at: ago(10), until: null }, NOW), { title: "登录失效", back: "重新登录后自动恢复", canResume: false });
   assert.deepEqual(pauseView({ kind: "missing", reason: "找不到 codex", at: ago(10), until: null }, NOW), { title: "设备上找不到它", back: "装回来后自动恢复", canResume: false });
-  assert.equal(pauseView({ kind: "exec", reason: "中枢暂停 cursor", at: ago(10), until: null }, NOW)!.title, "中枢暂停了这一种");
+  assert.equal(pauseView({ kind: "exec", reason: "中枢暂停 cursor", at: ago(10), until: null }, NOW)!.title, "暂停中", "中枢暂停一种执行器 12-15 随 cursor 去掉了，旧数据当普通暂停");
   assert.equal(pauseView({ kind: "upgrade", reason: "正在升级", at: ago(10), until: local(18, 0) }, NOW)!.back, "升级完自动恢复（最迟今天 18:00）");
   assert.equal(pauseView({ kind: "new-kind", reason: "x", at: ago(1), until: null }, NOW)!.title, "暂停中");
   assert.equal(pauseView(null, NOW), null);
@@ -135,6 +135,7 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
     [{ path: "agents.laptop/codex.locked", old: ["enabled", "version"], new: ["enabled"], by: "ui" }, "你把 laptop 的 codex 的版本交回托管"],
     [{ path: "agents.laptop/codex.locked", old: [], new: ["model"], by: "cli" }, "命令行锁定了 laptop 的 codex 的默认模型"],
     [{ path: "agents.laptop/codex", old: null, new: "added", by: "managed" }, "托管登记了 laptop 的 codex"],
+    [{ path: "agents.desktop/cursor", old: "registered", new: "removed", by: "cli" }, "命令行从登记表删掉了 desktop 的 cursor"],
     [{ path: "agents", old: null, new: { synced: ["laptop/codex", "desktop/codex"] }, by: "cli" }, "命令行同步了登记表：laptop/codex、desktop/codex"],
     [{ path: "settings.daily_cap", old: 20, new: 30, by: "ui" }, "你把每天上限从 20 改成 30"],
     [{ path: "settings.auto", old: false, new: true, by: "ui" }, "你打开了自动指派"],
@@ -184,7 +185,7 @@ test("托管记录能不能撤销：只有托管做的、有编号的；撤过�
   assert.equal(undoState(change({ path: "agents.laptop/codex.pause", new: pause }), [], [agent({ pause })]), "ok");
   assert.equal(undoState(change({ path: "agents.laptop/codex.pause", new: pause }), [], [agent()]), "changed", "已经恢复了");
   const login = { kind: "login", reason: "登录失效", at: ago(10), until: null };
-  assert.equal(undoState(change({ path: "agents.laptop/codex.pause", new: login }), [], [agent({ pause: login })]), null, "探测定的暂停（登录失效、找不到、中枢暂停）撤了下一趟还会再停，不给撤");
+  assert.equal(undoState(change({ path: "agents.laptop/codex.pause", new: login }), [], [agent({ pause: login })]), null, "探测定的暂停（登录失效、找不到）撤了下一趟还会再停，不给撤");
   assert.equal(undoState(change({ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }), [], [a]), "ok");
 });
 
