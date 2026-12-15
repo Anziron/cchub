@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, type AgentInfo, type Change } from "../src/agents.ts";
 import {
-  accountText, changeFilters, changeView, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, recentChanges, talkRound, undoState,
+  accountText, changeFilters, changeSentence, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, recentChanges, talkRound, undoPreview, undoState,
 } from "../src/managed.ts";
 
 // 恢复时间按本地时间写：用本地时间造数据，测试不受时区影响（同 agents.test.ts）。
@@ -114,25 +114,50 @@ function change(extra: Partial<Change>): Change {
   return { id: "c1", at: ago(30), path: "agents.laptop/codex.model", old: "", new: "", by: "managed", source: "", reason: "", undo: "", ...extra };
 }
 
-test("托管记录的一行：哪个执行器的哪一项、从什么改成什么、谁改的", () => {
-  assert.deepEqual(changeView(change({ old: "gpt-6.2-sol", new: "gpt-6.3-astra" })), { agent: "laptop/codex", what: "默认模型", text: "gpt-6.2-sol → gpt-6.3-astra", by: "托管" });
-  assert.equal(changeView(change({ old: "gpt-6.2-sol", new: "" })).text, "gpt-6.2-sol → 设备上的默认");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.enabled", old: true, new: false, by: "ui" })).text, "启用 → 停用");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.enabled", by: "ui" })).by, "你（cchub）");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" })).text, "0.169.1 → 0.177.4");
-  const models = changeView(change({ path: "agents.laptop/codex.models", old: [{ id: "a" }, { id: "b" }], new: [{ id: "b" }, { id: "c" }, { id: "d" }] }));
-  assert.deepEqual([models.what, models.text], ["可用模型", "新增 c、d；去掉 a"]);
-  assert.equal(changeView(change({ path: "agents.laptop/codex.models", old: [{ id: "a", desc: "x" }], new: [{ id: "a", desc: "y" }] })).text, "模型说明有更新");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.pause", old: null, new: { kind: "login", reason: "r", at: "t", until: null } })).text, "暂停");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.pause", old: { kind: "login" }, new: null })).text, "恢复");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.locked", old: ["enabled", "version"], new: ["enabled"], by: "cli" })).text, "交回托管：版本");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.locked", old: [], new: ["model"], by: "cli" })).text, "锁定：默认模型");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.notes", old: "", new: "适合只读调查".repeat(5), by: "ui" })).text, "（空） → 「适合只读调查适合只读调查适合只读调查适合…」");
-  assert.deepEqual(changeView(change({ path: "agents.laptop/codex", old: null, new: "added", by: "cli" })), { agent: "laptop/codex", what: "登记", text: "登记了", by: "命令行" });
-  assert.deepEqual(changeView(change({ path: "agents", old: null, new: { synced: ["laptop/codex", "desktop/codex"] }, by: "cli" })), { agent: "", what: "登记表", text: "同步：laptop/codex、desktop/codex", by: "命令行" });
-  assert.deepEqual(changeView(change({ path: "settings.daily_cap", old: 20, new: 30, by: "ui" })), { agent: "", what: "每天上限", text: "20 → 30", by: "你（cchub）" });
-  assert.equal(changeView(change({ path: "settings.auto", old: false, new: true, by: "ui" })).text, "关 → 开");
-  assert.equal(changeView(change({ path: "agents.laptop/codex.version", by: "device" })).by, "设备上换的");
+test("托管记录一行一句：谁把哪个智能体的哪一项改成了什么；智能体自己的记录里不写是谁的", () => {
+  const cases: [Partial<Change>, string][] = [
+    [{ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }, "托管把 laptop 的 codex 的默认模型换成 gpt-6.3-astra"],
+    [{ old: "gpt-6.2-sol", new: "", by: "ui" }, "你把 laptop 的 codex 的默认模型换成设备上的默认"],
+    [{ old: "gpt-6.3-astra", new: "gpt-6.2-sol", by: "ui", undo: "c0" }, "你把 laptop 的 codex 的默认模型换成 gpt-6.2-sol（撤销托管的改动）"],
+    [{ path: "agents.laptop/codex.effort", old: "", new: "high", by: "ui" }, "你把 laptop 的 codex 的推理强度换成 high"],
+    [{ path: "agents.laptop/codex.effort", old: "high", new: "", by: "ui" }, "你把 laptop 的 codex 的推理强度换成默认"],
+    [{ path: "agents.laptop/codex.enabled", old: true, new: false, by: "ui" }, "你停用了 laptop 的 codex"],
+    [{ path: "agents.laptop/codex.enabled", old: false, new: true, by: "cli" }, "命令行启用了 laptop 的 codex"],
+    [{ path: "agents.laptop/codex.notes", old: "", new: "适合只读调查", by: "ui" }, "你改了 laptop 的 codex 的备注"],
+    [{ path: "agents.laptop/codex.models", old: [{ id: "a" }, { id: "b" }], new: [{ id: "b" }, { id: "c" }, { id: "d" }] }, "托管同步了 laptop 的 codex 的可用模型：新增 c、d，去掉 a"],
+    [{ path: "agents.laptop/codex.models", old: [{ id: "a", desc: "x" }], new: [{ id: "a", desc: "y" }] }, "托管同步了 laptop 的 codex 的可用模型：说明有更新"],
+    [{ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }, "托管把 laptop 的 codex 升到 0.177.4"],
+    [{ path: "agents.laptop/codex.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c0" }, "你把 laptop 的 codex 装回 0.169.1（撤销升级）"],
+    [{ path: "agents.laptop/codex.version", old: "0.177.4", new: "0.180.0", by: "device" }, "设备上把 laptop 的 codex 的版本换成 0.180.0"],
+    [{ path: "agents.laptop/codex.pause", old: null, new: { kind: "login", reason: "r", at: "t", until: null } }, "托管暂停了 laptop 的 codex"],
+    [{ path: "agents.laptop/codex.pause", old: { kind: "login" }, new: null }, "托管恢复了 laptop 的 codex"],
+    [{ path: "agents.laptop/codex.pause", old: { kind: "failures" }, new: null, by: "ui", undo: "c0" }, "你撤销了暂停，laptop 的 codex 马上恢复"],
+    [{ path: "agents.laptop/codex.locked", old: ["enabled", "version"], new: ["enabled"], by: "ui" }, "你把 laptop 的 codex 的版本交回托管"],
+    [{ path: "agents.laptop/codex.locked", old: [], new: ["model"], by: "cli" }, "命令行锁定了 laptop 的 codex 的默认模型"],
+    [{ path: "agents.laptop/codex", old: null, new: "added", by: "managed" }, "托管登记了 laptop 的 codex"],
+    [{ path: "agents", old: null, new: { synced: ["laptop/codex", "desktop/codex"] }, by: "cli" }, "命令行同步了登记表：laptop/codex、desktop/codex"],
+    [{ path: "settings.daily_cap", old: 20, new: 30, by: "ui" }, "你把每天上限从 20 改成 30"],
+    [{ path: "settings.auto", old: false, new: true, by: "ui" }, "你打开了自动指派"],
+    [{ path: "settings.auto", old: true, new: false, by: "ui" }, "你关上了自动指派"],
+    [{ path: "agents.server/antigravity.model", old: "", new: "gemini-4-neon-high", by: "weird" }, "不知道谁把服务器的 antigravity 的默认模型换成 gemini-4-neon-high"],
+  ];
+  for (const [c, text] of cases) assert.equal(changeSentence(change(c)), text);
+  assert.equal(changeSentence(change({ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }), false), "托管把默认模型换成 gpt-6.3-astra");
+  assert.equal(changeSentence(change({ path: "agents.laptop/codex.pause", old: null, new: { kind: "login" } }), false), "托管暂停了它");
+});
+
+test("撤销确认框：撤的是哪一项，当前是什么、撤了回到什么，撤了以后会怎样", () => {
+  assert.deepEqual(undoPreview(change({ old: "gpt-6-codex", new: "gpt-6.1-sol" })), {
+    what: "laptop 的 codex · 默认模型", now: "gpt-6.1-sol", back: "gpt-6-codex", note: "撤销后这一项改成手动，托管不再动它；以后能交回托管。",
+  });
+  assert.deepEqual(undoPreview(change({ old: "gpt-6-codex", new: "" })).now, "设备上的默认");
+  const version = undoPreview(change({ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }));
+  assert.deepEqual([version.what, version.now, version.back], ["laptop 的 codex · 版本", "0.177.4", "0.169.1"]);
+  assert.match(version.note, /设备空闲时装回 0\.169\.1，之后固定在这个版本/);
+  const pause = undoPreview(change({ path: "agents.laptop/codex.pause", old: null, new: { kind: "failures", reason: "连续 3 次派活失败", at: "t", until: null } }));
+  assert.deepEqual([pause.what, pause.now, pause.back, pause.note], ["laptop 的 codex · 暂停", "暂停中：连续 3 次派活失败", "不暂停", "马上恢复派活。"]);
+  const models = undoPreview(change({ path: "agents.laptop/codex.models", old: [{ id: "a" }, { id: "b" }], new: [{ id: "b" }, { id: "c" }] }));
+  assert.deepEqual([models.now, models.back], ["b、c", "a、b"]);
 });
 
 test("托管记录能不能撤销：只有托管做的、有编号的；撤过的标已撤销；那一项之后又变了不让撤", () => {

@@ -6,8 +6,7 @@
  * 12-12 的旧 exe 存过的照样显示。新会话页和还没开始的侧边对话还没有会话 ID：选的先记在窗口里，开会话时先存到新 ID 上
  * 再启动（`store.ts`）。参与者来自派活记录（`hub participants`）：Claude 跑 `cc-exec` 前后、一轮结束时重读（`execTick`）。
  */
-import { deviceName, statusText, statusTone, type AgentInfo, type Collab, type Participant, type Tone } from "./agents.ts";
-import { quotaMax } from "./managed.ts";
+import { statusText, statusTone, type AgentInfo, type Collab, type Participant, type Tone } from "./agents.ts";
 import type { Thread } from "./model.ts";
 
 /** `<设备>/<种类>` 或种类 → 种类。 */
@@ -52,43 +51,30 @@ export function collabLabel(c: Collab, ps: Participant[]): string {
 }
 
 const KIND_ORDER = ["codex", "cursor", "grok", "antigravity"];
-/** 接派活的种类；别的（grok、反重力）只接讨论。 */
-const DISPATCH = ["codex", "cursor"];
 const rank = (kind: string) => (KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length);
 
-/** 面板“只用…”的一行（按种类）。 */
+/** 面板“只用…”的一行（按种类）：只写名字，用不了的写一个原因（用户 12-15 定）。 */
 export interface KindRow {
   kind: string;
-  hint: string;
+  /** 这一种都用不了的原因（已停用、暂停中、未登录…）；能用是空串。 */
+  reason: string;
   disabled: boolean;
-  /** 能用的里有在线的是 true、全离线是 false；不能用、不知道是 null（不画圆点）。 */
-  online: boolean | null;
   checked: boolean;
 }
 
 const usable = (a: AgentInfo) => a.enabled && !a.pause && a.login !== "未登录" && a.login !== "未安装";
 const whyNot = (a: AgentInfo) => (!a.enabled ? "已停用" : a.pause ? "暂停中" : a.login);
 
-/**
- * “只用…”按种类列：在哪几台、在线、额度（新鲜的才写）或按量计费、只接讨论；这一种都不能用的写原因、不能选。
- * 只用的那种已不在登记表也列出来（打勾），好改掉。
- */
-export function kindRows(agents: AgentInfo[], collab: Collab, now: number = Date.now()): KindRow[] {
+/** “只用…”按种类列：有一台能用就能选；都用不了的写第一台的原因、不能选。只用的那种已不在登记表也列出来（打勾），好改掉。 */
+export function kindRows(agents: AgentInfo[], collab: Collab): KindRow[] {
   const chosen = collab.mode === "only" ? kindOf(collab.agent) : null;
   const order = [...new Set(agents.map((a) => a.exec))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const rows: KindRow[] = order.map((kind) => {
     const all = agents.filter((a) => a.exec === kind);
-    const devices = [...new Set(all.map((a) => deviceName(a.device)))].join("、");
-    const ok = all.filter(usable);
-    if (!ok.length) return { kind, hint: `${devices} · ${whyNot(all[0]!)}`, disabled: true, online: null, checked: kind === chosen };
-    const online = ok.some((a) => a.online === true) ? true : ok.every((a) => a.online === false) ? false : null;
-    // 几台都有额度时写用得最多的：任一窗口到 80% 就要审批。
-    const used = ok.map((a) => quotaMax(a, now)).filter((m): m is number => m !== null);
-    const quota = used.length ? `额度用了 ${Math.round(Math.max(...used))}%` : ok.some((a) => a.billing === "metered") ? "按量计费" : "";
-    const hint = [devices, online === true ? "在线" : online === false ? "离线" : "", quota, DISPATCH.includes(kind) ? "" : "只接讨论"].filter(Boolean).join(" · ");
-    return { kind, hint, disabled: false, online, checked: kind === chosen };
+    const ok = all.some(usable);
+    return { kind, reason: ok ? "" : whyNot(all[0]!), disabled: !ok, checked: kind === chosen };
   });
-  if (chosen && !rows.some((r) => r.kind === chosen)) rows.push({ kind: chosen, hint: "登记表里没有了", disabled: false, online: null, checked: true });
+  if (chosen && !rows.some((r) => r.kind === chosen)) rows.push({ kind: chosen, reason: "登记表里没有了", disabled: false, checked: true });
   return rows;
 }
 

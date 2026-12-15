@@ -2,7 +2,7 @@
  * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agoText, deviceName, taskTitle, whenText, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { agentText, agoText, deviceName, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import type { Thread } from "./model.ts";
 
@@ -40,25 +40,8 @@ export interface Todo {
   action: TodoAction;
 }
 
-const LATIN = /[A-Za-z0-9.)\]]/;
-/** 中文标点：前后都不空格。 */
-const PUNCT = /[，。：；！？、（）「」《》“”]/;
-
-/** 拼成一句：中文和英文、数字之间空一格，中文和中文之间、挨着中文标点的不空（“laptop 的 codex”“服务器的 antigravity”“codex：…”）。 */
-export function zh(...parts: string[]): string {
-  return parts.filter(Boolean).reduce((text, part) => {
-    const a = text.slice(-1);
-    const b = part[0]!;
-    const gap = text && !PUNCT.test(a) && !PUNCT.test(b) && (LATIN.test(a) || LATIN.test(b));
-    return gap ? `${text} ${part}` : text + part;
-  }, "");
-}
-
 /** “laptop 的 codex”；中枢自己写“服务器的 antigravity”。 */
-const whose = (a: Pick<AgentInfo, "device" | "exec">) => zh(deviceName(a.device), "的", a.exec);
-
-/** `<设备>/<种类>` 写成“laptop 的 codex”；只有种类的原样。 */
-export const agentText = (ref: string): string => (ref.includes("/") ? whose({ device: ref.slice(0, ref.indexOf("/")), exec: ref.slice(ref.indexOf("/") + 1) }) : ref);
+const whose = (a: Pick<AgentInfo, "device" | "exec">) => agentText(`${a.device}/${a.exec}`);
 
 /**
  * 智能体用不了了：启用着，且登录失效、连续失败、找不到，或没登录、没装。你停用的、中枢暂停的（`exec`，要在服务器上恢复）、
@@ -154,6 +137,42 @@ export function overviewHead(todos: Todo[], devices: DeviceInfo[], agents: Agent
   return todos.length ? { ok: false, text: `${todos.length} 件事要你处理`, hint } : { ok: true, text: "都正常", hint };
 }
 
+/** 做的是哪一类：讨论、改代码、其余算只读调查。 */
+function workKind(r: Pick<LogRecord, "task_type" | "mode">): "talk" | "write" | "read" {
+  if (r.task_type === "讨论") return "talk";
+  return r.task_type === "改代码" || r.mode === "rw" || r.mode === "w" ? "write" : "read";
+}
+
+const DOING = { talk: "在讨论", write: "在改", read: "在查" };
+const DONE = { talk: "答了", write: "改完", read: "查完" };
+
+/**
+ * 派活记录的一行一句（用户 12-15 定：一行只放状态、一句话、时间，细节点开看）：谁、做到哪、做的什么，审查没过的说一声；
+ * 排着的带上什么时候作废。`showAgent` 为假时（智能体自己的记录里）不写是谁。
+ */
+export function recordSentence(r: LogRecord, now: number = Date.now(), showAgent = true): string {
+  const who = showAgent ? agentText(r.agent) : "";
+  const title = taskTitle(r);
+  const kind = workKind(r);
+  const review = r.review === "fail" ? "（审查没过）" : "";
+  switch (r.status) {
+    case "started":
+      return zh(who, `${DOING[kind]}：`, title);
+    case "done":
+      return zh(who, `${DONE[kind]}：`, title) + review;
+    case "failed":
+      return zh(who, "没做成：", title) + review;
+    case "queued":
+      return zh(who ? zh("排队等", who, "：") : "排队：", title) + (r.expires ? `（${whenText(r.expires, now)} 前不上线就作废）` : "");
+    case "expired":
+      return zh(who, "没等到设备上线，作废：", title);
+    case "cancelled":
+      return zh("撤销了：", title);
+    default:
+      return zh(who ? `${who}（${r.status ?? "状态不明"}）：` : `${r.status ?? "状态不明"}：`, title);
+  }
+}
+
 export interface BusyLine {
   key: string;
   status: "started" | "queued";
@@ -175,7 +194,7 @@ export function busyLines(records: LogRecord[], queue: QueueItem[], devices: Dev
   const running = records.filter((r) => isRunning(r, now)).map((r): BusyLine => ({
     key: r.id,
     status: "started",
-    text: zh(agentText(r.agent), r.task_type === "讨论" ? "在讨论：" : "在做：", taskTitle(r)),
+    text: recordSentence(r, now),
     time: agoText(r.at, now),
   }));
   const waiting = queue.filter((q) => !q.expired && !waitsOffline(q, devices)).map((q): BusyLine => ({

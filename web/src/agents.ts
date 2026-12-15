@@ -773,6 +773,23 @@ export function agoText(iso: string | undefined, now: number = Date.now()): stri
 /** 设备的显示名：中枢自己在登记表里叫 `server`。 */
 export const deviceName = (device: string): string => (device === "server" ? "服务器" : device);
 
+const LATIN = /[A-Za-z0-9.)\]]/;
+/** 中文标点：前后都不空格。 */
+const PUNCT = /[，。：；！？、（）「」《》“”]/;
+
+/** 拼成一句：中文和英文、数字之间空一格，中文和中文之间、挨着中文标点的不空（“laptop 的 codex”“服务器的 antigravity”“codex：…”）。 */
+export function zh(...parts: string[]): string {
+  return parts.filter(Boolean).reduce((text, part) => {
+    const a = text.slice(-1);
+    const b = part[0]!;
+    const gap = text && !PUNCT.test(a) && !PUNCT.test(b) && (LATIN.test(a) || LATIN.test(b));
+    return gap ? `${text} ${part}` : text + part;
+  }, "");
+}
+
+/** `<设备>/<种类>` 写成“laptop 的 codex”（中枢自己写“服务器的 antigravity”）；只有种类的原样。 */
+export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", ref.slice(ref.indexOf("/") + 1)) : ref);
+
 /** 只写时分（按天分组的记录行用）；读不懂写空。 */
 export function clockText(iso: string | undefined): string {
   const d = new Date(iso ?? "");

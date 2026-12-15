@@ -5,7 +5,7 @@
  * 规矩在服务器上（agent-config 的 `cc_agents_managed.py`：`quota_verdict`、暂停的种类；`cc-agents` 的 `gate`、`undo`），
  * 这里照着写成给人看的话；真正放不放行、撤不撤得了仍由服务器定，写不准只会说错，不会多派。
  */
-import { agoText, defaultChoice, whenText, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
+import { agentText, agoText, defaultChoice, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
 
 /** 自动派最多用到任一额度窗口的这么多（用户 12-12 定）；额度超过这么久没更新就当读不到。 */
 export const QUOTA_LIMIT = 80;
@@ -58,19 +58,6 @@ export function quotaView(a: Pick<AgentInfo, "billing" | "observed">, now: numbe
   if (q.allowed === false) return { bars, note: "后台说这个账号的额度现在不能用了", tone: "bad", checked };
   if (!bars.length) return { bars, note: "没读到额度窗口", tone: "muted", checked };
   return { bars, note: "", tone: "ok", checked };
-}
-
-/**
- * 新鲜额度里用得最多的那个窗口（%）：按量计费、读不到、太旧、没有窗口都是 null；过了恢复时间的窗口不算
- * （服务器 `quota_verdict` 的同一套；恢复时间读不懂的照算，和额度条一样不当它过了恢复时间）。
- */
-export function quotaMax(a: Pick<AgentInfo, "billing" | "observed">, now: number = Date.now()): number | null {
-  if (a.billing === "metered") return null;
-  const q = a.observed?.quota;
-  if (!q || !q.checked_at || !(now - time(q.checked_at) <= QUOTA_FRESH_MS)) return null;
-  if (q.allowed !== false && !q.windows.length) return null;
-  const live = q.windows.filter((w) => w.resets_at === null || !(time(w.resets_at) <= now));
-  return Math.max(0, ...live.map((w) => w.used));
 }
 
 const PAUSES: Record<string, { title: string; back?: string }> = {
@@ -141,10 +128,12 @@ export function managedMark(a: Pick<AgentInfo, "locked" | "exec" | "observed" | 
 // ---- 托管记录 ----
 
 const FIELDS: Record<string, string> = {
-  enabled: "启用", model: "默认模型", effort: "默认强度", notes: "说明", models: "可用模型", version: "版本", pause: "暂停", locked: "锁定", scratch: "临时目录",
+  enabled: "启用", model: "默认模型", effort: "推理强度", notes: "备注", models: "可用模型", version: "版本", pause: "暂停", locked: "锁定", scratch: "临时目录",
 };
 const SETTINGS: Record<string, string> = { auto: "自动指派", daily_cap: "每天上限", tz: "时区", gate_model: "逐条审命令的模型" };
 const BY: Record<string, string> = { managed: "托管", ui: "你（cchub）", cli: "命令行", device: "设备上换的" };
+/** 一句话里的“谁”。 */
+const SUBJECT: Record<string, string> = { managed: "托管", ui: "你", cli: "命令行", device: "设备上" };
 
 export const byText = (by: string): string => BY[by] ?? (by || "不知道");
 
@@ -153,6 +142,7 @@ const AGENT_FIELD = /^agents\.([^.]+)\.([a-z_]+)$/;
 const short = (s: string, n = 20): string => ([...s].length > n ? `${[...s].slice(0, n).join("")}…` : s);
 const ids = (x: unknown): string[] => (Array.isArray(x) ? x.map((m) => (m && typeof m === "object" ? String((m as { id?: unknown }).id ?? "") : String(m))) : []);
 const names = (x: unknown): string[] => (Array.isArray(x) ? x.map(String) : []);
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
 function plain(v: unknown): string {
   if (v === null || v === undefined) return "（空）";
@@ -161,56 +151,108 @@ function plain(v: unknown): string {
   return JSON.stringify(v);
 }
 
-function fieldValue(field: string, v: unknown): string {
-  if (field === "enabled") return v ? "启用" : "停用";
-  if (field === "model" || field === "effort") return defaultChoice(typeof v === "string" ? v : "");
-  if (field === "notes") return typeof v === "string" && v ? `「${short(v)}」` : "（空）";
-  return plain(v);
+/** 模型清单的增减：“新增 c、d，去掉 a”；型号没变是说明有更新。 */
+function modelsDiff(old: unknown, value: unknown): string {
+  const before = ids(old);
+  const after = ids(value);
+  const added = after.filter((m) => !before.includes(m));
+  const removed = before.filter((m) => !after.includes(m));
+  const parts = [added.length ? `新增 ${added.join("、")}` : "", removed.length ? `去掉 ${removed.join("、")}` : ""].filter(Boolean);
+  return parts.length ? parts.join("，") : "说明有更新";
 }
 
-/** 一项的改动写成一句话：模型清单写增减，锁定写交回托管 / 锁定，暂停写暂停 / 恢复，其余“旧 → 新”。 */
-function fieldText(field: string, old: unknown, value: unknown): string {
-  if (field === "models") {
-    const before = ids(old);
-    const after = ids(value);
-    const added = after.filter((m) => !before.includes(m));
-    const removed = before.filter((m) => !after.includes(m));
-    const parts = [added.length ? `新增 ${added.join("、")}` : "", removed.length ? `去掉 ${removed.join("、")}` : ""].filter(Boolean);
-    return parts.length ? parts.join("；") : "模型说明有更新";
+/** 智能体某一项的改动写成一句：`it` 是“laptop 的 codex”或“它”，`its` 是“laptop 的 codex 的”或空。 */
+function fieldSentence(who: string, c: Change, field: string, it: string, its: string): string {
+  const label = FIELDS[field] ?? field;
+  switch (field) {
+    case "model":
+      return zh(who, "把", its, "默认模型换成", defaultChoice(text(c.new)));
+    case "effort":
+      return zh(who, "把", its, "推理强度换成", text(c.new) || "默认");
+    case "enabled":
+      return zh(who, c.new ? "启用了" : "停用了", it);
+    case "notes":
+      return zh(who, "改了", its, "备注");
+    case "models":
+      return zh(who, "同步了", its, "可用模型：", modelsDiff(c.old, c.new));
+    case "version":
+      if (c.undo) return zh(who, "把", it, "装回", text(c.new), "（撤销升级）");
+      if (c.by === "managed") return zh(who, "把", it, "升到", text(c.new));
+      return zh(who, "把", its, "版本换成", text(c.new));
+    case "pause":
+      if (c.new) return zh(who, "暂停了", it);
+      return c.undo ? zh(who, "撤销了暂停，", it, "马上恢复") : zh(who, "恢复了", it);
+    case "locked": {
+      const before = names(c.old);
+      const after = names(c.new);
+      const fields = (fs: string[]) => fs.map((f) => FIELDS[f] ?? f).join("、");
+      const locked = after.filter((f) => !before.includes(f));
+      const freed = before.filter((f) => !after.includes(f));
+      if (locked.length && freed.length) return zh(who, "锁定了", its, fields(locked), "，", "把", fields(freed), "交回托管");
+      if (locked.length) return zh(who, "锁定了", its, fields(locked));
+      if (freed.length) return zh(who, "把", its, fields(freed), "交回托管");
+      return zh(who, "改了", its, "锁定");
+    }
+    case "scratch":
+      return zh(who, "把", its, "临时目录换成", text(c.new) || "（空）");
+    default:
+      return zh(who, "改了", its, label);
   }
-  if (field === "pause") return value ? "暂停" : "恢复";
-  if (field === "locked") {
-    const before = names(old);
-    const after = names(value);
-    const label = (fs: string[]) => fs.map((f) => FIELDS[f] ?? f).join("、");
-    const locked = after.filter((f) => !before.includes(f));
-    const freed = before.filter((f) => !after.includes(f));
-    return [locked.length ? `锁定：${label(locked)}` : "", freed.length ? `交回托管：${label(freed)}` : ""].filter(Boolean).join("；") || "锁定没变";
-  }
-  return `${fieldValue(field, old)} → ${fieldValue(field, value)}`;
 }
 
-export interface ChangeView {
-  /** 哪个执行器（`<设备>/<种类>`）；设置、整份登记表的改动是空串。 */
-  agent: string;
-  what: string;
-  text: string;
-  by: string;
-}
-
-export function changeView(c: Change): ChangeView {
-  const by = byText(c.by);
+/**
+ * 托管记录的一行一句（用户 12-15 定：一行只放谁做的、一句话、时间，细节点开看）：谁把哪个智能体的哪一项改成了什么。
+ * `showAgent` 为假时（智能体自己的改动记录里）不写是谁的。为什么、来源点开看（`byText`、`c.reason`、`c.source`）。
+ */
+export function changeSentence(c: Change, showAgent = true): string {
+  const who = SUBJECT[c.by] ?? "不知道谁";
   const m = AGENT_FIELD.exec(c.path);
-  if (m) return { agent: m[1]!, what: FIELDS[m[2]!] ?? m[2]!, text: fieldText(m[2]!, c.old, c.new), by };
+  if (m) {
+    const sentence = fieldSentence(who, c, m[2]!, showAgent ? agentText(m[1]!) : "它", showAgent ? zh(agentText(m[1]!), "的") : "");
+    // 撤销托管改动留下的那条：版本、暂停的说法里已经带着“撤销”。
+    return c.undo && m[2] !== "version" && m[2] !== "pause" ? `${sentence}（撤销托管的改动）` : sentence;
+  }
   const whole = /^agents\.([^.]+)$/.exec(c.path);
-  if (whole) return { agent: whole[1]!, what: "登记", text: c.new === "added" ? "登记了" : plain(c.new), by };
+  if (whole) return c.new === "added" ? zh(who, "登记了", agentText(whole[1]!)) : zh(who, "改了", agentText(whole[1]!), "的登记");
   if (c.path === "agents") {
     const synced = c.new && typeof c.new === "object" ? names((c.new as { synced?: unknown }).synced) : [];
-    return { agent: "", what: "登记表", text: synced.length ? `同步：${synced.join("、")}` : plain(c.new), by };
+    return zh(who, "同步了登记表", synced.length ? `：${synced.join("、")}` : "");
   }
   const setting = /^settings\.(.+)$/.exec(c.path);
-  if (setting) return { agent: "", what: SETTINGS[setting[1]!] ?? setting[1]!, text: `${plain(c.old)} → ${plain(c.new)}`, by };
-  return { agent: "", what: c.path, text: plain(c.new), by };
+  if (setting?.[1] === "auto") return zh(who, c.new ? "打开了" : "关上了", "自动指派");
+  if (setting) return zh(who, "把", SETTINGS[setting[1]!] ?? setting[1]!, "从", plain(c.old), "改成", plain(c.new));
+  return zh(who, "改了", c.path);
+}
+
+/** 撤销确认框里一项的值：和第一层、第二层一样的写法。 */
+function previewValue(field: string, v: unknown): string {
+  switch (field) {
+    case "model":
+      return defaultChoice(text(v));
+    case "effort":
+      return text(v) || "默认";
+    case "enabled":
+      return v ? "启用" : "停用";
+    case "notes":
+      return text(v) ? `「${short(text(v))}」` : "（空）";
+    case "models":
+      return ids(v).join("、") || "（空）";
+    case "pause":
+      return v && typeof v === "object" ? `暂停中：${text((v as Partial<Pause>).reason)}` : "不暂停";
+    default:
+      return plain(v);
+  }
+}
+
+/** 撤销确认框（用户 12-15 定：撤销收进 ⋮，先确认“当前 → 回到”）：撤的是哪一项、当前、撤了回到什么、撤了以后会怎样。 */
+export function undoPreview(c: Change): { what: string; now: string; back: string; note: string } {
+  const m = AGENT_FIELD.exec(c.path);
+  const field = m?.[2] ?? "";
+  const back = previewValue(field, c.old);
+  let note = "撤销后这一项改成手动，托管不再动它；以后能交回托管。";
+  if (field === "pause") note = "马上恢复派活。";
+  else if (field === "version") note = `设备空闲时装回 ${back}，之后固定在这个版本；以后能交回托管。`;
+  return { what: m ? `${agentText(m[1]!)} · ${FIELDS[field] ?? field}` : c.path, now: previewValue(field, c.new), back, note };
 }
 
 /**

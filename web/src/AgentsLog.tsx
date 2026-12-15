@@ -1,29 +1,23 @@
-// 「设备」配置页的派活记录：按天分组的记录行（状态图标、标题、审查结果、细节、时间，点开看结论；讨论点开看各家原话）、
-// 排队的活、按状态筛选。派活记录页、执行器详情的“最近的派活”、总览的“进行中和排队”共用。
+// 「设备」配置页的派活记录（12-15 减负，用户定：一行一句、细节点开看、筛选是一个下拉框）：按天分组，每行状态图标、一句话、时间；
+// 点开是结论在前（讨论是各家原话），再一行模型、强度、项目、耗时、花费，编号和来源灰字最后。
+// 派活记录页、智能体第二层的“派活记录”共用；总览里展开的排队活用 `QueueLines`。
 import { useState } from "react";
 import {
-  clockText, costText, dayGroups, defaultChoice, durationText, expiryText, filterRecords, modeText, originText, recordFilters, reviewText, reviewTone,
-  statusText, statusTone, taskTitle, whenText, type LogRecord, type QueueItem, type RecordFilter,
+  agentText, clockText, costText, dayGroups, durationText, expiryText, filterRecords, modeText, originText, recordFilters, reviewText, reviewTone,
+  whenText, type LogRecord, type QueueItem, type RecordFilter,
 } from "./agents.ts";
-import { Section, StatusIcon, Tag } from "./AgentsParts.tsx";
+import { recordSentence } from "./agentsBrief.ts";
+import { FilterMenu, Section, StatusIcon } from "./AgentsParts.tsx";
 import { TalkBody } from "./AgentsTalk.tsx";
 import { Markdown } from "./Markdown.tsx";
 import type { Store } from "./store.ts";
 
 function RecordRow({ store, r, open, onToggle, showAgent, fullTime }: { store: Store; r: LogRecord; open: boolean; onToggle: () => void; showAgent: boolean; fullTime: boolean }) {
-  const review = reviewText(r.review);
-  const meta = [showAgent ? r.agent : "", r.task_type || modeText(r.mode), durationText(r.duration_s), costText(r.cost_usd), originText(r.origin)].filter(Boolean);
   return (
     <li className={`ag-rec${open ? " open" : ""}`}>
       <button type="button" className="ag-rec-head" aria-expanded={open} onClick={onToggle}>
         <StatusIcon status={r.status} />
-        <span className="ag-rec-main">
-          <span className="ag-rec-title"><span>{taskTitle(r)}</span>{review ? <Tag tone={reviewTone(r.review)}>{review}</Tag> : null}</span>
-          <span className="ag-rec-meta">
-            <span className={`tone-${statusTone(r.status)}`}>{statusText(r.status)}</span>
-            {meta.map((m) => <span key={m}>{m}</span>)}
-          </span>
-        </span>
+        <span className="ag-rec-line">{recordSentence(r, Date.now(), showAgent)}</span>
         <time className="ag-rec-time" dateTime={r.at}>{fullTime ? whenText(r.at) : clockText(r.at) || whenText(r.at)}</time>
       </button>
       {open ? <RecordBody store={store} r={r} /> : null}
@@ -31,37 +25,32 @@ function RecordRow({ store, r, open, onToggle, showAgent, fullTime }: { store: S
   );
 }
 
+/** 还没有结论时按状态说一句。 */
+const NO_SUMMARY: Record<string, string> = { started: "还在做，做完这里是结论。", queued: "还没派出去，设备上线后派。", expired: "设备一直没上线，没派出去就作废了。", cancelled: "撤销了，没有派出去。" };
+
+/** 点开一条：结论（讨论是各家原话）、审查说明，再一行做法和花费，编号和来源灰字最后。 */
 function RecordBody({ store, r }: { store: Store; r: LogRecord }) {
-  const facts: [string, string][] = [
-    ["执行器", r.agent],
-    ["模型", defaultChoice(r.model ?? "")],
-    ["强度", defaultChoice(r.effort ?? "")],
-    ["模式", modeText(r.mode)],
-    ["耗时", durationText(r.duration_s)],
-    ["费用", costText(r.cost_usd)],
-    ["项目", r.project ?? ""],
-    ["来源", originText(r.origin)],
-    ["开始", whenText(r.at)],
-    ["讨论", r.talk ?? ""],
-    ["编号", r.id],
-  ];
+  const facts = [
+    agentText(r.agent),
+    r.task_type || modeText(r.mode),
+    r.model ? `模型 ${r.model}` : "",
+    r.effort ? `强度 ${r.effort}` : "",
+    r.project ? `项目 ${r.project}` : "",
+    r.duration_s !== undefined ? `用时 ${durationText(r.duration_s)}` : "",
+    costText(r.cost_usd),
+  ].filter(Boolean);
+  const meta = [`编号 ${r.id}`, originText(r.origin), `${whenText(r.at)} 开始`].filter(Boolean);
   return (
     <div className="ag-rec-body">
-      <dl className="ag-facts">
-        {facts.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-      </dl>
+      {r.talk ? <TalkBody store={store} record={{ ...r, talk: r.talk }} /> : r.summary ? <Markdown text={r.summary} /> : <p className="ag-none">{NO_SUMMARY[r.status ?? ""] ?? "没有记下结论。"}</p>}
       {r.review_note ? <p className={`ag-review-note ${reviewTone(r.review)}`}><b>{reviewText(r.review) || "审查说明"}</b>{r.review_note}</p> : null}
-      {r.talk ? <TalkBody store={store} record={{ ...r, talk: r.talk }} /> : (
-        <>
-          <h4>结论</h4>
-          {r.summary ? <Markdown text={r.summary} /> : <p className="ag-none">没有结论（{r.status === "started" ? "还在进行中" : "没有记录"}）。</p>}
-        </>
-      )}
+      <p className="ag-rec-facts">{facts.join(" · ")}</p>
+      <p className="ag-rec-meta">{meta.join(" · ")}</p>
     </div>
   );
 }
 
-/** 派活记录：按天分组（今天、昨天、月-日），新的在前；一次只展开一条。 */
+/** 派活记录：按天分组（今天、昨天、月-日），新的在前；一次只展开一条。`showAgent` 为假时（智能体自己的记录里）不写是谁。 */
 export function RecordList({ store, records, showAgent = true }: { store: Store; records: LogRecord[]; showAgent?: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   return (
@@ -78,64 +67,34 @@ export function RecordList({ store, records, showAgent = true }: { store: Store;
   );
 }
 
-/** 排队的活（设备离线时排着，回来后自动派）：标题、执行器和来源、作废时间。 */
-export function QueueList({ items }: { items: QueueItem[] }) {
+/** 排着等设备上线的活（总览“要你处理”里点开）：一行一个，标题、谁接，右边什么时候作废。 */
+export function QueueLines({ items }: { items: QueueItem[] }) {
   return (
-    <ul className="ag-queue">
-      {items.map((q) => {
-        const expiry = expiryText(q);
-        return (
-          <li key={q.id}>
-            <StatusIcon status={q.expired ? "expired" : "queued"} />
-            <span className="ag-rec-main">
-              <span className="ag-rec-title"><span>{q.title || q.id}</span></span>
-              <span className="ag-rec-meta">
-                <span>{q.agent}</span>
-                {q.mode ? <span>{modeText(q.mode)}</span> : null}
-                {q.at ? <span>{whenText(q.at)} 排上</span> : null}
-                {originText(q.origin) ? <span>{originText(q.origin)}</span> : null}
-                <span className={q.online === false ? "tone-wait" : ""}>{q.online === false ? "设备离线，等它回来再派" : "设备在线，马上派"}</span>
-              </span>
-            </span>
-            {expiry ? <Tag tone={q.expired ? "bad" : "wait"}>{expiry}</Tag> : null}
-          </li>
-        );
-      })}
+    <ul className="ag-lines">
+      {items.map((q) => (
+        <li key={q.id}>
+          <StatusIcon status={q.expired ? "expired" : "queued"} />
+          <span className="ag-rec-line">{q.title || q.id}<small>{agentText(q.agent)}</small></span>
+          <span className="ag-rec-time">{expiryText(q)}</span>
+        </li>
+      ))}
     </ul>
   );
 }
 
-/** 派活记录页：按状态筛选，排队的活放最上面。 */
+/** 派活记录页：右上角一个下拉按状态筛选（排着的活在记录里是“排队”）。 */
 export function LogView({ store }: { store: Store }) {
-  const { log, queue } = store.agents;
+  const { log } = store.agents;
   const [filter, setFilter] = useState<RecordFilter>("all");
-  const items = queue.data ?? [];
   const records = log.data ?? [];
   // 选的状态没有记录了（记录刷新后）就回到“全部”。
   const filters = recordFilters(records);
   const active = filters.some((f) => f.key === filter) ? filter : "all";
   const shown = filterRecords(records, active);
   return (
-    <>
-      {queue.error && !queue.loading ? <p className="ag-save bad">排队的活没读出来：{queue.error}</p> : null}
-      {items.length && (active === "all" || active === "queued") ? (
-        <Section title="排队中" aside="设备离线时排着的活，设备回来后自动派">
-          <QueueList items={items} />
-        </Section>
-      ) : null}
-      <Section title="记录" plain aside={log.data ? `最近 ${records.length} 条` : undefined}>
-        {log.error && !log.loading ? <p className="ag-save bad">派活记录没读出来：{log.error}</p> : null}
-        {records.length ? (
-          <div className="ag-filters" role="radiogroup" aria-label="按状态筛选">
-            {filters.map((f) => (
-              <button type="button" key={f.key} role="radio" aria-checked={f.key === active} className={f.key === active ? "on" : undefined} onClick={() => setFilter(f.key)}>
-                {f.label}<small>{f.count}</small>
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {shown.length ? <RecordList store={store} records={shown} /> : <p className="ag-none">{log.data ? (records.length ? "没有这类记录。" : "还没有派过活。") : log.loading ? "正在读取…" : ""}</p>}
-      </Section>
-    </>
+    <Section title={log.data ? `最近 ${records.length} 条` : "派活记录"} plain aside={records.length ? <FilterMenu label="按状态筛选" value={active} options={filters} onChange={setFilter} /> : undefined}>
+      {log.error && !log.loading ? <p className="ag-save bad">派活记录没读出来：{log.error}</p> : null}
+      {shown.length ? <RecordList store={store} records={shown} /> : <p className="ag-none">{log.data ? (records.length ? "没有这类记录。" : "还没有派过活。") : log.loading ? "正在读取…" : ""}</p>}
+    </Section>
   );
 }

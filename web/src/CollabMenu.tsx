@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { agoText, COLLAB_AUTO, deviceName, OLD_HUBD, taskTitle, type Collab, type Participant } from "./agents.ts";
 import { StatusIcon } from "./AgentsParts.tsx";
-import { collabButton, collabIcon, collabLabel, collabMode, execTick, kindRows, personStatus, type KindRow } from "./collab.ts";
+import { collabButton, collabIcon, collabLabel, collabMode, execTick, kindRows, personStatus } from "./collab.ts";
 import { Dropdown } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
 import type { Thread } from "./model.ts";
@@ -105,24 +105,27 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
   );
 }
 
-/** 参与者一行：状态图标、名字和设备、类型 · 状态、多久以前，第二行是任务标题。点了去设备页看这个智能体。 */
+/** 参与者一行：状态图标、名字、状态（用户 12-15 定只留这些）；点开看在哪台、什么活、多久以前、任务，和“去设备页”。 */
 function Person({ p, onOpen }: { p: Participant; onOpen: () => void }) {
+  const [open, setOpen] = useState(false);
   const status = personStatus(p);
   const title = taskTitle({ task: p.task, id: p.task_type || p.agent });
+  const facts = [deviceName(p.device), p.task_type || "派活", agoText(p.updated), p.count > 1 ? `共 ${p.count} 次` : ""].filter(Boolean).join(" · ");
   return (
-    <li>
-      <button type="button" className="collab-person" title={`${p.agent} · ${p.task_type || "派活"} · ${status.text}${p.count > 1 ? ` · 共 ${p.count} 次` : ""}`} onClick={onOpen}>
+    <li className={open ? "open" : undefined}>
+      <button type="button" className="collab-person" aria-expanded={open} onClick={() => setOpen(!open)}>
         <StatusIcon status={status.icon} />
-        <span className="collab-person-main">
-          <span className="collab-person-line">
-            <b>{p.exec}</b>
-            <small>{deviceName(p.device)}</small>
-            <span className={`tone-${status.tone}`}>{[p.task_type, status.text].filter(Boolean).join(" · ")}</span>
-          </span>
-          <span className="collab-person-task">{title}</span>
-        </span>
-        <time dateTime={p.updated}>{agoText(p.updated)}</time>
+        <b>{p.exec}</b>
+        <span className={`collab-person-status tone-${status.tone}`}>{status.text}</span>
+        <Icon name="down" size={12} className="collab-chev" />
       </button>
+      {open ? (
+        <div className="collab-person-more">
+          <span>{facts}</span>
+          <span className="collab-person-task">{title}</span>
+          <button type="button" className="link-btn" onClick={onOpen}>去「设备」页看它</button>
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -138,7 +141,7 @@ function Choice({ checked, label, hint, disabled, onPick }: { checked: boolean; 
   );
 }
 
-/** “只用…”点进来：按种类列（名字下面一行是在哪几台、在线、额度或不能选的原因），选了就存、回到面板。 */
+/** “只用…”点进来：按种类列，每行只写名字，用不了的写一个原因（用户 12-15 定）；选了就存、回到面板。 */
 function OnlyPicker({ store, collab, onBack, onPick }: { store: Store; collab: Collab; onBack: () => void; onPick: (kind: string) => void }) {
   const list = store.agents.list;
   const rows = list.data ? kindRows(list.data.agents, collab) : [];
@@ -148,20 +151,9 @@ function OnlyPicker({ store, collab, onBack, onPick }: { store: Store; collab: C
     <>
       <button type="button" className="menu-back" onClick={onBack}><Icon name="back" size={13} />只用哪一个</button>
       {!list.data ? (list.error ? <Note bad action={reload}>{list.error}</Note> : <Note>正在读取…</Note>) : null}
-      {rows.map((r) => (
-        <button type="button" key={r.kind} role="menuitemradio" aria-checked={r.checked} className={`mi collab-choice collab-kind${r.checked ? " on" : ""}`} disabled={r.disabled && !r.checked} onClick={() => { if (!r.checked) onPick(r.kind); }}>
-          <i className="radio" aria-hidden="true" />
-          <span className="collab-kind-text"><b>{r.kind}</b><small><RowHint row={r} /></small></span>
-        </button>
-      ))}
+      {rows.map((r) => <Choice key={r.kind} checked={r.checked} label={r.kind} hint={r.reason} disabled={r.disabled} onPick={() => onPick(r.kind)} />)}
       {list.data && !rows.length ? <Note>登记表里还没有智能体，去「设备」页看看。</Note> : null}
-      <p className="menu-foot collab-foot">{legacy ? `旧版设的模型、强度（${legacy}）改选后就不再用；` : "模型、强度由托管定；"}要换在对话里跟 Claude 说</p>
+      <p className="menu-foot collab-foot">{legacy ? `旧版设的模型、强度（${legacy}）改选后就不再用；` : "模型、强度由托管定，"}要换在对话里说</p>
     </>
   );
-}
-
-/** 种类那一行右边：在线、离线是带颜色的小点，后面是说明。 */
-function RowHint({ row }: { row: KindRow }) {
-  const dot = row.online === true ? "online" : row.online === false ? "offline" : "";
-  return <>{dot ? <i className={`dot ${dot}`} /> : null}{row.hint}</>;
 }

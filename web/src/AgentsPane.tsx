@@ -4,12 +4,12 @@
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, DAILY_CAP_MAX, defaultsText, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
+  agentFlags, agentText, DAILY_CAP_MAX, defaultsText, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
   type AgentInfo, type QueueItem,
 } from "./agents.ts";
-import { agentText, busyLines, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
+import { busyLines, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
 import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
-import { LogView, QueueList } from "./AgentsLog.tsx";
+import { LogView, QueueLines } from "./AgentsLog.tsx";
 import { ChangesView } from "./AgentsManaged.tsx";
 import { LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } from "./AgentsParts.tsx";
 import type { Load } from "./agentsStore.ts";
@@ -160,9 +160,9 @@ function RulesLayer({ store }: { store: Store }) {
 
 const TODO_ICONS: Record<Todo["kind"], string> = { approval: "bell", agent: "alert", queue: "clock" };
 
-/** 排着等设备上线的活（总览点开“看看”）：一行一个，标题、谁接、什么时候排上、什么时候作废。 */
+/** 排着等设备上线的活（总览点开“看看”）：一行一个，标题、谁接、什么时候作废。 */
 function QueuedItems({ items }: { items: QueueItem[] }) {
-  return <div className="ag-todo-more"><QueueList items={items} /></div>;
+  return <div className="ag-todo-more"><QueueLines items={items} /></div>;
 }
 
 /** 要你处理的一件事：一句话、小字、一个按钮（马上恢复、看看、去批准）。 */

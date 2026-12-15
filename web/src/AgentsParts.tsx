@@ -1,8 +1,10 @@
-// 「设备」配置页共用的小零件：开关、保存提示、标签、分组卡片、一行事实、第一层的行、第二层的标题、单选行、派活状态图标、设备颜色。
+// 「设备」配置页共用的小零件：开关、保存提示、标签、分组卡片（可带 ⓘ 说明）、筛选下拉框、一行事实、第一层的行、第二层的标题、单选行、
+// 派活状态图标、设备颜色。
 // 总览和左栏在 AgentsPane.tsx，智能体详情在 AgentDetail.tsx，派活记录在 AgentsLog.tsx，托管在 AgentsManaged.tsx，
 // 讨论原话在 AgentsTalk.tsx；派活状态图标「协同」面板的参与者也用。
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Tone } from "./agents.ts";
+import { Dropdown, MenuItem } from "./Common.tsx";
 import { deviceColorMap } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
 import { assignDeviceColors } from "./sidebar.ts";
@@ -42,13 +44,32 @@ export function Tag({ tone = "muted", children }: { tone?: Tone; children: React
   return <span className={`ag-tag ${tone}`}>{children}</span>;
 }
 
-/** 一组内容：卡片外面的小标题（右边可带说明或操作），内容默认放进卡片；`plain` 的不加卡片（列表自己排）。 */
-export function Section({ title, aside, plain, children }: { title: string; aside?: ReactNode; plain?: boolean; children: ReactNode }) {
+/**
+ * 一组内容：卡片外面的小标题（右边可带说明或操作），内容默认放进卡片；`plain` 的不加卡片（列表自己排）。
+ * `info`：标题旁一个 ⓘ，点了在标题下面展开这段说明（说明不常驻，用户 12-15 定）。
+ */
+export function Section({ title, aside, info, plain, children }: { title: string; aside?: ReactNode; info?: ReactNode; plain?: boolean; children: ReactNode }) {
+  const [showInfo, setShowInfo] = useState(false);
   return (
     <section className="ag-section">
-      <header className="ag-section-head"><h3>{title}</h3>{aside ? <span className="ag-aside">{aside}</span> : null}</header>
+      <header className="ag-section-head">
+        <h3>{title}</h3>
+        {info ? <button type="button" className="ag-info" aria-label="说明" title="说明" aria-expanded={showInfo} onClick={() => setShowInfo(!showInfo)}><Icon name="info" size={14} /></button> : null}
+        {aside ? <span className="ag-aside">{aside}</span> : null}
+      </header>
+      {info && showInfo ? <div className="ag-section-info">{info}</div> : null}
       {plain ? children : <div className="ag-card">{children}</div>}
     </section>
+  );
+}
+
+/** 筛选下拉框（用户 12-15 定：不要一排标签）：按钮写当前选的和个数，菜单列各项和个数。 */
+export function FilterMenu<K extends string>({ label, value, options, onChange }: { label: string; value: K; options: { key: K; label: string; count: number }[]; onChange: (key: K) => void }) {
+  const current = options.find((o) => o.key === value) ?? options[0];
+  return (
+    <Dropdown label={label} fixed className="ag-filter" menuClass="ag-filter-menu" button={<><span>{current?.label}</span><small>{current?.count}</small><Icon name="down" size={12} /></>}>
+      {(close) => options.map((o) => <MenuItem key={o.key} label={o.label} hint={String(o.count)} checked={o.key === value} onClick={() => { close(); if (o.key !== value) onChange(o.key); }} />)}
+    </Dropdown>
   );
 }
 

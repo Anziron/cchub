@@ -50,25 +50,23 @@ test("图标和悬停说明跟着限制：自动、只用某一个（旧 exe 存
   assert.equal(collabLabel({ mode: "none" }, [person("laptop/codex"), person("server/antigravity")]), "协同：这个对话不找别的智能体；参与过：codex、antigravity");
 });
 
-test("“只用…”按种类列：在哪几台、在线、额度或按量计费、只接讨论；都不能用的写原因、不能选；选中的那种打勾", () => {
+test("“只用…”按种类列，每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
   const agents = [
     agent("laptop/codex", withQuota([25.4, 10])), agent("desktop/codex", { online: false }),
     agent("laptop/cursor", { talk: false, pause: { kind: "exec", reason: "中枢暂停", at: ago(60), until: null } }),
     agent("laptop/grok", { enabled: false }), agent("server/antigravity"), agent("desktop/codex2", { exec: "codex", key: "desktop/codex2", billing: "metered", online: false }),
   ];
-  assert.deepEqual(kindRows(agents, AUTO, NOW), [
-    { kind: "codex", hint: "laptop、desktop · 在线 · 额度用了 25%", disabled: false, online: true, checked: false },
-    { kind: "cursor", hint: "laptop · 暂停中", disabled: true, online: null, checked: false },
-    { kind: "grok", hint: "laptop · 已停用", disabled: true, online: null, checked: false },
-    { kind: "antigravity", hint: "服务器 · 在线 · 只接讨论", disabled: false, online: true, checked: false },
+  assert.deepEqual(kindRows(agents, AUTO), [
+    { kind: "codex", reason: "", disabled: false, checked: false },
+    { kind: "cursor", reason: "暂停中", disabled: true, checked: false },
+    { kind: "grok", reason: "已停用", disabled: true, checked: false },
+    { kind: "antigravity", reason: "", disabled: false, checked: false },
   ]);
-  assert.equal(kindRows([agent("desktop/codex", { billing: "metered", online: false })], AUTO, NOW)[0]!.hint, "desktop · 离线 · 按量计费");
-  assert.equal(kindRows([agent("laptop/codex", { login: "未登录" })], AUTO, NOW)[0]!.hint, "laptop · 未登录");
-  assert.equal(kindRows([agent("laptop/codex", withQuota([90], 300))], AUTO, NOW)[0]!.hint, "laptop · 在线", "太旧的额度不写");
-  assert.equal(kindRows([agent("laptop/codex", withQuota([10])), agent("desktop/codex", withQuota([90, 20]))], AUTO, NOW)[0]!.hint, "laptop、desktop · 在线 · 额度用了 90%", "几台都有额度时写用得最多的（到 80% 就要审批）");
-  assert.deepEqual(kindRows(agents, only("laptop/codex"), NOW).filter((r) => r.checked).map((r) => r.kind), ["codex"], "写了设备的也认种类");
-  const gone = kindRows([agent("laptop/codex")], only("grok"), NOW);
-  assert.deepEqual(gone.at(-1), { kind: "grok", hint: "登记表里没有了", disabled: false, online: null, checked: true }, "只用的那种不在登记表了也列出来，好改掉");
+  assert.equal(kindRows([agent("laptop/codex", { login: "未登录" })], AUTO)[0]!.reason, "未登录");
+  assert.equal(kindRows([agent("laptop/codex", { login: "未登录" }), agent("desktop/codex")], AUTO)[0]!.reason, "", "有一台能用就能选");
+  assert.deepEqual(kindRows(agents, only("laptop/codex")).filter((r) => r.checked).map((r) => r.kind), ["codex"], "写了设备的也认种类");
+  const gone = kindRows([agent("laptop/codex")], only("grok"));
+  assert.deepEqual(gone.at(-1), { kind: "grok", reason: "登记表里没有了", disabled: false, checked: true }, "只用的那种不在登记表了也列出来，好改掉");
 });
 
 test("参与者的状态：在跑的是进行中；开始了 3 小时还没结束的不算在跑；其余照派活记录", () => {

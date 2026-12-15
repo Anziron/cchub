@@ -4,7 +4,7 @@ import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type DeviceInfo } from "../src/agents.ts";
-import { busyLines, detailRows, overviewHead, quotaBrief, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
+import { busyLines, detailRows, overviewHead, quotaBrief, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
 import type { Ask } from "../src/model.ts";
 
 // 时间按本地时间造（同 managed.test.ts），测试不受时区影响。
@@ -116,7 +116,7 @@ test("正在做的一行一句：进行中的写谁在做什么、多久以前�
   ] })).value!;
   const busy = busyLines(records, queue, [], NOW);
   assert.deepEqual(busy.lines.map((l) => [l.key, l.status, l.text, l.time]), [
-    ["r1", "started", "laptop 的 codex 在做：查一下 CI 里为什么偶尔超时", "4 分钟前"],
+    ["r1", "started", "laptop 的 codex 在查：查一下 CI 里为什么偶尔超时", "4 分钟前"],
     ["r2", "started", "服务器的 antigravity 在讨论：缓存方案", "15 分钟前"],
     ["q2", "queued", "排队等 laptop 的 codex：整理日志", "1 分钟前"],
   ]);
@@ -182,3 +182,35 @@ test("连续失败的，找得到设下这次暂停的托管改动就给“马�
   assert.deepEqual(todoItems(input({ agents: list, changes }), NOW)[0]!.action, { kind: "resume", change: "c1", agent: "laptop/codex" });
   assert.deepEqual(todoItems(input({ agents: list }), NOW)[0]!.action, { kind: "agent", agent: "laptop/codex" });
 });
+
+test("派活记录一行一句：谁、做到哪（在查 / 查完 / 改完 / 答了 / 没做成 / 排队 / 作废 / 撤销）、做的什么；审查没过的说一声", () => {
+  const recs = parseLog(JSON.stringify({ version: 1, records: [
+    { id: "a", agent: "laptop/codex", at: ago(4), status: "started", task_type: "只读调查", task: "查一下 CI 超时\n第二行" },
+    { id: "b", agent: "laptop/codex", at: ago(30), status: "done", mode: "ro", task: "登录失败的根因", review: "pass" },
+    { id: "c", agent: "laptop/codex", at: ago(40), status: "done", mode: "rw", task_type: "改代码", task: "抽出重试函数", review: "fail" },
+    { id: "d", agent: "server/antigravity", at: ago(50), status: "done", task_type: "讨论", task: "缓存方案" },
+    { id: "e", agent: "laptop/codex", at: ago(60), status: "failed", task: "对比依赖版本" },
+    { id: "f", agent: "desktop/codex", at: ago(70), status: "queued", task: "统计覆盖率", expires: local(15, 0, 15) },
+    { id: "g", agent: "desktop/codex", at: ago(80), status: "expired", task: "列出没用到的导出" },
+    { id: "h", agent: "laptop/codex", at: ago(90), status: "cancelled", task: "找重复样式" },
+    { id: "i", agent: "laptop/codex", at: ago(95), status: "weird", task: "不认识的状态" },
+    { id: "j", agent: "laptop/codex", at: ago(96), status: "started", mode: "rw", task: "改个配置" },
+    { id: "k", agent: "laptop/grok", at: ago(97), status: "started", task_type: "讨论", task: "选哪个" },
+  ] })).value!;
+  assert.deepEqual(recs.map((r) => recordSentence(r, NOW)), [
+    "laptop 的 codex 在查：查一下 CI 超时",
+    "laptop 的 codex 查完：登录失败的根因",
+    "laptop 的 codex 改完：抽出重试函数（审查没过）",
+    "服务器的 antigravity 答了：缓存方案",
+    "laptop 的 codex 没做成：对比依赖版本",
+    "排队等 desktop 的 codex：统计覆盖率（明天 15:00 前不上线就作废）",
+    "desktop 的 codex 没等到设备上线，作废：列出没用到的导出",
+    "撤销了：找重复样式",
+    "laptop 的 codex（weird）：不认识的状态",
+    "laptop 的 codex 在改：改个配置",
+    "laptop 的 grok 在讨论：选哪个",
+  ]);
+  assert.equal(recordSentence(recs[1]!, NOW, false), "查完：登录失败的根因", "智能体自己的记录里不写是谁");
+  assert.equal(recordSentence(recs[5]!, NOW, false), "排队：统计覆盖率（明天 15:00 前不上线就作废）");
+});
+
