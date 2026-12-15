@@ -1,11 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard.tsx";
+import { ExecBlock, TranscriptExec } from "./CollabStep.tsx";
+import { execOf } from "./collabSteps.ts";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
 import { baseName, logItems, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
 import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
 import { isTouch } from "./platform.ts";
+import { Step } from "./Step.tsx";
 import type { Session, Store } from "./store.ts";
 
 function lineCount(text: unknown): number {
@@ -20,34 +23,6 @@ export function Diff({ oldText, newText }: { oldText: string; newText: string })
       {removed.map((line, i) => <div className="d" key={`d${i}`}>- {line}</div>)}
       {added.map((line, i) => <div className="a" key={`a${i}`}>+ {line}</div>)}
     </div>
-  );
-}
-
-/**
- * 可展开的一步。展开时才渲染内容，大结果不占 DOM；没有内容的点不开。`peek` 是收起时显示在这一行下面的内容
- * （目前是这一组读过的图），展开后由内容自己显示；带 peek 的展开不做高度动画，一步到位：peek 一拿掉就开始长高的话，
- * 下面的内容先往上缩再被撑回去，看起来跳一下。`anchor` 记下这一步包含的工具调用 ID（空格分隔），「图片」窗格按它定位。
- */
-function Step({ icon, label, children, className, peek, anchor }: { icon: string; label: ReactNode; children?: ReactNode; className?: string; peek?: ReactNode; anchor?: string }) {
-  const [open, setOpen] = useState(false);
-  const classes = ["step", className, peek ? "has-peek" : "", children ? "" : "static"].filter(Boolean).join(" ");
-  // 开关由这里定，不等浏览器自己切换后异步发的 toggle：否则收起时 details 先合上、peek 下一帧才出现，中间空一帧。
-  // onToggle 只用来跟上浏览器自己打开的情况（如页内查找）。
-  return (
-    <>
-      <details open={open} className={classes} data-anchor={anchor} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary onClick={(event) => {
-          event.preventDefault();
-          if (children) setOpen(!open);
-        }}>
-          <Icon name={icon} size={14} />
-          <span className="label">{label}</span>
-          {children ? <Icon name="chev" size={12} className="chev" /> : null}
-        </summary>
-        {open ? children : null}
-      </details>
-      {open ? null : peek}
-    </>
   );
 }
 
@@ -273,8 +248,10 @@ export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) 
             return <ProgressNote key={item.id} text={item.text} />;
           case "remind":
             return <Reminder key={item.id} text={item.text} />;
-          case "tool":
-            return <Tool key={item.id} tool={item} cwd={cwd} />;
+          case "tool": {
+            const call = execOf(item);
+            return call ? <TranscriptExec key={item.id} items={items} tool={item} call={call} /> : <Tool key={item.id} tool={item} cwd={cwd} />;
+          }
           case "interrupted":
             return <div key={item.id} className="stopped">已中断</div>;
           case "notice":
@@ -508,6 +485,9 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
           {hidden ? <button type="button" className="show-earlier" onClick={showMore}>显示更早的 {hidden} 轮</button> : null}
           {blocks.map((block) => block.kind === "tools" ? (
             <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
+          ) : block.item.kind === "tool" && execOf(block.item) ? (
+            // 派活、讨论那一步单独一块（「协同」C）：状态跟着后台任务和审批卡片变，不走 ItemView 的 memo。
+            <ExecBlock key={block.item.id} tool={block.item} call={execOf(block.item)!} store={store} session={session} />
           ) : (
             <ItemView
               key={block.item.id}

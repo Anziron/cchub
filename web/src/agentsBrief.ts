@@ -3,6 +3,7 @@
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
 import { agentName, agentText, agoText, deviceName, isTime, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { ASK_COMMAND, CODEX_RO_COMMAND, RUN_COMMAND, withoutHeredocs } from "./collabSteps.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import type { Thread } from "./model.ts";
 
@@ -91,41 +92,18 @@ function queueTodos(queue: QueueItem[], devices: DeviceInfo[], now: number): Tod
     });
 }
 
-// 和服务器上把关的钩子（agent-config 的 dispatch-gate.py）同一套：等批准的派活就是它回了 ask 的那些。命令前面可以带路径、
-// 引号（`bash -c '…'`）、`timeout`、环境变量；heredoc 的正文是写进文件的文字，不算。
-const AT_COMMAND = String.raw`(?:^|[\s;&|(])["']?(?:[^\s;&|()"']*/)?`;
-const RUN = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+run\s+(codex)\s+(ro|rw)\b`);   // 12-15 起只派 codex
-const ASK = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+ask\s+(?:--(?:follow|timeout)\s+\S+\s+)*["']?([^\s"';&|]+)`);
-const CODEX_RO = new RegExp(AT_COMMAND + String.raw`botctl["']?\s+codex-ro\b`);
-const HEREDOC = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/;
-
-/** 去掉 heredoc 的正文（同钩子的 `command_lines`）。 */
-function withoutHeredocs(command: string): string {
-  const lines: string[] = [];
-  let end: string | null = null;
-  for (const line of command.split("\n")) {
-    if (end !== null) {
-      if (line.trim() === end) end = null;
-      continue;
-    }
-    lines.push(line);
-    end = HEREDOC.exec(line)?.[1] ?? null;
-  }
-  return lines.join("\n");
-}
-
 /** 讨论的对象：`<种类>` 或 `<设备>/<种类>`，可带 `:模型`、`@强度`（只写是谁）；`auto` 是能讨论的每种一台。 */
 const askTargets = (targets: string): string =>
   targets === "auto" ? "几个智能体" : targets.split(",").filter(Boolean).map((t) => agentText(t.replace(/[:@].*$/, ""))).join("、");
 
-/** Claude 要跑的这条命令是不是派活或讨论：是就说成一句（“要派 codex 改代码”“要问 grok、antigravity”），不是返回 null。 */
+/** Claude 要跑的这条命令是不是派活或讨论（和服务器上把关的钩子同一套，规则在 `collabSteps.ts`）：是就说成一句（“要派 codex 改代码”“要问 grok、antigravity”），不是返回 null。 */
 export function dispatchText(command: string): string | null {
   const text = withoutHeredocs(command);
-  const run = RUN.exec(text);
+  const run = RUN_COMMAND.exec(text);
   if (run) return zh("要派", agentText(run[1]!), run[2] === "rw" ? "改代码" : "只读调查");
-  const ask = ASK.exec(text);
+  const ask = ASK_COMMAND.exec(text);
   if (ask) return zh("要问", askTargets(ask[1]!));
-  if (CODEX_RO.test(text)) return "要派 codex 只读调查";
+  if (CODEX_RO_COMMAND.test(text)) return "要派 codex 只读调查";
   return null;
 }
 

@@ -830,3 +830,32 @@ test("重命名：去掉首尾空白后发给 hubd 并立即改本地标题，�
   store.rename(session, "   ");
   assert.equal(hub.of("rename").length, 1);
 });
+
+// ---- 对话里派活、讨论那一块的后台输出（「协同」C） ----
+
+test("派活那一块展开时按路径读后台输出：回来的存进按路径的缓存，不动后台任务窗格正在看的那份；没人要的路径不存", () => {
+  const { store, hub } = setup();
+  const exec = "/tmp/claude-0/-w/s/tasks/bexec.output";
+  const pane = "/tmp/claude-0/-w/s/tasks/bpane.output";
+  store.readTaskOutput(pane);
+  store.readExecOutput(exec);
+  assert.deepEqual(hub.of("task_output").map((m) => m.path), [pane, exec]);
+  assert.deepEqual(store.execOutputs.get(exec), { text: null, error: null }, "读的时候先是“正在读取”");
+  hub.emit({ type: "task_output", path: exec, text: "讨论 …", error: null });
+  assert.deepEqual(store.execOutputs.get(exec), { text: "讨论 …", error: null });
+  assert.deepEqual(store.taskOutput, { path: pane, text: null, error: null });
+  hub.emit({ type: "task_output", path: pane, text: "窗格的输出", error: null });
+  assert.deepEqual(store.taskOutput, { path: pane, text: "窗格的输出", error: null });
+  assert.equal(store.execOutputs.has(pane), false);
+  hub.emit({ type: "task_output", path: "/tmp/claude-0/-w/s/tasks/other.output", text: "x", error: null });
+  assert.equal(store.execOutputs.size, 1);
+});
+
+test("后台输出的缓存最多留 16 份，先读的先丢；读不到时记下原因", () => {
+  const { store, hub } = setup();
+  for (let i = 0; i < 17; i++) store.readExecOutput(`/tmp/claude-0/-w/s/tasks/b${i}.output`);
+  assert.equal(store.execOutputs.size, 16);
+  assert.equal(store.execOutputs.has("/tmp/claude-0/-w/s/tasks/b0.output"), false);
+  hub.emit({ type: "task_output", path: "/tmp/claude-0/-w/s/tasks/b16.output", text: null, error: "输出文件读取失败，可能已被清理" });
+  assert.deepEqual(store.execOutputs.get("/tmp/claude-0/-w/s/tasks/b16.output"), { text: null, error: "输出文件读取失败，可能已被清理" });
+});

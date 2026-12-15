@@ -744,6 +744,26 @@ a.link:hover { text-decoration-thickness: 2px; }
 .diff .a { background: var(--add-bg); color: var(--add); }
 .diff .d { background: var(--del-bg); color: var(--del); }
 .step .diff { margin-left: 21px; }
+/* 对话里派活、讨论那一块（CollabStep.tsx）：一行是标志、谁、做什么，状态跟在后面不随标题截断；展开是各家原话 / 结论和自动核对 */
+.exec-step > summary .exec-title { color: var(--text-2); }
+.exec-icons { display: inline-flex; flex: none; align-items: center; }
+.exec-icons > * + * { margin-left: -3px; }
+.exec-status { flex: none; font-size: 12px; white-space: nowrap; }
+.exec-status.ok { color: var(--ok); }
+.exec-status.live { color: var(--accent); }
+.exec-status.warn { color: var(--warn); }
+.exec-status.bad { color: var(--del); }
+.exec-status.quiet { color: var(--faint); }
+/* 全局的 .body 是横排的 flex（主区域布局），这里的原因、原话、结论要竖着排满 */
+.step .body.exec-body { display: block; }
+.exec-body h5 { display: flex; align-items: center; gap: 6px; margin: 10px 0 2px; color: var(--text-2); font: 600 12.5px/1.6 var(--sans); }
+.exec-body h5 small { color: var(--faint); font-weight: 400; }
+.exec-answer + .exec-answer { margin-top: 8px; padding-top: 2px; border-top: 1px solid var(--line); }
+.exec-foot { display: block; margin-top: 6px; color: var(--faint); font-size: 11.5px; }
+.exec-body .exec-bad { color: var(--del); }
+.exec-body .exec-ok { color: var(--ok); }
+.exec-check .bad { color: var(--del); }
+.exec-check .ok { color: var(--ok); }
 .stopped { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--muted); font-size: 12.5px; }
 .stopped::before, .stopped::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .show-earlier { display: block; margin: 4px auto 14px; padding: 4px 12px; border-radius: var(--r-md); color: var(--muted); font-size: 12px; }

@@ -94,6 +94,8 @@ export interface Session {
 
 /** 新会话发出后刷新列表的时间点：haiku 起标题一般 4～6 秒。 */
 const TITLE_REFRESH_MS = [7000, 20000];
+/** 对话里派活、讨论那几块读过的后台输出最多留几份（`execOutputs`）。 */
+const EXEC_OUTPUTS_MAX = 16;
 
 export interface BrowseState {
   device: string | null;
@@ -149,6 +151,11 @@ export class Store {
   /** `/resume` 弹窗。 */
   showResume = false;
   taskOutput: { path: string; text: string | null; error: string | null } | null = null;
+  /**
+   * 对话里派活、讨论那一块（`CollabStep.tsx`）展开时读的后台输出，按路径存，和窗格的 `taskOutput` 分开（两边可能同时开着）。
+   * 回来的内容整份换掉（界面按引用判断变没变）；最多留 `EXEC_OUTPUTS_MAX` 份，先读的先丢。
+   */
+  execOutputs = new Map<string, { text: string | null; error: string | null }>();
   /** 整体用量（使用情况窗格），打开窗格或点刷新时向服务器要一次。 */
   usage: { stats: UsageStats | null; error: string | null; loading: boolean } = { stats: null, error: null, loading: false };
   /** 新会话页、还没开始的侧边对话里「协同」选的限制（还没有会话 ID），开会话时存到服务器，见 `collab.ts`。 */
@@ -488,11 +495,17 @@ export class Store {
         if (event.cwd) this.chooseWorkspace(event.cwd);
         else this.mountError = event.error ?? "挂载失败";
         break;
-      case "task_output":
-        // 内容没变就保留原对象，输出区按引用和文本判断，不用重画。
-        if (this.taskOutput?.path !== event.path || (this.taskOutput.text === event.text && this.taskOutput.error === event.error)) return false;
-        this.taskOutput = { path: event.path, text: event.text, error: event.error };
+      case "task_output": {
+        // 内容没变就保留原对象，输出区按引用和文本判断，不用重画。没人在看的路径（窗格关了、块收起后被挤掉）不存。
+        const same = (old: { text: string | null; error: string | null }) => old.text === event.text && old.error === event.error;
+        const exec = this.execOutputs.get(event.path);
+        const forExec = exec !== undefined && !same(exec);
+        const forPane = this.taskOutput?.path === event.path && !same(this.taskOutput);
+        if (forExec) this.execOutputs.set(event.path, { text: event.text, error: event.error });
+        if (forPane) this.taskOutput = { path: event.path, text: event.text, error: event.error };
+        if (!forExec && !forPane) return false;
         break;
+      }
       case "usage": {
         const stats = event.stats ? parseUsage(event.stats) : null;
         const error = event.error ?? (stats ? null : "统计结果的格式不对，服务器上的统计命令可能和桌面端版本不匹配");
@@ -1443,6 +1456,18 @@ export class Store {
   requestHostLoad(): void {
     if (this.connection !== "connected" || this.hostLoad.unsupported) return;
     void this.hub.send({ type: "host_load" }).catch(() => undefined);
+  }
+
+  /** 对话里派活、讨论那一块的后台输出：展开时读，在跑时由块定时再读（同 `readTaskOutput`，只是存进 `execOutputs`）。 */
+  readExecOutput(path: string): void {
+    void this.send({ type: "task_output", path });
+    if (this.execOutputs.has(path)) return;
+    this.execOutputs.set(path, { text: null, error: null });
+    for (const old of this.execOutputs.keys()) {
+      if (this.execOutputs.size <= EXEC_OUTPUTS_MAX) break;
+      this.execOutputs.delete(old);
+    }
+    this.changed();
   }
 
   readTaskOutput(path: string): void {

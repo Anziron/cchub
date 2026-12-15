@@ -261,6 +261,70 @@ const photoLines = (() => {
 })();
 
 const demoInit = (id: string) => JSON.stringify({ type: "system", subtype: "init", session_id: id });
+
+/**
+ * `?s=collab`：对话里派活、讨论那几块（「协同」C）：讨论答了（一家没答出来）、派活核对有问题、设备离线排队、被钩子拦下；
+ * 第二轮里一个派活在后台跑（展开读输出）、一个停在审批卡片上。输出照 cc-exec 的格式写。
+ */
+const COLLAB_DIR = "/mnt/laptop/d/demo-api";
+const COLLAB_OUT = "/tmp/claude-0/-mnt-laptop-d-demo-api/demo-collab/tasks/bscan01.output";
+const collabTool = (id: string, name: string, input: Record<string, unknown>) => assistant(`m-${id}`, [{ type: "tool_use", id, name, input }]);
+const collabResult = (id: string, content: string, isError = false) =>
+  JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] } });
+const writeTask = (id: string, file: string, content: string) => [collabTool(id, "Write", { file_path: `${COLLAB_DIR}/${file}`, content }), collabResult(id, "ok")];
+const TALK_ID = "t-20261215-131502-4c9e1a";
+const collabLines = [
+  user("存会话用 SQLite 还是按文件？问问别家怎么看。顺手把重试逻辑抽成函数，改代码交给 codex。"),
+  ...writeTask("c-w1", ".cc/q-store.md", "# 存会话用 SQLite 还是按会话分文件？\n\n背景：会话目录每天清理一次，一个会话一个 out 文件。"),
+  collabTool("c-ask", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec ask auto .cc/q-store.md`, description: "问几家存会话的做法" }),
+  collabResult("c-ask", [
+    `讨论 ${TALK_ID} 第 1 轮：问 laptop/codex、laptop/grok、server/antigravity（自动挑的：能讨论的每种一台）`,
+    "",
+    "==== laptop/codex（gpt-6.1-sol / medium），用时 18 秒 ====",
+    "按会话分文件。\n\n- 清理就是删目录，不用担心锁；\n- 单个会话坏了不影响别的。",
+    "",
+    "==== laptop/grok（默认模型） ✗ 没登录（在设备上运行 grok login） ====",
+    "",
+    "==== server/antigravity（默认模型），用时 41 秒 ====",
+    "也选按文件。SQLite 要处理并发写和迁移，这里收益不大。",
+    "",
+    `讨论编号 ${TALK_ID}。追问：把新问题写进文件，cc-exec ask auto <文件> --follow ${TALK_ID}（auto 就是这一轮这几家）；各家原话：cc-agents talk get ${TALK_ID}`,
+  ].join("\n")),
+  assistant("c-t1", [{ type: "text", text: "两家都倾向按会话分文件。接着派 codex 抽重试逻辑。" }]),
+  ...writeTask("c-w2", ".cc/task-retry.md", "# 把三处重试逻辑抽成 retry()\n\n范围：src/http.ts、src/retry.ts\n完成后运行：npm test"),
+  collabTool("c-fix", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-retry.md`, description: "派 codex 改代码" }),
+  collabResult("c-fix", [
+    "Exit code 3",
+    "[13:20:05] 在 laptop 上运行 codex（可写，gpt-6.1-sol），派活编号 20261215-132005-7d1f0b，日志 .cc/codex.log",
+    "[13:25:17] 结束，用时 312 秒，退出码 0",
+    "==== 结论 ====",
+    "抽成了 `retry()`，三处调用都换了，测试通过。",
+    "==== 自动核对 ====",
+    "本次改动 3 个文件：src/http.ts、src/retry.ts、src/client.ts",
+    "✗ 范围外的改动（并行运行时也可能是另一个任务改的）：",
+    "  src/client.ts",
+    "重跑任务单「完成后运行」的命令（以这里的结果为准，不只看执行器的汇报）：",
+    "$ npm test",
+    "✓ 退出码 0，用时 9 秒",
+    "核对结果：有问题，见上面的 ✗",
+    "派活编号 20261215-132005-7d1f0b：审查完运行 cc-exec review 20261215-132005-7d1f0b pass|fail [说明]",
+  ].join("\n"), true),
+  ...writeTask("c-w3", ".cc/task-docs.md", "# 对一下接口文档和实现"),
+  collabTool("c-docs", "Bash", { command: "cd /mnt/office-pc/e/billing && cc-exec run codex ro .cc/task-docs.md", description: "派 codex 对文档" }),
+  collabResult("c-docs", "Exit code 4\noffice-pc 离线，这次没跑：已排队，派活编号 20261215-132611-0a9b3c。设备上线后由 botd 派给 office-pc/codex，结果写进 cchub bot 视图的“派活”对话；12-16 21:26（北京时间） 前没上线就作废。撤销：cc-agents queue drop 20261215-132611-0a9b3c", true),
+  collabTool("c-grok", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec ask laptop/grok .cc/q-store.md`, description: "单独问 grok" }),
+  collabResult("c-grok", "PreToolUse:Bash hook error: laptop 的 grok 停用了：在「设备」页打开它，或换一家问", true),
+  assistant("c-t2", [{ type: "text", text: "`src/client.ts` 是范围外的改动，我看了，是 codex 顺手改的调用，保留。" }]),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 412000, num_turns: 9 }),
+  user("再查一下现在哪些地方读写会话文件，然后把读写收到一个模块里。"),
+  ...writeTask("c-w4", ".cc/task-scan.md", "# 查一下哪些地方读写会话文件\n\n范围：src/"),
+  collabTool("c-scan", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex ro .cc/task-scan.md`, description: "派 codex 查会话读写", run_in_background: true }),
+  collabResult("c-scan", `Command running in background with ID: bscan01. Output is being written to: ${COLLAB_OUT}. You will be notified when it completes. To check interim output, use Read on that file path.`),
+  JSON.stringify({ type: "system", subtype: "task_started", task_id: "bscan01", tool_use_id: "c-scan", description: "派 codex 查会话读写", task_type: "local_bash", is_backgrounded: true }),
+  ...writeTask("c-w5", ".cc/task-store.md", "# 把会话文件的读写收进 store 模块\n\n范围：src/store/"),
+  collabTool("c-move", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-store.md`, description: "派 codex 改代码" }),
+  JSON.stringify({ type: "control_request", request_id: "collab-ask", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-store.md`, description: "派 codex 改代码" }, tool_use_id: "c-move" } }),
+];
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
@@ -293,6 +357,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
     assistant("i3", [{ type: "text", text: "大图回传时数据被省掉了，本机没有这张，显示成占位。" }]),
   ] }] : []),
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
+  ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
   // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
   ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
     user("把重试逻辑抽成一个函数，改代码交给 codex。"),
@@ -402,7 +467,9 @@ export const demoHub: Hub = {
     } else if (msg.type === "task_output") {
       const text = scene === "tasks"
         ? Array.from({ length: 400 }, (_, i) => `[${i}] ${"building module ".repeat(1 + (i % 12))}`).join("\n")
-        : "tick 1\ntick 2\n构建完成\n";
+        : msg.path === COLLAB_OUT
+          ? "[13:31:40] 在 laptop 上运行 codex（只读，每条命令逐条把关，gpt-6.1-sol / high），派活编号 20261215-133140-5e2d7f，日志 .cc/codex.log\n"
+          : "tick 1\ntick 2\n构建完成\n";
       emit({ type: "task_output", path: msg.path, text, error: null });
     } else if (msg.type === "usage") {
       // 假统计：最近 120 天，工作日多、周末少，三个模型加一个零星的。
