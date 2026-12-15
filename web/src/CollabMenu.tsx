@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { COLLAB_AUTO, OLD_HUBD, type Collab } from "./agents.ts";
+import { agentName, COLLAB_AUTO, OLD_HUBD, type Collab } from "./agents.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { autoHint, collabButton, collabLabel, kindRows, legacyDetail } from "./collab.ts";
 import { Dropdown } from "./Common.tsx";
@@ -69,7 +69,7 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
       {list.error && !list.data ? <Note bad action={reload(() => agents.refreshList())}>{list.error}</Note> : null}
       {!list.data && !list.error ? <Note>正在读取…</Note> : null}
       {rows.map((r) => (
-        <Choice key={r.kind} checked={r.checked} icon={<AgentIcon kind={r.kind} size={15} />} label={r.kind} disabled={r.disabled}
+        <Choice key={r.kind} checked={r.checked} icon={<AgentIcon kind={r.kind} size={15} />} label={agentName(r.kind)} disabled={r.disabled}
           hint={r.checked && legacy ? `旧版设的 ${legacy}` : r.reason} onPick={() => set({ mode: "only", agent: r.kind, model: "", effort: "" })} />
       ))}
       {list.data && !rows.length ? <Note>登记表里还没有智能体</Note> : null}

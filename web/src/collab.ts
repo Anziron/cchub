@@ -8,14 +8,14 @@
  * 12-12 的旧 exe 存过的照样显示。新会话页和还没开始的侧边对话还没有会话 ID：选的先记在窗口里，开会话时先存到新 ID 上
  * 再启动（`store.ts`）。
  */
-import type { AgentInfo, AgentList, Collab } from "./agents.ts";
+import { agentName, agentText, type AgentInfo, type AgentList, type Collab } from "./agents.ts";
 
 /** `<设备>/<种类>` 或种类 → 种类。 */
 export const kindOf = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
 
 /** 按钮：自动是两个人的图标加“自动”，只用某一个是它的产品标志（`logo` 是种类）和名字，不找是禁止图标加“不找”。 */
 export function collabButton(c: Collab): { text: string; icon: "agents" | "ban" | null; logo: string | null } {
-  if (c.mode === "only") return { text: kindOf(c.agent), icon: null, logo: kindOf(c.agent) };
+  if (c.mode === "only") return { text: agentName(kindOf(c.agent)), icon: null, logo: kindOf(c.agent) };
   return c.mode === "none" ? { text: "不找", icon: "ban", logo: null } : { text: "自动", icon: "agents", logo: null };
 }
 
@@ -27,7 +27,7 @@ export function collabLabel(c: Collab): string {
   if (c.mode === "none") return "协同：这个对话不找别的智能体";
   if (c.mode === "auto") return "协同：自动";
   const detail = legacyDetail(c);
-  return `协同：只用 ${c.agent}${detail ? `（${detail}）` : ""}`;
+  return `协同：只用 ${agentText(c.agent)}${detail ? `（${detail}）` : ""}`;
 }
 
 const usable = (a: AgentInfo) => a.enabled && !a.pause && a.login !== "未登录" && a.login !== "未安装";
@@ -47,7 +47,7 @@ export function autoHint(list: Pick<AgentList, "settings" | "agents"> | undefine
   const ok = list.agents.filter(usable);
   const runs = kindsIn(ok.filter((a) => a.exec === "codex"));
   const talks = kindsIn(ok.filter((a) => a.talk));
-  const parts = [runs.length ? `派活给 ${runs.join("、")}` : "", talks.length ? `讨论问 ${talks.join("、")}` : ""].filter(Boolean);
+  const parts = [runs.length ? `派活给 ${runs.map(agentName).join("、")}` : "", talks.length ? `讨论问 ${talks.map(agentName).join("、")}` : ""].filter(Boolean);
   return { text: parts.length ? `Claude 自己挑：${parts.join("，")}` : "自动指派开着，但现在没有能用的智能体", off: false };
 }
 

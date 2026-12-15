@@ -3,7 +3,7 @@ import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  agentFlags, agentPath, clockText, costText, dayGroups, defaultsText, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
+  agentFlags, agentName, agentPath, agentText, clockText, costText, dayGroups, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
   usageRatio,
   parseAgentList, parseChanges, parseDailyCap, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
   statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, agentBrand, type AgentInfo,
@@ -219,11 +219,14 @@ test("派活记录按状态筛选：进行中、排队、完成、失败、其�
   assert.deepEqual(recordFilters([{ id: "1", agent: "x", at: "t", status: "done" }]).map((f) => f.key), ["all", "done"]);
 });
 
-test("执行器的默认模型和强度一行字（左栏、总览用）：都没设写“设备上的默认”", () => {
-  assert.equal(defaultsText({ model: "", effort: "" }), "设备上的默认");
-  assert.equal(defaultsText({ model: "gpt-6.1-mini", effort: "medium" }), "gpt-6.1-mini · medium");
-  assert.equal(defaultsText({ model: "", effort: "high" }), "默认模型 · high");
-  assert.equal(defaultsText({ model: "gpt-6.1-sol", effort: "" }), "gpt-6.1-sol");
+test("智能体的显示名照官方大小写，codex 叫 ChatGPT；没收录的种类原样", () => {
+  assert.equal(agentName("codex"), "ChatGPT");
+  assert.equal(agentName("grok"), "Grok");
+  assert.equal(agentName("antigravity"), "Antigravity");
+  assert.equal(agentName("other"), "other");
+  assert.equal(agentText("laptop/codex"), "laptop 的 ChatGPT");
+  assert.equal(agentText("server/antigravity"), "服务器的 Antigravity");
+  assert.equal(agentText("grok"), "Grok");
 });
 
 test("今天自动派的进度条：超过上限算满；上限是 0 时用过就是满的", () => {

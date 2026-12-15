@@ -1,7 +1,7 @@
 // 「设备」页派活记录里讨论（`cc-exec ask`）的原话：展开一条讨论记录时读整场讨论，显示那一轮的问题和各家完整回答
 // （这一条的在最前）。用户 12-12 定：原话在设备页的记录里看，对话里是 Claude 的汇总。
 import { useEffect, useState } from "react";
-import { defaultChoice, durationText, statusText, statusTone, type LogRecord, type TalkAnswer } from "./agents.ts";
+import { agentText, defaultChoice, durationText, statusText, statusTone, type LogRecord, type TalkAnswer } from "./agents.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { StatusIcon } from "./AgentsParts.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -28,7 +28,7 @@ function Answer({ a, mine }: { a: TalkAnswer; mine: boolean }) {
     <div className={`ag-talk-a${mine ? " mine" : ""}`}>
       <div className="ag-talk-who">
         <AgentIcon kind={a.agent} />
-        <b>{a.agent}</b>
+        <b>{agentText(a.agent)}</b>
         <small>{detail}</small>
         <StatusIcon status={a.status} />
         {a.status !== "done" ? <span className={`tone-${statusTone(a.status)}`}>{statusText(a.status)}</span> : null}

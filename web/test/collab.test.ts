@@ -36,15 +36,15 @@ const only = (agentRef: string, model = "", effort = ""): Collab => ({ mode: "on
 
 test("按钮只写当前选的：自动是两个人的图标加“自动”；只用某一个是它的标志和名字（写了设备的也只写种类）；不找是禁止图标加“不找”", () => {
   assert.deepEqual(collabButton(AUTO), { text: "自动", icon: "agents", logo: null });
-  assert.deepEqual(collabButton(only("codex")), { text: "codex", icon: null, logo: "codex" });
-  assert.deepEqual(collabButton(only("laptop/grok", "grok-4", "high")), { text: "grok", icon: null, logo: "grok" });
+  assert.deepEqual(collabButton(only("codex")), { text: "ChatGPT", icon: null, logo: "codex" });
+  assert.deepEqual(collabButton(only("laptop/grok", "grok-4", "high")), { text: "Grok", icon: null, logo: "grok" });
   assert.deepEqual(collabButton({ mode: "none" }), { text: "不找", icon: "ban", logo: null });
 });
 
 test("悬停说明只说限制，不再列参与过谁；只用某一个时带上旧 exe 存的模型、强度", () => {
   assert.equal(collabLabel(AUTO), "协同：自动");
-  assert.equal(collabLabel(only("codex", "gpt-6.1-sol", "high")), "协同：只用 codex（gpt-6.1-sol · high）");
-  assert.equal(collabLabel(only("laptop/codex")), "协同：只用 laptop/codex");
+  assert.equal(collabLabel(only("codex", "gpt-6.1-sol", "high")), "协同：只用 ChatGPT（gpt-6.1-sol · high）");
+  assert.equal(collabLabel(only("laptop/codex")), "协同：只用 laptop 的 ChatGPT");
   assert.equal(collabLabel({ mode: "none" }), "协同：这个对话不找别的智能体");
 });
 
@@ -53,10 +53,10 @@ const list = (auto: boolean, agents: AgentInfo[]): Pick<AgentList, "settings" | 
 test("“自动”那行照实写：总开关关着是“点名才找”（界面带“去打开”）；开着写会派给谁、问谁（只算能用的，两台同种算一个）；都用不了、登记表没读到各有一句", () => {
   const all = [agent("laptop/codex"), agent("desktop/codex"), agent("laptop/grok", { enabled: false }), agent("server/antigravity")];
   assert.deepEqual(autoHint(list(false, all)), { text: "自动指派关着：你在消息里点名才找", off: true });
-  assert.deepEqual(autoHint(list(true, all)), { text: "Claude 自己挑：派活给 codex，讨论问 codex、antigravity", off: false });
+  assert.deepEqual(autoHint(list(true, all)), { text: "Claude 自己挑：派活给 ChatGPT，讨论问 ChatGPT、Antigravity", off: false });
   assert.deepEqual(autoHint(list(true, [agent("server/antigravity"), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
-    { text: "Claude 自己挑：讨论问 antigravity", off: false }, "暂停中的 codex 不算，没有能派活的就只写讨论");
-  assert.deepEqual(autoHint(list(true, [agent("laptop/codex", { talk: false })])), { text: "Claude 自己挑：派活给 codex", off: false }, "不接讨论的只写派活");
+    { text: "Claude 自己挑：讨论问 Antigravity", off: false }, "暂停中的 ChatGPT 不算，没有能派活的就只写讨论");
+  assert.deepEqual(autoHint(list(true, [agent("laptop/codex", { talk: false })])), { text: "Claude 自己挑：派活给 ChatGPT", off: false }, "不接讨论的只写派活");
   assert.deepEqual(autoHint(list(true, [agent("laptop/grok", { login: "未登录" })])), { text: "自动指派开着，但现在没有能用的智能体", off: false });
   assert.deepEqual(autoHint(undefined), { text: "Claude 按「设备」页的规矩挑", off: false }, "登记表还没读到");
 });

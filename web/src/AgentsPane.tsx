@@ -4,7 +4,7 @@
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, agentText, DAILY_CAP_MAX, defaultsText, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
+  agentFlags, agentName, agentText, DAILY_CAP_MAX, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
   type AgentInfo, type QueueItem,
 } from "./agents.ts";
 import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
@@ -39,15 +39,14 @@ function AgentRow({ store, agent, current }: { store: Store; agent: AgentInfo; c
         <i className={`dot ${online.dot}`} aria-label={online.text} />
       </span>
       <span className="name">
-        <span className="title">{agent.exec}</span>
-        <small>{defaultsText(agent)}</small>
+        <span className="title">{agentName(agent.exec)}</span>
       </span>
       {flags.map((f) => <span key={f.text} className={`ag-flag ${f.tone}`}>{f.text}</span>)}
     </button>
   );
 }
 
-/** 设备视图的会话栏：总览、派活记录，下面按设备列执行器（两行：名字、默认模型和强度）。 */
+/** 设备视图的会话栏：总览、派活记录，下面按设备列执行器（只写名字，模型在详情里；用户 12-15 定）。 */
 export function AgentsSide({ store }: { store: Store }) {
   useOpen(store);
   const a = store.agents;

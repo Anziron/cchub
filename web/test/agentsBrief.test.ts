@@ -38,11 +38,11 @@ test("要你处理·智能体用不了了：启用着，登录失效、连续失
     { key: "home/grok", device: "home", exec: "grok", enabled: false, login: "未登录", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
   );
   assert.deepEqual(brief({ agents: list }), [
-    ["agent", "laptop 的 codex 连续失败，暂停中", "今天 17:40 自动恢复", "agent"],
-    ["agent", "laptop 的 grok 登录失效", "重新登录后自动恢复", "agent"],
-    ["agent", "desktop 上找不到 codex", "装回来后自动恢复", "agent"],
-    ["agent", "服务器的 antigravity 没登录", "", "agent"],
-    ["agent", "desktop 上没装 grok", "", "agent"],
+    ["agent", "laptop 的 ChatGPT 连续失败，暂停中", "今天 17:40 自动恢复", "agent"],
+    ["agent", "laptop 的 Grok 登录失效", "重新登录后自动恢复", "agent"],
+    ["agent", "desktop 上找不到 ChatGPT", "装回来后自动恢复", "agent"],
+    ["agent", "服务器的 Antigravity 没登录", "", "agent"],
+    ["agent", "desktop 上没装 Grok", "", "agent"],
   ]);
 });
 
@@ -82,8 +82,8 @@ test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活�
   ];
   const todos = todoItems(input({ sessions }), NOW);
   assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action]), [
-    ["approval", "「修复重试逻辑」里 Claude 要派 codex 改代码", "等你批准", { kind: "session", session: "s1" }],
-    ["approval", "「看看缓存方案」里 Claude 要问 grok、laptop 的 codex", "等你批准", { kind: "session", session: "s2" }],
+    ["approval", "「修复重试逻辑」里 Claude 要派 ChatGPT 改代码", "等你批准", { kind: "session", session: "s1" }],
+    ["approval", "「看看缓存方案」里 Claude 要问 Grok、laptop 的 ChatGPT", "等你批准", { kind: "session", session: "s2" }],
   ]);
 });
 
@@ -115,9 +115,9 @@ test("正在做的一行一句：进行中的写谁在做什么、多久以前�
   ] })).value!;
   const busy = busyLines(records, queue, [], NOW);
   assert.deepEqual(busy.lines.map((l) => [l.key, l.status, l.text, l.time]), [
-    ["r1", "started", "laptop 的 codex 在查：查一下 CI 里为什么偶尔超时", "4 分钟前"],
-    ["r2", "started", "服务器的 antigravity 在讨论：缓存方案", "15 分钟前"],
-    ["q2", "queued", "排队等 laptop 的 codex：整理日志", "1 分钟前"],
+    ["r1", "started", "laptop 的 ChatGPT 在查：查一下 CI 里为什么偶尔超时", "4 分钟前"],
+    ["r2", "started", "服务器的 Antigravity 在讨论：缓存方案", "15 分钟前"],
+    ["q2", "queued", "排队等 laptop 的 ChatGPT：整理日志", "1 分钟前"],
   ]);
   assert.equal(busy.title, "正在做 2 · 排队 1");
   assert.equal(busyLines(records.slice(0, 1), [], [], NOW).title, "正在做 1");
@@ -197,30 +197,30 @@ test("派活记录一行一句：谁、做到哪（在查 / 查完 / 改完 / �
     { id: "k", agent: "laptop/grok", at: ago(97), status: "started", task_type: "讨论", task: "选哪个" },
   ] })).value!;
   assert.deepEqual(recs.map((r) => recordSentence(r, NOW)), [
-    "laptop 的 codex 在查：查一下 CI 超时",
-    "laptop 的 codex 查完：登录失败的根因",
-    "laptop 的 codex 改完：抽出重试函数（审查没过）",
-    "服务器的 antigravity 答了：缓存方案",
-    "laptop 的 codex 没做成：对比依赖版本",
-    "排队等 desktop 的 codex：统计覆盖率（明天 15:00 前不上线就作废）",
-    "desktop 的 codex 没等到设备上线，作废：列出没用到的导出",
+    "laptop 的 ChatGPT 在查：查一下 CI 超时",
+    "laptop 的 ChatGPT 查完：登录失败的根因",
+    "laptop 的 ChatGPT 改完：抽出重试函数（审查没过）",
+    "服务器的 Antigravity 答了：缓存方案",
+    "laptop 的 ChatGPT 没做成：对比依赖版本",
+    "排队等 desktop 的 ChatGPT：统计覆盖率（明天 15:00 前不上线就作废）",
+    "desktop 的 ChatGPT 没等到设备上线，作废：列出没用到的导出",
     "撤销了：找重复样式",
-    "laptop 的 codex（weird）：不认识的状态",
-    "laptop 的 codex 在改：改个配置",
-    "laptop 的 grok 在讨论：选哪个",
+    "laptop 的 ChatGPT（weird）：不认识的状态",
+    "laptop 的 ChatGPT 在改：改个配置",
+    "laptop 的 Grok 在讨论：选哪个",
   ]);
   assert.equal(recordSentence(recs[1]!, NOW, false), "查完：登录失败的根因", "智能体自己的记录里不写是谁");
   assert.equal(recordSentence(recs[5]!, NOW, false), "排队：统计覆盖率（明天 15:00 前不上线就作废）");
 });
 
 test("认出派活和讨论的命令（和服务器上把关的钩子 dispatch-gate 同一套）：前面带 timeout、环境变量、bash -c 的也认；heredoc 正文不算；讨论对象去掉模型和强度，auto 写“几个智能体”", () => {
-  assert.equal(dispatchText("timeout 600 cc-exec run codex ro t.md"), "要派 codex 只读调查");
-  assert.equal(dispatchText("FOO=1 cc-exec run codex rw t.md -m gpt-6.1-sol"), "要派 codex 改代码");
-  assert.equal(dispatchText("bash -c 'cc-exec run codex ro t.md'"), "要派 codex 只读调查");
+  assert.equal(dispatchText("timeout 600 cc-exec run codex ro t.md"), "要派 ChatGPT 只读调查");
+  assert.equal(dispatchText("FOO=1 cc-exec run codex rw t.md -m gpt-6.1-sol"), "要派 ChatGPT 改代码");
+  assert.equal(dispatchText("bash -c 'cc-exec run codex ro t.md'"), "要派 ChatGPT 只读调查");
   assert.equal(dispatchText("cc-exec run cursor ro t.md"), null, "12-15 起只派 codex（cursor 去掉了，cc-exec 和钩子都不认）");
   assert.equal(dispatchText("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
   assert.equal(dispatchText("cat > q.md <<EOF\n问题\nEOF\ncc-exec ask auto q.md"), "要问几个智能体");
-  assert.equal(dispatchText("cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md"), "要问 codex、laptop 的 grok");
+  assert.equal(dispatchText("cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md"), "要问 ChatGPT、laptop 的 Grok");
   assert.equal(dispatchText("cc-exec ask --follow t-20261214-101500-9f3c2a auto q2.md"), "要问几个智能体");
   assert.equal(dispatchText("cc-exec list"), null);
 });
@@ -231,8 +231,8 @@ test("读不懂的恢复、作废时间不写进句子；开始了 3 小时没�
     { id: "q", agent: "desktop/codex", at: ago(70), status: "queued", task: "统计覆盖率", expires: "乱写的" },
     { id: "s", agent: "laptop/codex", at: ago(300), updated: ago(200), status: "started", mode: "ro", task: "很久之前开始的" },
   ] })).value!;
-  assert.equal(recordSentence(recs[0]!, NOW), "排队等 desktop 的 codex：统计覆盖率");
-  assert.equal(recordSentence(recs[1]!, NOW), "laptop 的 codex 很久没动静：很久之前开始的");
+  assert.equal(recordSentence(recs[0]!, NOW), "排队等 desktop 的 ChatGPT：统计覆盖率");
+  assert.equal(recordSentence(recs[1]!, NOW), "laptop 的 ChatGPT 很久没动静：很久之前开始的");
 });
 
 test("详情的设置行：备注取第一行有字的；可用模型锁定了也算默认模型那一行手动改过", () => {

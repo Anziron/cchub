@@ -2,7 +2,7 @@
  * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agentText, agoText, deviceName, isTime, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { agentName, agentText, agoText, deviceName, isTime, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import type { Thread } from "./model.ts";
 
@@ -56,10 +56,10 @@ function agentTodo(a: AgentInfo, changes: Change[], now: number): Todo | null {
     return todo(zh(whose(a), "连续失败，暂停中"), isTime(a.pause?.until) ? `${whenText(a.pause.until, now)} 自动恢复` : "", change ? { kind: "resume", change, agent: a.key } : undefined);
   }
   if (kind === "login") return todo(zh(whose(a), "登录失效"), "重新登录后自动恢复");
-  if (kind === "missing") return todo(zh(deviceName(a.device), "上找不到", a.exec), "装回来后自动恢复");
+  if (kind === "missing") return todo(zh(deviceName(a.device), "上找不到", agentName(a.exec)), "装回来后自动恢复");
   if (kind === "upgrade") return null;
   if (a.login === "未登录") return todo(zh(whose(a), "没登录"));
-  if (a.login === "未安装") return todo(zh(deviceName(a.device), "上没装", a.exec));
+  if (a.login === "未安装") return todo(zh(deviceName(a.device), "上没装", agentName(a.exec)));
   return null;
 }
 

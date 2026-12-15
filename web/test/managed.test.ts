@@ -100,7 +100,7 @@ test("上次检查（跟在“上次检查”后面）：多久以前，或失�
   assert.deepEqual(probeText({ probed_at: "", error: "" }, NOW), { text: "还没检查过", tone: "muted" });
 });
 
-test("托管 / 手动标记：默认模型、可用模型托管；手动改过的锁定、能交回托管；版本只管 npm 装的 codex", () => {
+test("托管 / 手动标记：默认模型、可用模型托管；手动改过的锁定、能交回托管；版本只管 npm 装的 ChatGPT", () => {
   assert.deepEqual(managedMark(agent(), "model"), { managed: true, label: "托管", hint: "跟官方推荐的默认模型，接中转的只换成中转有的", unlock: false });
   assert.deepEqual(managedMark(agent(), "models"), { managed: true, label: "托管", hint: "按官方模型清单同步，6 小时一次", unlock: false });
   assert.deepEqual(managedMark(agent({ locked: ["model"] }), "model"), { managed: false, label: "手动改过", hint: "托管不再动它；交回托管后按官方推荐的默认", unlock: true });
@@ -116,31 +116,31 @@ function change(extra: Partial<Change>): Change {
 
 test("托管记录一行一句：谁把哪个智能体的哪一项改成了什么；智能体自己的记录里不写是谁的", () => {
   const cases: [Partial<Change>, string][] = [
-    [{ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }, "托管把 laptop 的 codex 的默认模型换成 gpt-6.3-astra"],
-    [{ old: "gpt-6.2-sol", new: "", by: "ui" }, "你把 laptop 的 codex 的默认模型换成设备上的默认"],
-    [{ old: "gpt-6.3-astra", new: "gpt-6.2-sol", by: "ui", undo: "c0" }, "你把 laptop 的 codex 的默认模型换成 gpt-6.2-sol（撤销托管的改动）"],
-    [{ path: "agents.laptop/codex.effort", old: "", new: "high", by: "ui" }, "你把 laptop 的 codex 的推理强度换成 high"],
-    [{ path: "agents.laptop/codex.effort", old: "high", new: "", by: "ui" }, "你把 laptop 的 codex 的推理强度换成默认"],
-    [{ path: "agents.laptop/codex.enabled", old: true, new: false, by: "ui" }, "你停用了 laptop 的 codex"],
-    [{ path: "agents.laptop/codex.enabled", old: false, new: true, by: "cli" }, "命令行启用了 laptop 的 codex"],
-    [{ path: "agents.laptop/codex.notes", old: "", new: "适合只读调查", by: "ui" }, "你改了 laptop 的 codex 的备注"],
-    [{ path: "agents.laptop/codex.models", old: [{ id: "a" }, { id: "b" }], new: [{ id: "b" }, { id: "c" }, { id: "d" }] }, "托管同步了 laptop 的 codex 的可用模型：新增 c、d，去掉 a"],
-    [{ path: "agents.laptop/codex.models", old: [{ id: "a", desc: "x" }], new: [{ id: "a", desc: "y" }] }, "托管同步了 laptop 的 codex 的可用模型：说明有更新"],
-    [{ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }, "托管把 laptop 的 codex 升到 0.177.4"],
-    [{ path: "agents.laptop/codex.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c0" }, "你把 laptop 的 codex 装回 0.169.1（撤销升级）"],
-    [{ path: "agents.laptop/codex.version", old: "0.177.4", new: "0.180.0", by: "device" }, "设备上把 laptop 的 codex 的版本换成 0.180.0"],
-    [{ path: "agents.laptop/codex.pause", old: null, new: { kind: "login", reason: "r", at: "t", until: null } }, "托管暂停了 laptop 的 codex"],
-    [{ path: "agents.laptop/codex.pause", old: { kind: "login" }, new: null }, "托管恢复了 laptop 的 codex"],
-    [{ path: "agents.laptop/codex.pause", old: { kind: "failures" }, new: null, by: "ui", undo: "c0" }, "你撤销了暂停，laptop 的 codex 马上恢复"],
-    [{ path: "agents.laptop/codex.locked", old: ["enabled", "version"], new: ["enabled"], by: "ui" }, "你把 laptop 的 codex 的版本交回托管"],
-    [{ path: "agents.laptop/codex.locked", old: [], new: ["model"], by: "cli" }, "命令行锁定了 laptop 的 codex 的默认模型"],
-    [{ path: "agents.laptop/codex", old: null, new: "added", by: "managed" }, "托管登记了 laptop 的 codex"],
+    [{ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }, "托管把 laptop 的 ChatGPT 的默认模型换成 gpt-6.3-astra"],
+    [{ old: "gpt-6.2-sol", new: "", by: "ui" }, "你把 laptop 的 ChatGPT 的默认模型换成设备上的默认"],
+    [{ old: "gpt-6.3-astra", new: "gpt-6.2-sol", by: "ui", undo: "c0" }, "你把 laptop 的 ChatGPT 的默认模型换成 gpt-6.2-sol（撤销托管的改动）"],
+    [{ path: "agents.laptop/codex.effort", old: "", new: "high", by: "ui" }, "你把 laptop 的 ChatGPT 的推理强度换成 high"],
+    [{ path: "agents.laptop/codex.effort", old: "high", new: "", by: "ui" }, "你把 laptop 的 ChatGPT 的推理强度换成默认"],
+    [{ path: "agents.laptop/codex.enabled", old: true, new: false, by: "ui" }, "你停用了 laptop 的 ChatGPT"],
+    [{ path: "agents.laptop/codex.enabled", old: false, new: true, by: "cli" }, "命令行启用了 laptop 的 ChatGPT"],
+    [{ path: "agents.laptop/codex.notes", old: "", new: "适合只读调查", by: "ui" }, "你改了 laptop 的 ChatGPT 的备注"],
+    [{ path: "agents.laptop/codex.models", old: [{ id: "a" }, { id: "b" }], new: [{ id: "b" }, { id: "c" }, { id: "d" }] }, "托管同步了 laptop 的 ChatGPT 的可用模型：新增 c、d，去掉 a"],
+    [{ path: "agents.laptop/codex.models", old: [{ id: "a", desc: "x" }], new: [{ id: "a", desc: "y" }] }, "托管同步了 laptop 的 ChatGPT 的可用模型：说明有更新"],
+    [{ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }, "托管把 laptop 的 ChatGPT 升到 0.177.4"],
+    [{ path: "agents.laptop/codex.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c0" }, "你把 laptop 的 ChatGPT 装回 0.169.1（撤销升级）"],
+    [{ path: "agents.laptop/codex.version", old: "0.177.4", new: "0.180.0", by: "device" }, "设备上把 laptop 的 ChatGPT 的版本换成 0.180.0"],
+    [{ path: "agents.laptop/codex.pause", old: null, new: { kind: "login", reason: "r", at: "t", until: null } }, "托管暂停了 laptop 的 ChatGPT"],
+    [{ path: "agents.laptop/codex.pause", old: { kind: "login" }, new: null }, "托管恢复了 laptop 的 ChatGPT"],
+    [{ path: "agents.laptop/codex.pause", old: { kind: "failures" }, new: null, by: "ui", undo: "c0" }, "你撤销了暂停，laptop 的 ChatGPT 马上恢复"],
+    [{ path: "agents.laptop/codex.locked", old: ["enabled", "version"], new: ["enabled"], by: "ui" }, "你把 laptop 的 ChatGPT 的版本交回托管"],
+    [{ path: "agents.laptop/codex.locked", old: [], new: ["model"], by: "cli" }, "命令行锁定了 laptop 的 ChatGPT 的默认模型"],
+    [{ path: "agents.laptop/codex", old: null, new: "added", by: "managed" }, "托管登记了 laptop 的 ChatGPT"],
     [{ path: "agents.desktop/cursor", old: "registered", new: "removed", by: "cli" }, "命令行从登记表删掉了 desktop 的 cursor"],
     [{ path: "agents", old: null, new: { synced: ["laptop/codex", "desktop/codex"] }, by: "cli" }, "命令行同步了登记表：laptop/codex、desktop/codex"],
     [{ path: "settings.daily_cap", old: 20, new: 30, by: "ui" }, "你把每天上限从 20 改成 30"],
     [{ path: "settings.auto", old: false, new: true, by: "ui" }, "你打开了自动指派"],
     [{ path: "settings.auto", old: true, new: false, by: "ui" }, "你关上了自动指派"],
-    [{ path: "agents.server/antigravity.model", old: "", new: "gemini-4-neon-high", by: "weird" }, "不知道谁把服务器的 antigravity 的默认模型换成 gemini-4-neon-high"],
+    [{ path: "agents.server/antigravity.model", old: "", new: "gemini-4-neon-high", by: "weird" }, "不知道谁把服务器的 Antigravity 的默认模型换成 gemini-4-neon-high"],
   ];
   for (const [c, text] of cases) assert.equal(changeSentence(change(c)), text);
   assert.equal(changeSentence(change({ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }), false), "托管把默认模型换成 gpt-6.3-astra");
@@ -149,14 +149,14 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
 
 test("撤销确认框：撤的是哪一项，当前是什么、撤了回到什么，撤了以后会怎样", () => {
   assert.deepEqual(undoPreview(change({ old: "gpt-6-codex", new: "gpt-6.1-sol" })), {
-    what: "laptop 的 codex · 默认模型", now: "gpt-6.1-sol", back: "gpt-6-codex", note: "撤销后这一项改成手动，托管不再动它；以后能交回托管。",
+    what: "laptop 的 ChatGPT · 默认模型", now: "gpt-6.1-sol", back: "gpt-6-codex", note: "撤销后这一项改成手动，托管不再动它；以后能交回托管。",
   });
   assert.deepEqual(undoPreview(change({ old: "gpt-6-codex", new: "" })).now, "设备上的默认");
   const version = undoPreview(change({ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }));
-  assert.deepEqual([version.what, version.now, version.back], ["laptop 的 codex · 版本", "0.177.4", "0.169.1"]);
+  assert.deepEqual([version.what, version.now, version.back], ["laptop 的 ChatGPT · 版本", "0.177.4", "0.169.1"]);
   assert.match(version.note, /设备空闲时装回 0\.169\.1，之后固定在这个版本/);
   const pause = undoPreview(change({ path: "agents.laptop/codex.pause", old: null, new: { kind: "failures", reason: "连续 3 次派活失败", at: "t", until: null } }));
-  assert.deepEqual([pause.what, pause.now, pause.back, pause.note], ["laptop 的 codex · 暂停", "暂停中：连续 3 次派活失败", "不暂停", "马上恢复派活。"]);
+  assert.deepEqual([pause.what, pause.now, pause.back, pause.note], ["laptop 的 ChatGPT · 暂停", "暂停中：连续 3 次派活失败", "不暂停", "马上恢复派活。"]);
   const models = undoPreview(change({ path: "agents.laptop/codex.models", old: [{ id: "a" }, { id: "b" }], new: [{ id: "b" }, { id: "c" }] }));
   assert.deepEqual([models.now, models.back], ["b、c", "a、b"]);
 });

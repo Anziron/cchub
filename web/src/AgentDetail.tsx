@@ -4,7 +4,7 @@
 // 顶上的路径能点回来（AgentsPane.tsx 的 `Crumbs`）。
 import { useState, type ComponentType } from "react";
 import {
-  agentPath, deviceName, effortOptions, groupByDevice, modelOptions, NOTES_MAX, notesLength, notesProblem, onlineView, recordsOf,
+  agentName, agentPath, deviceName, effortOptions, groupByDevice, modelOptions, NOTES_MAX, notesLength, notesProblem, onlineView, recordsOf,
   type AgentInfo, type AgentModel,
 } from "./agents.ts";
 import { autoUpgrades, detailRows, quotaBrief, statsText, versionOf, type DetailRow } from "./agentsBrief.ts";
@@ -38,7 +38,7 @@ function Hero({ store, agent }: { store: Store; agent: AgentInfo }) {
       <div className="ag-hero">
         <span className="ag-hero-icon"><AgentIcon kind={agent.exec} size={26} /></span>
         <div className="ag-hero-text">
-          <h2>{agent.exec}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{talkOnly ? <Tag>只接讨论</Tag> : null}</h2>
+          <h2>{agentName(agent.exec)}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{talkOnly ? <Tag>只接讨论</Tag> : null}</h2>
           <div className="ag-hero-meta">
             <span className="ag-dev" style={color}><Icon name="devices" size={12} />{deviceName(agent.device)}</span>
             <span><i className={`dot ${online.dot}`} />{online.text === "不知道" ? "在线状态不知道" : online.text}</span>

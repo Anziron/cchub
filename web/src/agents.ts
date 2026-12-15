@@ -790,8 +790,12 @@ export function zh(...parts: string[]): string {
   }, "");
 }
 
-/** `<设备>/<种类>` 写成“laptop 的 codex”（中枢自己写“服务器的 antigravity”）；只有种类的原样。 */
-export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", ref.slice(ref.indexOf("/") + 1)) : ref);
+/** 智能体的显示名，大小写照官方（用户 12-15 定：codex 叫 ChatGPT）；种类本身（登记表、命令里的 `codex`）不变，别的种类原样。 */
+const AGENT_NAMES: Record<string, string> = { codex: "ChatGPT", grok: "Grok", antigravity: "Antigravity" };
+export const agentName = (kind: string): string => AGENT_NAMES[kind] ?? kind;
+
+/** `<设备>/<种类>` 写成“laptop 的 ChatGPT”（中枢自己写“服务器的 Antigravity”）；只有种类的写显示名。 */
+export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", agentName(ref.slice(ref.indexOf("/") + 1))) : agentName(ref));
 
 /** 有产品标志的种类（`AgentIcon.tsx` 画）。 */
 export type AgentBrand = "codex" | "grok" | "antigravity";
@@ -836,12 +840,6 @@ export function expiryText(item: Pick<QueueItem, "expires" | "expired">, now: nu
 export function usageRatio(used: number, cap: number): number {
   if (cap <= 0) return used > 0 ? 1 : 0;
   return Math.min(1, used / cap);
-}
-
-/** 执行器的默认模型和强度，一行字（左栏、总览）：都没设写“设备上的默认”。 */
-export function defaultsText(a: Pick<AgentInfo, "model" | "effort">): string {
-  if (!a.model && !a.effort) return defaultChoice("");
-  return a.effort ? `${a.model || "默认模型"} · ${a.effort}` : a.model;
 }
 
 /** 在线状态的文字和样式（`.dot` 的类名）。 */
