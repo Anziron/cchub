@@ -1,8 +1,9 @@
 /**
  * 设备 / 智能体登记表的配置页：纯逻辑。hubd 把 `{ type: "agents", op, body }` 原样交给服务器上的 `cc-agents hub <op>`，
- * 回来的是一行 JSON；这里负责解析和校验（不合格返回错误文字，不抛异常）、显示用的文字（含数字卡片）、按设备分组、
+ * 回来的是一行 JSON；这里负责解析和校验（不合格返回错误文字，不抛异常）、显示用的文字、按设备分组、
  * 派活记录按天分组和按状态筛选、组请求体。
- * 状态在 `agentsStore.ts`；组件在 `AgentsPane.tsx`（左栏、总览）、`AgentDetail.tsx`（执行器）、`AgentsLog.tsx`（记录）、`AgentsParts.tsx`（零件）。
+ * 总览和详情第一层的一句话在 `agentsBrief.ts`，托管的显示规则在 `managed.ts`。
+ * 状态在 `agentsStore.ts`；组件在 `AgentsPane.tsx`（左栏、总览）、`AgentDetail.tsx`（智能体）、`AgentsLog.tsx`（记录）、`AgentsParts.tsx`（零件）。
  */
 
 /** `cc-agents hub` 输出里的 `version`；不认识的版本界面提示“版本不匹配”。 */
@@ -741,7 +742,7 @@ export function costText(usd?: number): string {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** 时间（本地时区）：今天只写时分，昨天写“昨天 时分”，其余写“月-日 时分”，跨年带年份；读不懂就原样返回。 */
+/** 时间（本地时区）：今天、昨天、明天（恢复、作废时间）写“今天 时分”这样，其余写“月-日 时分”，跨年带年份；读不懂就原样返回。 */
 export function whenText(iso: string | undefined, now: number = Date.now()): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -752,6 +753,7 @@ export function whenText(iso: string | undefined, now: number = Date.now()): str
   const clock = `${two(d.getHours())}:${two(d.getMinutes())}`;
   if (diff === 0) return `今天 ${clock}`;
   if (diff === 1) return `昨天 ${clock}`;
+  if (diff === -1) return `明天 ${clock}`;
   const date = `${two(d.getMonth() + 1)}-${two(d.getDate())}`;
   return d.getFullYear() === today.getFullYear() ? `${date} ${clock}` : `${d.getFullYear()}-${date} ${clock}`;
 }
@@ -798,27 +800,6 @@ export function dayGroups<T extends { at: string }>(records: T[], now: number = 
 export function expiryText(item: Pick<QueueItem, "expires" | "expired">, now: number = Date.now()): string {
   if (item.expired) return "已作废";
   return item.expires ? `${whenText(item.expires, now)} 作废` : "";
-}
-
-/** 数字卡片：一个数、它的名字，可带小字（占比、说明）和颜色。 */
-export interface StatTile {
-  label: string;
-  value: string;
-  hint?: string;
-  tone?: Tone;
-}
-
-const percent = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
-
-/** 近 30 天的派活成绩：派活、完成（占比）、失败（有就标红）、审查通过（审过的里通过几个）。 */
-export function statTiles(s: AgentStats): StatTile[] {
-  const reviewed = s.review_pass + s.review_fail;
-  return [
-    { label: "派活", value: String(s.total) },
-    { label: "完成", value: String(s.done), ...(s.total ? { hint: percent(s.done, s.total) } : {}) },
-    { label: "失败", value: String(s.failed), ...(s.failed ? { tone: "bad" as const } : {}) },
-    reviewed ? { label: "审查通过", value: `${s.review_pass} / ${reviewed}`, hint: percent(s.review_pass, reviewed) } : { label: "审查通过", value: "—", hint: "没审查过" },
-  ];
 }
 
 /** 今天自动派的进度（0～1）：超过上限算满；上限是 0 时用过就是满的。 */
@@ -876,19 +857,6 @@ export function groupByDevice(agents: AgentInfo[]): DeviceGroup[] {
       const online = sorted.some((a) => a.online === true) ? true : sorted.every((a) => a.online === false) ? false : null;
       return { device, agents: sorted, online };
     });
-}
-
-/** 总览的一台设备：登记了执行器的、托管探测过的都算（中枢自己叫 `server`）。 */
-export interface DeviceCard extends DeviceGroup {
-  info?: DeviceInfo;
-}
-
-/** 总览的设备卡片：登记表里的执行器按设备分组，再补上探测过、还没有执行器的设备；在线以探测的设备状态为准（不知道时用执行器的）。 */
-export function deviceCards(agents: AgentInfo[], devices: DeviceInfo[]): DeviceCard[] {
-  const cards: DeviceCard[] = groupByDevice(agents).map((g) => ({ ...g, info: devices.find((d) => d.name === g.device) }));
-  for (const d of devices) if (!cards.some((c) => c.device === d.name)) cards.push({ device: d.name, agents: [], online: d.online, info: d });
-  for (const c of cards) if (c.info && c.info.online !== null) c.online = c.info.online;
-  return cards.sort((a, b) => a.device.localeCompare(b.device));
 }
 
 /** 派活记录的筛选：全部、进行中、排队、完成、失败，其余（过期、撤销、不认识的）算“其他”。 */

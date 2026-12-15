@@ -1,19 +1,20 @@
-// 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管）：左栏是总览、派活记录、托管记录和按设备分组的执行器；
-// 主区域默认是总览（自动指派、派活规矩、各设备、进行中和排队），点执行器看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，
-// 托管记录在 AgentsManaged.tsx。
-import { useEffect, useState } from "react";
+// 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管；12-15 右边减负）：左栏是总览、派活记录、托管记录和
+// 按设备分组的智能体。主区域默认是总览：一句结论、只列要你处理的事（用户 12-15 定只算三种）、正在做的、自动指派一行（ⓘ 进第二层
+// “怎么派”：规矩和每天上限）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
+// 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
+import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, DAILY_CAP_MAX, defaultsText, deviceCards, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
-  type AgentInfo, type DeviceCard as DeviceCardData,
+  agentFlags, DAILY_CAP_MAX, defaultsText, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
+  type AgentInfo, type QueueItem,
 } from "./agents.ts";
-import { AgentView } from "./AgentDetail.tsx";
-import { LogView, QueueList, RecordList } from "./AgentsLog.tsx";
+import { agentText, busyLines, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
+import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
+import { LogView, QueueList } from "./AgentsLog.tsx";
 import { ChangesView } from "./AgentsManaged.tsx";
-import { SaveNote, Section, Switch, useColors } from "./AgentsParts.tsx";
+import { LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } from "./AgentsParts.tsx";
 import type { Load } from "./agentsStore.ts";
 import { deviceColorVars } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
-import { probeText } from "./managed.ts";
 import type { Store } from "./store.ts";
 
 /** 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。 */
@@ -127,32 +128,67 @@ function Rule({ icon, title, text, tone }: { icon: string; title: string; text: 
   );
 }
 
-/** 总览里的一台设备：名字（设备颜色）、在线状态、上次探测，下面是它的执行器，点了看详情。 */
-function DeviceCard({ store, group, color }: { store: Store; group: DeviceCardData; color: number }) {
-  const online = onlineView(group.online);
-  const probe = group.info ? probeText(group.info) : null;
+/** 总览的第二层“怎么派”：自动指派开着时的规矩、今天按上限派了几次、每天上限。 */
+function RulesLayer({ store }: { store: Store }) {
+  const data = store.agents.list.data!;
+  const { settings } = data;
+  const ratio = usageRatio(data.used_today, settings.daily_cap);
   return (
-    <div className="ag-device" style={deviceColorVars(color)}>
-      <div className="ag-device-head">
-        <span className="ag-dev"><Icon name="devices" size={13} />{deviceName(group.device)}</span>
-        <span className={`ag-device-state${online.dot ? ` ${online.dot}` : ""}`}><i className={`dot ${online.dot}`} />{online.text === "不知道" ? "状态不知道" : online.text}</span>
+    <>
+      <LayerHead title="怎么派">自动指派开着时，Claude 没点名的活按下面的规矩派。你点名的、「协同」里只用某一个的照常派。</LayerHead>
+      <section className="ag-card">
+        <ul className="ag-rules">
+          <Rule icon="search" title="只读调查" text={`自动派。看额度：任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
+          <Rule icon="agents" title="讨论" text="Claude 一次最多问 3 个，算只读；对方只看得到发过去的文字，碰不到项目" />
+          <Rule icon="edit" title="改代码" text="每次出审批卡片，你批准了才派" />
+          <Rule icon="alert" title="按量计费、暂停中" text="按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派" />
+          <Rule icon="ban" title="碰钱、账号、对外发消息" text="一律不派" tone="bad" />
+          <Rule icon="pin" title="你点名或「协同」只用某一个" text="照常派，不受自动指派开关影响；「协同」选了“不找”的对话，没点名的都不派" />
+        </ul>
+      </section>
+      <section className="ag-card ag-cap-card">
+        <div className="ag-cap-head">
+          <div className="ag-setting-text"><b>每天上限</b><small>只管读不到额度的（如 Cursor）；按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}</small></div>
+          <CapField key={settings.daily_cap} store={store} cap={settings.daily_cap} />
+        </div>
+        <div className="ag-usage-line"><span>今天按上限派了</span><b>{data.used_today}</b><span>/ {settings.daily_cap} 次</span></div>
+        <span className={`ag-meter${ratio >= 1 ? " full" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={settings.daily_cap} aria-valuenow={data.used_today} aria-label="今天按上限派的次数"><i style={{ width: `${Math.round(ratio * 100)}%` }} /></span>
+      </section>
+    </>
+  );
+}
+
+const TODO_ICONS: Record<Todo["kind"], string> = { approval: "bell", agent: "alert", queue: "clock" };
+
+/** 排着等设备上线的活（总览点开“看看”）：一行一个，标题、谁接、什么时候排上、什么时候作废。 */
+function QueuedItems({ items }: { items: QueueItem[] }) {
+  return <div className="ag-todo-more"><QueueList items={items} /></div>;
+}
+
+/** 要你处理的一件事：一句话、小字、一个按钮（马上恢复、看看、去批准）。 */
+function TodoRow({ store, todo }: { store: Store; todo: Todo }) {
+  const [open, setOpen] = useState(false);
+  const a = store.agents;
+  const action = todo.action;
+  const undoKey = action.kind === "resume" ? `undo:${action.change}` : "";
+  let button = null;
+  if (action.kind === "resume") button = <button type="button" className="btn ghost small" disabled={a.saveState(undoKey).saving} onClick={() => a.undo(action.change)}>马上恢复</button>;
+  else if (action.kind === "agent") button = <button type="button" className="btn ghost small" onClick={() => a.select(action.agent)}>看看</button>;
+  else if (action.kind === "session") button = <button type="button" className="btn solid small" onClick={() => store.select(action.session)}>去批准</button>;
+  else button = <button type="button" className="btn ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "收起" : "看看"}</button>;
+  return (
+    <li className={`ag-todo ag-todo-${todo.kind}`}>
+      <div className="ag-todo-line">
+        <span className="ag-todo-icon"><Icon name={TODO_ICONS[todo.kind]} size={14} /></span>
+        <span className="ag-todo-text">
+          <span>{todo.text}</span>
+          {todo.hint ? <small>{todo.hint}</small> : null}
+          {undoKey ? <SaveNote store={store} path={undoKey} /> : null}
+        </span>
+        {button}
       </div>
-      {probe ? <div className={`ag-device-probe tone-${probe.tone}`} title={probe.text}>{probe.text}</div> : null}
-      {!group.agents.length ? <p className="ag-device-none">没发现执行器</p> : null}
-      {group.agents.map((agent) => {
-        const flags = agentFlags(agent);
-        return (
-          <button type="button" key={agent.key} className={`ag-device-row${agent.enabled ? "" : " off"}`} onClick={() => store.agents.select(agent.key)}>
-            <span className="ag-device-name">
-              <b>{agent.exec}</b>
-              <small className={flags.some((f) => f.tone === "bad") ? "tone-bad" : undefined}>{flags.length ? flags.map((f) => f.text).join(" · ") : defaultsText(agent)}</small>
-            </span>
-            <span className="ag-device-count" title="近 30 天派活次数">{agent.stats.total ? `${agent.stats.total} 次` : "没派过"}</span>
-            <Icon name="chev" size={12} />
-          </button>
-        );
-      })}
-    </div>
+      {open && action.kind === "queue" ? <QueuedItems items={action.items} /> : null}
+    </li>
   );
 }
 
@@ -161,67 +197,82 @@ function OverviewView({ store }: { store: Store }) {
   const data = a.list.data!;
   const { settings } = data;
   const autoPath = settingPath("auto");
-  const groups = deviceCards(data.agents, data.devices);
-  const colors = useColors(store, groups.map((g) => g.device));
-  const running = (a.log.data ?? []).filter((r) => r.status === "started");
   const queue = a.queue.data ?? [];
-  const ratio = usageRatio(data.used_today, settings.daily_cap);
+  const todos = todoItems({ agents: data.agents, devices: data.devices, queue, changes: a.changes.data ?? [], sessions: store.sessions.values() });
+  const head = overviewHead(todos, data.devices, data.agents);
+  const busy = busyLines(a.log.data ?? [], queue, data.devices);
   return (
     <>
       {settings.broken ? (
         <div className="ag-warn" role="alert"><Icon name="alert" size={15} /><span>登记表读不出来：{settings.broken}。先在服务器上修好登记表，这里改的才会生效。</span></div>
       ) : null}
-      <section className={`ag-card ag-auto${settings.auto ? " on" : ""}`}>
-        <div className="ag-auto-head">
-          <div className="ag-auto-text">
-            <h2>自动指派</h2>
-            <p>{settings.auto ? "已开：只读调查会自动派给登记的执行器" : "已关：只在你点名或「协同」里指定时才派"}</p>
+      {data.agents.length ? (
+        <div className={`ag-head${head.ok ? " ok" : ""}`}>
+          <span className="ag-head-icon"><Icon name={head.ok ? "check" : "alert"} size={18} /></span>
+          <div>
+            <h2>{head.text}</h2>
+            {head.hint ? <small>{head.hint}</small> : null}
           </div>
-          <Switch on={settings.auto} label="自动指派" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
         </div>
-        <SaveNote store={store} path={autoPath} />
-        <div className="ag-auto-usage">
-          <div className="ag-usage-line"><span>今天按上限自动派了</span><b>{data.used_today}</b><span>/ {settings.daily_cap} 次</span></div>
-          <span className={`ag-meter${ratio >= 1 ? " full" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={settings.daily_cap} aria-valuenow={data.used_today} aria-label="今天自动派的次数"><i style={{ width: `${Math.round(ratio * 100)}%` }} /></span>
-        </div>
-        <div className="ag-auto-cap">
-          <div className="ag-setting-text"><b>每天上限</b><small>只管读不到额度的（如 Cursor）；按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}</small></div>
-          <CapField key={settings.daily_cap} store={store} cap={settings.daily_cap} />
-        </div>
-      </section>
+      ) : (
+        <div className="ag-card ag-empty"><Icon name="devices" size={20} /><p>登记表里还没有智能体。在服务器上运行 <code>cc-exec detect</code> 后会自动登记。</p></div>
+      )}
+      {todos.length ? <ul className="ag-card ag-todos">{todos.map((t) => <TodoRow key={t.key} store={store} todo={t} />)}</ul> : null}
 
-      <Section title="开着时怎么派">
-        <ul className="ag-rules">
-          <Rule icon="search" title="只读调查" text={`自动派。看额度：任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
-          <Rule icon="agents" title="讨论" text="Claude 一次最多问 3 个，算只读；对方只看得到发过去的文字，碰不到项目" />
-          <Rule icon="edit" title="改代码" text="每次出审批卡片，你批准了才派" />
-          <Rule icon="alert" title="按量计费（API key）、暂停中" text="按量计费的出审批卡片；暂停中的不派，恢复后接着派" />
-          <Rule icon="ban" title="碰钱、账号、对外发消息" text="一律不派" tone="bad" />
-          <Rule icon="pin" title="你点名或「协同」只用某一个" text="照常派，不受这个开关影响；「协同」选了“不找”的对话，没点名的都不派" />
-        </ul>
-      </Section>
-
-      <Section title="设备" plain aside={groups.length ? `${groups.length} 台，${data.agents.length} 个执行器` : undefined}>
-        {groups.length ? (
-          <div className="ag-devices">
-            {groups.map((g) => <DeviceCard key={g.device} store={store} group={g} color={colors.get(g.device) ?? 0} />)}
-          </div>
-        ) : (
-          <div className="ag-card ag-empty"><Icon name="devices" size={20} /><p>登记表里还没有执行器。在服务器上运行 <code>cc-exec detect</code> 后会自动登记。</p></div>
-        )}
-      </Section>
-
-      {running.length || queue.length ? (
-        <Section title="进行中和排队" plain aside={<button type="button" className="link-btn" onClick={() => a.select("log")}>全部记录</button>}>
-          {queue.length ? <div className="ag-card ag-card-list"><QueueList items={queue} /></div> : null}
-          {running.length ? <RecordList store={store} records={running} /> : null}
+      {busy.lines.length ? (
+        <Section title={busy.title} plain aside={<button type="button" className="link-btn" onClick={() => a.select("log")}>全部记录</button>}>
+          <ul className="ag-card ag-busy">
+            {busy.lines.map((l) => (
+              <li key={l.key}>
+                <StatusIcon status={l.status} />
+                <span className="ag-busy-text">{l.text}</span>
+                <time>{l.time}</time>
+              </li>
+            ))}
+          </ul>
         </Section>
       ) : null}
+
+      <section className={`ag-card ag-auto${settings.auto ? " on" : ""}`}>
+        <div className="ag-auto-text">
+          <span className="ag-auto-title">
+            <b>自动指派</b>
+            <button type="button" className="ag-info" aria-label="怎么派" title="怎么派" onClick={() => a.openLayer("rules")}><Icon name="info" size={14} /></button>
+          </span>
+          <small>{settings.auto ? "开着：没点名的只读调查和讨论自动派" : "关着：只在你点名或「协同」里指定时才派"}</small>
+        </div>
+        <Switch on={settings.auto} label="自动指派" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
+      </section>
+      <SaveNote store={store} path={autoPath} />
     </>
   );
 }
 
 // ---- 主区域 ----
+
+/** 顶上的路径：设备 / 总览、派活记录、托管记录或“laptop 的 codex” / 第二层；前面的能点回去（用户 12-15 认可）。 */
+function Crumbs({ store, agent }: { store: Store; agent: AgentInfo | undefined }) {
+  const a = store.agents;
+  const sel = a.current;
+  const layer = a.layer;
+  const page = agent ? agentText(agent.key) : sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览";
+  const layerTitle = layer ? ((agent ? LAYER_TITLES[layer] : layer === "rules" ? "怎么派" : undefined) ?? layer) : null;
+  const parts: { label: string; go?: () => void }[] = [
+    { label: "设备", go: sel !== "auto" || layer ? () => a.select("auto") : undefined },
+    { label: page, go: layer ? () => a.closeLayer() : undefined },
+    ...(layerTitle ? [{ label: layerTitle }] : []),
+  ];
+  return (
+    <nav className="crumb ag-crumb" aria-label="位置">
+      {parts.map((p, i) => (
+        <Fragment key={p.label}>
+          {i ? <span className="ag-crumb-sep" aria-hidden="true">/</span> : null}
+          {p.go ? <button type="button" className="ag-crumb-link" onClick={p.go}>{p.label}</button> : i === parts.length - 1 ? <b aria-current="page">{p.label}</b> : <span className="ag-crumb-here">{p.label}</span>}
+        </Fragment>
+      ))}
+    </nav>
+  );
+}
 
 /** 整页的状态：旧 hubd、读取中、读取失败；有内容时返回 null。 */
 function statusBlock({ store, list }: { store: Store; list: Load<unknown> }) {
@@ -253,9 +304,7 @@ export function AgentsMain({ store }: { store: Store }) {
     <>
       <header className="top">
         <button className="icon drawer-open" aria-label="设备列表" onClick={() => store.openDrawer()}><Icon name="back" /></button>
-        <div className="crumb ag-crumb">
-          {agent ? <><span className="proj">{deviceName(agent.device)}</span><span className="sep">/</span><b>{agent.exec}</b></> : <b>{sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览"}</b>}
-        </div>
+        <Crumbs store={store} agent={agent} />
         <div className="top-right">
           <button type="button" className="icon" aria-label="重新读取" title="重新读取" disabled={a.unsupported || a.list.loading} onClick={() => a.refresh()}>
             <Icon name="reset" size={15} className={a.list.loading ? "spin" : undefined} />
@@ -274,7 +323,7 @@ export function AgentsMain({ store }: { store: Store }) {
                   {a.list.error ? (
                     <div className="ag-warn" role="alert"><Icon name="alert" size={15} /><span>重新读取失败，显示的是上一次的内容：{a.list.error}</span><button type="button" onClick={() => a.refresh()}>重新读取</button></div>
                   ) : null}
-                  {sel === "log" ? <LogView store={store} /> : sel === "changes" ? <ChangesView store={store} /> : agent ? <AgentView store={store} agent={agent} /> : <OverviewView store={store} />}
+                  {sel === "log" ? <LogView store={store} /> : sel === "changes" ? <ChangesView store={store} /> : agent ? <AgentView store={store} agent={agent} /> : a.layer === "rules" ? <RulesLayer store={store} /> : <OverviewView store={store} />}
                 </>
               )}
             </div>

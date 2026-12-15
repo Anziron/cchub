@@ -261,6 +261,7 @@ const photoLines = (() => {
 })();
 
 const demoInit = (id: string) => JSON.stringify({ type: "system", subtype: "init", session_id: id });
+const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
   { id: "plan", title: "拆分账单模块", running: true, lines: [user("先出方案，确认后再写 hello.txt。"), ...until(plan, '"can_use_tool"')] },
@@ -292,6 +293,12 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
     assistant("i3", [{ type: "text", text: "大图回传时数据被省掉了，本机没有这张，显示成占位。" }]),
   ] }] : []),
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
+  // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
+  ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
+    user("把重试逻辑抽成一个函数，改代码交给 codex。"),
+    assistant("d1", [{ type: "tool_use", id: "toolu_dispatch", name: "Bash", input: { command: DISPATCH_CMD, description: "派给 codex 改代码" } }]),
+    JSON.stringify({ type: "control_request", request_id: "dispatch-ask", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: DISPATCH_CMD, description: "派给 codex 改代码" }, tool_use_id: "toolu_dispatch" } }),
+  ] }] : []),
   ...["补充单元测试", "smoke test", "smoke test", "smoke test", "smoke test", "smoke test"].map((title, i) => ({ id: `old${i}`, title, running: false, lines: [user(title)] })),
   { id: "approval-side", title: "登录提示的措辞", parent: "approval", running: false, lines: [
     demoInit("demo-side"), user("两种登录失败用同一句提示，可以怎么写？"),
@@ -326,6 +333,8 @@ export function setupDemo(store: Store): void {
     store.clickView("agents", false);
     const agent = params.get("agent");
     if (agent) store.agents.select(agent);
+    const layer = params.get("layer");
+    if (layer) store.agents.openLayer(layer);
   }
   // 「服务器」窗格的走势图：先放 10 分钟的记录，截图时不用真等。
   store.hostLoad.history = Array.from({ length: 119 }, (_, i) => {

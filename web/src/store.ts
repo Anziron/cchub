@@ -755,10 +755,10 @@ export class Store {
     this.changed();
   }
 
-  /** 打开「设备」页（「协同」面板里点参与者、“去设备页管理”）：选中那个智能体，不带就是总览。 */
+  /** 打开「设备」页（「协同」面板里点参与者、“去设备页管理”）：选中那个智能体，不带就是总览；打开的是第一层。 */
   openAgents(sel?: string): void {
     this.setView("agents");
-    this.agents.selected = sel ?? "auto";
+    this.agents.select(sel ?? "auto");
     this.showSettings = false;
     this.showDrawer = false;
     this.sideFloatOpen = false;

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, type AgentInfo, type Change } from "../src/agents.ts";
 import {
-  accountText, autoVerdict, changeFilters, changeView, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, recentChanges, talkRound, undoState,
+  accountText, changeFilters, changeView, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, recentChanges, talkRound, undoState,
 } from "../src/managed.ts";
 
 // 恢复时间按本地时间写：用本地时间造数据，测试不受时区影响（同 agents.test.ts）。
@@ -59,34 +59,17 @@ test("额度读不到：按量计费、执行器没有额度接口、读的时�
   for (const v of [quotaView(agent({ billing: "metered" }, { login: "apikey" }), NOW), quotaView(agent({}, null), NOW)]) assert.deepEqual(v.bars, []);
 });
 
-test("自动派时会怎样：和服务器把关同一套（停用、暂停、没登录不派；按量计费、额度到 80% 出卡片；额度够放行；读不到算每天上限）", () => {
-  assert.deepEqual(autoVerdict(agent({ enabled: false }), NOW), { text: "已停用：不派", tone: "muted" });
-  assert.equal(autoVerdict(agent({ pause: { kind: "login", reason: "登录失效", at: ago(30), until: null } }), NOW).text, "暂停中：不派");
-  assert.equal(autoVerdict(agent({ login: "未登录" }), NOW).text, "未登录：不派");
-  assert.equal(autoVerdict(agent({ billing: "metered" }, { login: "apikey" }), NOW).text, "按量计费：没点名的出审批卡片");
-  const over = autoVerdict(agent({}, quota([win("5 小时", 25), win("每周", 86)])), NOW);
-  assert.equal(over.tone, "wait");
-  assert.equal(over.text, "「每周」用了 86%：没点名的出审批卡片，今天 19:30 恢复");
-  assert.deepEqual(autoVerdict(agent({}, quota([win("5 小时", 25.4), win("每周", 79)])), NOW), { text: "按额度自动派（最多用到 80%，现在最高 79%）", tone: "ok" });
-  assert.equal(autoVerdict(agent({}, quota([win("5 小时", 99, ago(1)), win("每周", 30)])), NOW).text, "按额度自动派（最多用到 80%，现在最高 30%）", "过了恢复时间的窗口不算");
-  assert.match(autoVerdict(agent({}, quota([win("5 小时", 10)], { allowed: false })), NOW).text, /^额度现在不能用/);
-  assert.deepEqual(autoVerdict(agent({}, quota([win("5 小时", 95)], { checked_at: ago(150) })), NOW), { text: "读不到额度：算进每天上限", tone: "muted" }, "太旧的额度当读不到");
-  assert.equal(autoVerdict(agent({}, quota([])), NOW).text, "读不到额度：算进每天上限");
-  assert.match(autoVerdict(agent({}, quota([win("5 小时", 95, "乱写的")])), NOW).text, /^「5 小时」用了 95%/, "恢复时间读不懂的窗口照算（和额度条一样）");
-  assert.equal(autoVerdict(agent({}, null), NOW).text, "读不到额度：算进每天上限");
-});
-
 test("暂停横幅：各种暂停写什么时候恢复；只有连续失败的能马上恢复", () => {
-  const failures = pauseView({ kind: "failures", reason: "连续 3 次派活失败", at: ago(10), until: local(16, 50) });
+  const failures = pauseView({ kind: "failures", reason: "连续 3 次派活失败", at: ago(10), until: local(16, 50) }, NOW);
   assert.equal(failures!.title, "连续失败，暂停中");
   assert.equal(failures!.back, "今天 16:50 自动恢复");
   assert.equal(failures!.canResume, true);
-  assert.deepEqual(pauseView({ kind: "login", reason: "登录失效", at: ago(10), until: null }), { title: "登录失效", back: "重新登录后自动恢复", canResume: false });
-  assert.deepEqual(pauseView({ kind: "missing", reason: "找不到 codex", at: ago(10), until: null }), { title: "设备上找不到它", back: "装回来后自动恢复", canResume: false });
-  assert.equal(pauseView({ kind: "exec", reason: "中枢暂停 cursor", at: ago(10), until: null })!.title, "中枢暂停了这一种");
-  assert.equal(pauseView({ kind: "upgrade", reason: "正在升级", at: ago(10), until: local(18, 0) })!.back, "升级完自动恢复（最迟今天 18:00）");
-  assert.equal(pauseView({ kind: "new-kind", reason: "x", at: ago(1), until: null })!.title, "暂停中");
-  assert.equal(pauseView(null), null);
+  assert.deepEqual(pauseView({ kind: "login", reason: "登录失效", at: ago(10), until: null }, NOW), { title: "登录失效", back: "重新登录后自动恢复", canResume: false });
+  assert.deepEqual(pauseView({ kind: "missing", reason: "找不到 codex", at: ago(10), until: null }, NOW), { title: "设备上找不到它", back: "装回来后自动恢复", canResume: false });
+  assert.equal(pauseView({ kind: "exec", reason: "中枢暂停 cursor", at: ago(10), until: null }, NOW)!.title, "中枢暂停了这一种");
+  assert.equal(pauseView({ kind: "upgrade", reason: "正在升级", at: ago(10), until: local(18, 0) }, NOW)!.back, "升级完自动恢复（最迟今天 18:00）");
+  assert.equal(pauseView({ kind: "new-kind", reason: "x", at: ago(1), until: null }, NOW)!.title, "暂停中");
+  assert.equal(pauseView(null, NOW), null);
 });
 
 test("马上恢复要撤销的是设下这次暂停的那条托管改动", () => {
@@ -101,19 +84,20 @@ test("马上恢复要撤销的是设下这次暂停的那条托管改动", () =>
   assert.equal(pauseChange(changes, agent()), null, "没暂停");
 });
 
-test("账号：账号登录写套餐，API key 写按量计费和中转，没登录、没装标红", () => {
-  assert.deepEqual(accountText(agent()), { text: "账号登录 · Plus", tone: "ok" });
-  assert.deepEqual(accountText(agent({ billing: "metered" }, { login: "apikey", plan: "", provider: "relay-a" })), { text: "API key · 按量计费 · 中转 relay-a", tone: "wait" });
+test("账号（详情顶上一行）：账号登录写套餐，API key 写中转（按量计费写在额度那行），没登录、没装标红", () => {
+  assert.deepEqual(accountText(agent()), { text: "已登录（Plus）", tone: "ok" });
+  assert.deepEqual(accountText(agent({ billing: "metered" }, { login: "apikey", plan: "", provider: "relay-a" })), { text: "API key（中转 relay-a）", tone: "ok" });
+  assert.deepEqual(accountText(agent({ billing: "metered" }, { login: "apikey", plan: "", provider: "" })), { text: "API key", tone: "ok" });
   assert.deepEqual(accountText(agent({ billing: null }, { login: "none" })), { text: "未登录", tone: "bad" });
   assert.deepEqual(accountText(agent({ billing: null }, { installed: false })), { text: "没装", tone: "bad" });
   assert.deepEqual(accountText(agent({ billing: null, login: "没检测过" }, null)), { text: "没检测过", tone: "muted" });
-  assert.equal(accountText(agent({}, { plan: "", ...quota([], { plan: "Free" }) })).text, "账号登录 · Free", "套餐也可能只在额度里");
+  assert.equal(accountText(agent({}, { plan: "", ...quota([], { plan: "Free" }) })).text, "已登录（Free）", "套餐也可能只在额度里");
 });
 
-test("上次探测：多久以前，或失败原因", () => {
-  assert.deepEqual(probeText({ probed_at: ago(5), error: "" }, NOW), { text: "5 分钟前探测", tone: "muted" });
-  assert.deepEqual(probeText({ probed_at: ago(5), error: "ssh 超时" }, NOW), { text: "上次探测失败：ssh 超时", tone: "bad" });
-  assert.deepEqual(probeText({ probed_at: "", error: "" }, NOW), { text: "还没探测过", tone: "muted" });
+test("上次检查（跟在“上次检查”后面）：多久以前，或失败原因", () => {
+  assert.deepEqual(probeText({ probed_at: ago(5), error: "" }, NOW), { text: "5 分钟前", tone: "muted" });
+  assert.deepEqual(probeText({ probed_at: ago(5), error: "ssh 超时" }, NOW), { text: "失败：ssh 超时", tone: "bad" });
+  assert.deepEqual(probeText({ probed_at: "", error: "" }, NOW), { text: "还没检查过", tone: "muted" });
 });
 
 test("托管 / 手动标记：默认模型、可用模型托管；手动改过的锁定、能交回托管；版本只管 npm 装的 codex", () => {

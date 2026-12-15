@@ -2,7 +2,9 @@
 // 派活记录（含一场两轮的讨论）、一条排队的活。
 // `?view=agents` 打开配置页（`&agent=laptop/codex|auto|log|changes` 选中一项）；`?scene=agents-old` 旧 hubd 不认识这个请求；
 // `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置、撤销总是失败；`?scene=agents-broken` 登记表读不出（带提示）；
-// `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%。
+// `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
+// `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
+// `?scene=agents-ok` 没有排队的活，总览“都正常”。`&layer=<项>` 打开第二层（智能体的 model|effort|version|notes|log|changes，总览的 rules）。
 // 输入框「协同」：`?people=1|2|3` 这个对话里有几个参与者（3 个时 codex 在跑），`?collab=only|none|legacy` 限制（legacy 是旧 exe 存的带模型、强度）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -38,7 +40,7 @@ const agents: Obj[] = [
     stats: stats(9, 6, 1, 4, 1),
   },
   {
-    key: "desktop/codex", device: "desktop", exec: "codex", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts, locked: ["enabled", "version"], version: "0.169.1", billing: "metered", pause: null, talk: true,
+    key: "desktop/codex", device: "desktop", exec: "codex", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts, locked: ["enabled", "model", "version"], version: "0.169.1", billing: "metered", pause: null, talk: true,
     models: [
       official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择", relay: true }),
       official("gpt-6.1-mini", "Smaller, faster and cheaper.", { notes: "快、便宜，适合找文件、批量小改", relay: true }),
@@ -171,7 +173,7 @@ function sceneAgents(scene: string | null): Obj[] {
   return agents.map((a) => {
     if (a.key !== "laptop/codex") return a;
     const o = a.observed as Obj;
-    if (scene === "agents-paused" && !resumed) return { ...a, pause: PAUSED };
+    if ((scene === "agents-paused" || scene === "agents-todo") && !resumed) return { ...a, pause: PAUSED };
     if (scene === "agents-stale") return { ...a, observed: { ...o, quota: { ...(o.quota as Obj), checked_at: iso(170) } } };
     if (scene === "agents-over") return { ...a, observed: { ...o, quota: quota([["5 小时", 45, 300, 130], ["每周", 86, 10080, 2 * 1440]], 6, "Plus") } };
     return a;
@@ -193,7 +195,7 @@ const listJson = (scene: string | null) =>
 const changesJson = (scene: string | null) => {
   const pause = managedChange("c20261214-pause", 20, "agents.laptop/codex.pause", null, PAUSED, "dispatch", `暂停：${PAUSED.reason}`);
   const undone = { id: "c20261214-resume", at: iso(0), path: "agents.laptop/codex.pause", old: PAUSED, new: null, by: "ui", undo: "c20261214-pause", reason: "撤销托管的暂停，马上恢复" };
-  const extra = scene === "agents-paused" ? (resumed ? [undone, pause] : [pause]) : [];
+  const extra = scene === "agents-paused" || scene === "agents-todo" ? (resumed ? [undone, pause] : [pause]) : [];
   return { version: 1, changes: scene === "agents-empty" ? [] : [...extra, ...changes] };
 };
 
@@ -291,7 +293,7 @@ export function demoAgents(op: string, body: string, scene: string | null, emit:
       reply({ version: 1, records: scene === "agents-empty" ? [] : records, notices: [] });
       break;
     case "queue":
-      reply({ version: 1, items: scene === "agents-empty" ? [] : queue });
+      reply({ version: 1, items: scene === "agents-empty" || scene === "agents-ok" ? [] : queue });
       break;
     case "changes":
       reply(changesJson(scene));
@@ -301,7 +303,7 @@ export function demoAgents(op: string, body: string, scene: string | null, emit:
       break;
     case "undo":
       write(() => {
-        if (scene === "agents-paused" && input.id === "c20261214-pause") {
+        if ((scene === "agents-paused" || scene === "agents-todo") && input.id === "c20261214-pause") {
           resumed = true;
           return null;
         }

@@ -1,0 +1,184 @@
+// 设备页“一句话”的显示规则（12-15 减负）：总览的结论和“要你处理”、正在做的一行一句、详情第一层的额度和近 30 天一句话、设置行和“手动”。
+// 运行：cd web && node --test test/agentsBrief.test.ts
+import "./fakeStore.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type DeviceInfo } from "../src/agents.ts";
+import { busyLines, detailRows, overviewHead, quotaBrief, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
+import type { Ask } from "../src/model.ts";
+
+// 时间按本地时间造（同 managed.test.ts），测试不受时区影响。
+const NOW = new Date(2026, 11, 14, 16, 0).getTime();
+const local = (h: number, m: number, day = 14) => new Date(2026, 11, day, h, m).toISOString();
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+/** 照 `cc-agents hub list` 的样子造执行器，经真的解析得到 AgentInfo。 */
+function agents(...raws: object[]): AgentInfo[] {
+  const base = {
+    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "", efforts: ["low", "high"], notes: "", scratch: "",
+    online: true, login: "已登录", billing: "subscription", locked: [], talk: true, models: [{ id: "gpt-6.1-sol", notes: "" }],
+    observed: { installed: true, version: "0.177.4", login: "account", plan: "Plus", install: "npm", probed_at: ago(5), quota: null },
+  };
+  const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20 }, agents: raws.map((r) => ({ ...base, ...r })) }));
+  assert.equal(parsed.error, null);
+  return parsed.value!.agents;
+}
+
+const input = (extra: Partial<TodoInput> = {}): TodoInput => ({ agents: [], devices: [], queue: [], changes: [], sessions: [], ...extra });
+const brief = (extra: Partial<TodoInput>) => todoItems(input(extra), NOW).map((t) => [t.kind, t.text, t.hint, t.action.kind]);
+
+test("要你处理·智能体用不了了：启用着，登录失效、连续失败、找不到，或没登录、没装；你停用的、中枢暂停的、正在升级的不列", () => {
+  const list = agents(
+    { key: "laptop/codex", pause: { kind: "failures", reason: "连续 3 次失败", at: ago(20), until: local(17, 40) } },
+    { key: "laptop/grok", exec: "grok", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
+    { key: "desktop/codex", device: "desktop", pause: { kind: "missing", reason: "找不到 codex", at: ago(60) } },
+    { key: "server/antigravity", device: "server", exec: "antigravity", login: "未登录" },
+    { key: "desktop/grok", device: "desktop", exec: "grok", login: "未安装" },
+    { key: "desktop/cursor", device: "desktop", exec: "cursor", pause: { kind: "exec", reason: "中枢暂停", at: ago(60) } },
+    { key: "home/codex", device: "home", pause: { kind: "upgrade", reason: "正在升级", at: ago(1) } },
+    { key: "home/grok", device: "home", exec: "grok", enabled: false, login: "未登录", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
+  );
+  assert.deepEqual(brief({ agents: list }), [
+    ["agent", "laptop 的 codex 连续失败，暂停中", "今天 17:40 自动恢复", "agent"],
+    ["agent", "laptop 的 grok 登录失效", "重新登录后自动恢复", "agent"],
+    ["agent", "desktop 上找不到 codex", "装回来后自动恢复", "agent"],
+    ["agent", "服务器的 antigravity 没登录", "", "agent"],
+    ["agent", "desktop 上没装 grok", "", "agent"],
+  ]);
+});
+
+const device = (name: string, online: boolean | null, probedAgo: number | null = null): DeviceInfo =>
+  ({ name, os: "windows", online, probed_at: probedAgo === null ? "" : ago(probedAgo), error: "", found: [] });
+
+test("要你处理·设备离线还有活在排队：按设备合成一条（几个活、最早什么时候作废），点开是那几个活；作废的、设备在线的不算", () => {
+  const queue = parseQueue(JSON.stringify({ version: 1, items: [
+    { id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", at: ago(38), expires: local(15, 0, 15), online: false, expired: false },
+    { id: "q2", agent: "desktop/cursor", device: "desktop", title: "列出没用到的导出", at: ago(10), expires: local(10, 0, 15), online: false, expired: false },
+    { id: "q3", agent: "desktop/codex", device: "desktop", title: "已经作废的", online: false, expired: true },
+    { id: "q4", agent: "laptop/codex", device: "laptop", title: "设备在线，马上派", online: true },
+    { id: "q5", agent: "home/codex", title: "旧 cc-agents 不报设备和在线：看设备列表" },
+  ] })).value!;
+  const todos = todoItems(input({ queue, devices: [device("home", false)] }), NOW);
+  assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action.kind]), [
+    ["queue", "desktop 离线，2 个活等它上线", "明天 10:00 前不上线就作废", "queue"],
+    ["queue", "home 离线，1 个活等它上线", "", "queue"],
+  ]);
+  assert.deepEqual(todos[0]!.action.kind === "queue" && todos[0]!.action.items.map((q) => q.id), ["q1", "q2"]);
+});
+
+const ask = (command: string, extra: object = {}): Ask => ({ requestId: "r1", kind: "approval", toolName: "Bash", input: { command }, questions: [], sent: false, ...extra });
+const session = (id: string, title: string, asks: Ask[], extra: Partial<SessionLike> = {}): SessionLike =>
+  ({ id, title, running: true, archived: false, thread: { asks: new Map(asks.map((a, i) => [`${id}-${i}`, a])) }, ...extra });
+
+test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活或讨论，卡在审批卡片上；别的审批、点过的、过期的、会话不在跑或关掉的不算", () => {
+  const sessions = [
+    session("s1", "修复重试逻辑", [ask("cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task.md")]),
+    session("s2", "看看缓存方案", [ask("/usr/local/bin/cc-exec ask --follow t-20261214-101500-9f3c2a grok,laptop/codex /tmp/q.md")]),
+    session("s3", "修登录接口", [ask("echo hi > marker")]),
+    session("s4", "已经点过", [ask("cc-exec run codex ro t.md", { sent: true })]),
+    session("s5", "进程不在了", [ask("cc-exec run codex ro t.md")], { running: false }),
+    session("s6", "关掉的", [ask("cc-exec run codex ro t.md")], { archived: true }),
+    session("s7", "卡片过期", [ask("cc-exec run codex ro t.md", { expired: true })]),
+    session("s8", "只是提到", [ask("echo 'cc-exec run codex ro' > notes.md")]),
+  ];
+  const todos = todoItems(input({ sessions }), NOW);
+  assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action]), [
+    ["approval", "「修复重试逻辑」里 Claude 要派 codex 改代码", "等你批准", { kind: "session", session: "s1" }],
+    ["approval", "「看看缓存方案」里 Claude 要问 grok、laptop 的 codex", "等你批准", { kind: "session", session: "s2" }],
+  ]);
+});
+
+test("要你处理的顺序：等批准的派活、用不了的智能体、离线设备上排着的活", () => {
+  const queue = parseQueue(JSON.stringify({ version: 1, items: [{ id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", online: false }] })).value!;
+  const todos = todoItems(input({ queue, agents: agents({ login: "未登录" }), sessions: [session("s1", "修复重试逻辑", [ask("cc-exec run codex ro t.md")])] }), NOW);
+  assert.deepEqual(todos.map((t) => t.kind), ["approval", "agent", "queue"]);
+});
+
+test("总览的结论：没事写“都正常”，有事写几件；都带上次检查是多久以前（设备里最近的一次，没有设备看智能体的）", () => {
+  const one = todoItems(input({ agents: agents({ login: "未登录" }) }), NOW);
+  assert.deepEqual(overviewHead([], [device("laptop", true, 4), device("desktop", false, 300)], [], NOW), { ok: true, text: "都正常", hint: "4 分钟前检查过" });
+  assert.deepEqual(overviewHead(one, [device("laptop", true, 4)], [], NOW), { ok: false, text: "1 件事要你处理", hint: "4 分钟前检查过" });
+  assert.equal(overviewHead([], [], agents({ observed: { installed: true, login: "account", probed_at: ago(12) } }), NOW).hint, "12 分钟前检查过");
+  assert.equal(overviewHead([], [], [], NOW).hint, "", "还没检查过就不写");
+});
+
+test("正在做的一行一句：进行中的写谁在做什么、多久以前开始（3 小时没动静的不算）；排着的只列设备在线、马上派的（离线的在“要你处理”里）", () => {
+  const records = parseLog(JSON.stringify({ version: 1, records: [
+    { id: "r1", agent: "laptop/codex", at: ago(4), status: "started", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时\n第二行不要" },
+    { id: "r2", agent: "server/antigravity", at: ago(15), status: "started", task_type: "讨论", task: "缓存方案" },
+    { id: "r3", agent: "laptop/codex", at: ago(300), updated: ago(200), status: "started", task: "很久没动静" },
+    { id: "r4", agent: "laptop/codex", at: ago(30), status: "done", task: "做完的" },
+    { id: "q1", agent: "desktop/codex", at: ago(38), status: "queued", task: "排队的看排队列表" },
+  ] })).value!;
+  const queue = parseQueue(JSON.stringify({ version: 1, items: [
+    { id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", at: ago(38), online: false },
+    { id: "q2", agent: "laptop/codex", device: "laptop", title: "整理日志", at: ago(1), online: true },
+  ] })).value!;
+  const busy = busyLines(records, queue, [], NOW);
+  assert.deepEqual(busy.lines.map((l) => [l.key, l.status, l.text, l.time]), [
+    ["r1", "started", "laptop 的 codex 在做：查一下 CI 里为什么偶尔超时", "4 分钟前"],
+    ["r2", "started", "服务器的 antigravity 在讨论：缓存方案", "15 分钟前"],
+    ["q2", "queued", "排队等 laptop 的 codex：整理日志", "1 分钟前"],
+  ]);
+  assert.equal(busy.title, "正在做 2 · 排队 1");
+  assert.equal(busyLines(records.slice(0, 1), [], [], NOW).title, "正在做 1");
+  assert.equal(busyLines([], queue, [], NOW).title, "排队 1", "只有排队的不写“正在做 0”");
+  assert.deepEqual(busyLines([], [], [], NOW).lines, []);
+});
+
+const seenQuota = (windows: object[], extra: object = {}) =>
+  ({ installed: true, login: "account", plan: "Plus", probed_at: ago(5), quota: { allowed: null, plan: "Plus", checked_at: ago(6), windows, ...extra } });
+const win = (name: string, used: number, resets_at: string | null = local(19, 18)) => ({ name, used, minutes: 300, resets_at });
+const quotaOf = (raw: object) => quotaBrief(agents(raw)[0]!, NOW);
+
+test("详情的额度一句话：还剩多少（看用得最多的窗口，几个窗口时写是哪个）、几点恢复；到 80% 黄、用完红", () => {
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("5 小时", 34), win("每周", 62, local(17, 8, 17))]) }), { text: "还剩 38%（每周），12-17 17:08 恢复", tone: "ok" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("grok 额度", 11)]) }), { text: "还剩 89%，今天 19:18 恢复", tone: "ok" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("5 小时", 45), win("每周", 86, local(17, 8, 15))]) }), { text: "还剩 14%（每周），明天 17:08 恢复", tone: "wait" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("每周", 100, null)]) }), { text: "用完了", tone: "bad" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("5 小时", 90, local(15, 0)), win("每周", 30, null)]) }), { text: "还剩 70%（每周）", tone: "ok" }, "过了恢复时间的窗口不算");
+});
+
+test("详情的额度一句话：按量计费、还没检查过、读不到、太旧、后台说不能用、窗口都过了恢复时间", () => {
+  assert.deepEqual(quotaOf({ billing: "metered", observed: { installed: true, login: "apikey", probed_at: ago(5) } }), { text: "按量计费（API key）", tone: "muted" });
+  assert.deepEqual(quotaOf({ observed: null }), { text: "还没检查过", tone: "muted" });
+  assert.deepEqual(quotaOf({ observed: { installed: true, login: "account", quota_error: "接口超时" } }), { text: "读不到额度：接口超时", tone: "muted" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("每周", 30)], { checked_at: ago(170) }) }), { text: "额度是 2 小时前读的，太旧了", tone: "muted" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("每周", 30)], { allowed: false }) }), { text: "后台说额度现在不能用", tone: "bad" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("每周", 90, local(15, 0))]) }), { text: "过了恢复时间，等下次读", tone: "muted" });
+  assert.deepEqual(quotaOf({ observed: seenQuota([]) }), { text: "没读到额度", tone: "muted" });
+});
+
+test("近 30 天一句话：派了几次、失败几次；没失败、没派过各写一句", () => {
+  assert.equal(statsText({ total: 9, done: 6, failed: 1, review_pass: 4, review_fail: 1 }), "派了 9 次，失败 1 次");
+  assert.equal(statsText({ total: 2, done: 2, failed: 0, review_pass: 0, review_fail: 0 }), "派了 2 次，没有失败");
+  assert.equal(statsText({ total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }), "没派过活");
+});
+
+test("详情的设置行：名字和当前值，托管着的不标、手动改过的（锁定）标“手动”；不能调强度的、没有版本的不列", () => {
+  const [codex] = agents({ notes: "主力执行器：只读调查和跨文件改动都可以。\n第二行", effort: "high" });
+  assert.deepEqual(detailRows(codex!, { records: 9, changes: 4 }).map((r) => [r.key, r.label, r.value, r.manual]), [
+    ["model", "默认模型", "gpt-6.1-sol", false],
+    ["effort", "推理强度", "high", false],
+    ["version", "版本", "0.177.4 · 自动升级", false],
+    ["notes", "给 Claude 的备注", "主力执行器：只读调查和跨文件改动…", false],
+    ["log", "派活记录", "9 条", false],
+    ["changes", "改动记录", "4 条", false],
+  ]);
+  const [locked] = agents({ model: "gpt-6.1-mini", locked: ["model", "version", "enabled"], version: "0.169.1" });
+  assert.deepEqual(detailRows(locked!, { records: null, changes: 0 }).map((r) => [r.key, r.value, r.manual]), [
+    ["model", "gpt-6.1-mini", true], ["effort", "默认", false], ["version", "0.169.1 · 固定", true], ["notes", "没写", false], ["log", "正在读取", false], ["changes", "0 条", false],
+  ]);
+  const [cursor] = agents({ key: "desktop/cursor", exec: "cursor", model: "", efforts: [], observed: { installed: true, login: "account", version: "2026.10.22", install: "" } });
+  assert.deepEqual(detailRows(cursor!, { records: 0, changes: 1 }).map((r) => [r.key, r.value]), [
+    ["model", "设备上的默认"], ["version", "2026.10.22"], ["notes", "没写"], ["log", "0 条"], ["changes", "1 条"],
+  ]);
+});
+
+test("连续失败的，找得到设下这次暂停的托管改动就给“马上恢复”；找不到只能“看看”", () => {
+  const pause = { kind: "failures", reason: "连续 3 次失败", at: ago(20), until: local(17, 40) };
+  const list = agents({ pause });
+  const changes = parseChanges(JSON.stringify({ version: 1, changes: [{ id: "c1", at: ago(20), path: "agents.laptop/codex.pause", old: null, new: pause, by: "managed" }] })).value!;
+  assert.deepEqual(todoItems(input({ agents: list, changes }), NOW)[0]!.action, { kind: "resume", change: "c1", agent: "laptop/codex" });
+  assert.deepEqual(todoItems(input({ agents: list }), NOW)[0]!.action, { kind: "agent", agent: "laptop/codex" });
+});

@@ -6,7 +6,7 @@ import {
   agentFlags, agentPath, clockText, costText, dayGroups, defaultsText, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
   usageRatio,
   parseAgentList, parseChanges, parseDailyCap, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
-  statTiles, statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceCards, deviceName, type AgentInfo,
+  statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, type AgentInfo,
 } from "../src/agents.ts";
 
 const agent = (extra: object = {}) => ({
@@ -168,15 +168,6 @@ test("耗时、费用、成绩", () => {
   assert.deepEqual([costText(0.12), costText(0.004), costText(0), costText(1.4), costText(undefined)], ["$0.12", "<$0.01", "$0.00", "$1.40", ""]);
 });
 
-test("近 30 天的数字卡片：派活、完成（占比）、失败（有就标红）、审查通过（审过的里通过几个，没审过写 —）", () => {
-  assert.deepEqual(statTiles({ total: 9, done: 6, failed: 1, review_pass: 4, review_fail: 1 }), [
-    { label: "派活", value: "9" }, { label: "完成", value: "6", hint: "67%" }, { label: "失败", value: "1", tone: "bad" }, { label: "审查通过", value: "4 / 5", hint: "80%" },
-  ]);
-  assert.deepEqual(statTiles({ total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }), [
-    { label: "派活", value: "0" }, { label: "完成", value: "0" }, { label: "失败", value: "0" }, { label: "审查通过", value: "—", hint: "没审查过" },
-  ]);
-});
-
 test("多久以前：刚刚、分钟、小时，一天以上写时间；中枢自己显示成“服务器”", () => {
   const now = new Date(2026, 11, 12, 15, 0).getTime();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -187,16 +178,18 @@ test("多久以前：刚刚、分钟、小时，一天以上写时间；中枢�
   assert.deepEqual([deviceName("server"), deviceName("laptop")], ["服务器", "laptop"]);
 });
 
-test("时间：今天、昨天、本年、跨年；作废时间", () => {
+test("时间：今天、昨天、明天、本年、跨年；作废时间", () => {
   const now = new Date(2026, 11, 12, 15, 0).getTime();
   const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo, d, h, mi).toISOString();
   assert.equal(whenText(at(2026, 11, 12, 9, 7), now), "今天 09:07");
   assert.equal(whenText(at(2026, 11, 11, 23, 30), now), "昨天 23:30");
+  assert.equal(whenText(at(2026, 11, 13, 0, 30), now), "明天 00:30", "恢复、作废时间常在明天");
+  assert.equal(whenText(at(2026, 11, 14, 8, 0), now), "12-14 08:00");
   assert.equal(whenText(at(2026, 11, 5, 8, 0), now), "12-05 08:00");
   assert.equal(whenText(at(2025, 11, 30, 8, 0), now), "2025-12-30 08:00");
   assert.equal(whenText("乱写的", now), "乱写的");
   assert.equal(whenText(undefined, now), "");
-  assert.equal(expiryText({ expires: at(2026, 11, 13, 14, 0) }, now), "12-13 14:00 作废");
+  assert.equal(expiryText({ expires: at(2026, 11, 13, 14, 0) }, now), "明天 14:00 作废");
   assert.equal(expiryText({ expires: at(2026, 11, 13, 14, 0), expired: true }, now), "已作废");
   assert.equal(expiryText({}, now), "");
 });
@@ -252,13 +245,6 @@ test("按设备分组：设备按名字、组内按种类排；设备在线取�
   assert.deepEqual(groups.map((g) => [g.device, g.agents.map((a) => a.exec), g.online]), [["desktop", ["codex", "cursor"], false], ["laptop", ["codex"], true]]);
   assert.equal(groupByDevice([info({ online: null })])[0]!.online, null);
   assert.deepEqual(groupByDevice([]), []);
-});
-
-test("总览的设备卡片：登记了执行器的按设备分组，再补上探测过、还没有执行器的设备；在线以探测的设备状态为准", () => {
-  const agents = [info({ key: "laptop/codex", device: "laptop", online: null }), info({ key: "desktop/codex", device: "desktop", online: true })];
-  const dev = (name: string, online: boolean | null) => ({ name, os: "windows", online, probed_at: "", error: "", found: [] });
-  assert.deepEqual(deviceCards(agents, [dev("desktop", false), dev("laptop", true), dev("server", true)]).map((c) => [c.device, c.agents.length, c.online]), [["desktop", 1, false], ["laptop", 1, true], ["server", 0, true]]);
-  assert.deepEqual(deviceCards(agents, [dev("laptop", null)]).map((c) => [c.device, c.online, c.info?.name]), [["desktop", true, undefined], ["laptop", null, "laptop"]], "探测的状态不知道时用执行器的");
 });
 
 test("这个执行器最近的派活、选中项失效时回到自动指派", () => {

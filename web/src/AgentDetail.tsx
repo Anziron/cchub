@@ -1,40 +1,174 @@
-// 「设备」配置页：某个执行器的详情。页头（名字、设备、在线、登录、版本、启用开关）→ 暂停横幅 → 账号和额度 → 近 30 天的数字卡片
-// → 默认设置（模型菜单、强度档位、版本；托管的标“托管”，手动改过的能交回托管）→ 说明（改了才出保存）→ 可用模型（托管同步）
-// → 托管记录（能撤销）→ 最近的派活。
-import { useState } from "react";
+// 「设备」配置页：某个智能体的详情（12-15 减负，用户定：第一层只放结论，细节点进去；只标手动改过的）。
+// 第一层：顶上一行（名字、设备、在线、账号，启用开关）→ 暂停横幅 → 额度一句话和额度条、近 30 天一句话 → 几行“名字 … 当前值 >”
+// （默认模型、推理强度、版本、给 Claude 的备注；派活记录、改动记录）。点一行，第二层在右边原地打开（`store.agents.layer`），
+// 顶上的路径能点回来（AgentsPane.tsx 的 `Crumbs`）。
+import { useState, type ComponentType } from "react";
 import {
-  agentPath, defaultChoice, deviceName, effortOptions, groupByDevice, modelOptions, NOTES_MAX, notesLength, notesProblem, onlineView, recordsOf, statTiles,
+  agentPath, deviceName, effortOptions, groupByDevice, modelOptions, NOTES_MAX, notesLength, notesProblem, onlineView, recordsOf,
   type AgentInfo, type AgentModel,
 } from "./agents.ts";
+import { autoUpgrades, detailRows, quotaBrief, statsText, versionOf, type DetailRow } from "./agentsBrief.ts";
 import { RecordList } from "./AgentsLog.tsx";
-import { AccountSection, ChangeList, ManagedTag, PauseBanner } from "./AgentsManaged.tsx";
-import { SaveNote, Section, Seg, Setting, Switch, Tag, Tiles, useColors } from "./AgentsParts.tsx";
-import { Dropdown } from "./Common.tsx";
+import { ChangeList, ManagedNote, PauseBanner, QuotaBars } from "./AgentsManaged.tsx";
+import { ChoiceRow, Fact, ItemRow, LayerHead, SaveNote, Switch, Tag, useColors } from "./AgentsParts.tsx";
 import { deviceColorVars } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
-import { recentChanges } from "./managed.ts";
+import { accountText, probeText, recentChanges } from "./managed.ts";
 import type { Store } from "./store.ts";
 
-/** 默认模型：弹出菜单，每个模型带说明（和 Claude 模型菜单同一种写法）。 */
-function ModelPick({ store, agent }: { store: Store; agent: AgentInfo }) {
-  const path = agentPath(agent.key, "model");
-  const saving = store.agents.saveState(path).saving;
-  const options = modelOptions(agent);
-  const current = options.find((o) => o.value === agent.model);
+/** 第二层的标题（顶上的路径也用）。 */
+export const LAYER_TITLES: Record<string, string> = {
+  model: "默认模型", effort: "推理强度", version: "版本", notes: "给 Claude 的备注", log: "派活记录", changes: "改动记录",
+};
+
+// ---- 第一层 ----
+
+/** 顶上一行：设备颜色的图标、名字和标记、设备 · 在线 · 账号，右边启用开关。 */
+function Hero({ store, agent }: { store: Store; agent: AgentInfo }) {
+  // 颜色按全部设备分配（和左栏同一套），只传这一台会和别处对不上。
+  const colors = useColors(store, groupByDevice(store.agents.list.data?.agents ?? []).map((g) => g.device));
+  const color = deviceColorVars(colors.get(agent.device) ?? 0);
+  const online = onlineView(agent.online);
+  const account = accountText(agent);
+  const enabledPath = agentPath(agent.key, "enabled");
+  const talkOnly = agent.talk && agent.exec !== "codex" && agent.exec !== "cursor";
   return (
-    <Dropdown label="默认模型" className="ag-pick" menuClass="ag-pick-menu" button={<><span>{current?.label ?? defaultChoice(agent.model)}</span><Icon name="down" size={12} /></>}>
-      {(close) => options.map((o) => (
-        <button type="button" key={o.value} role="menuitemradio" aria-checked={o.value === agent.model} disabled={saving}
-          onClick={() => { close(); if (o.value !== agent.model) store.agents.set(path, o.value); }}>
-          <span><b>{o.label}</b>{o.hint ? <small>{o.hint}</small> : null}</span>
-          {o.value === agent.model ? <Icon name="check" size={14} /> : <i className="check-space" />}
-        </button>
-      ))}
-    </Dropdown>
+    <>
+      <div className="ag-hero">
+        <span className="ag-hero-icon" style={color}><Icon name="term" size={18} /></span>
+        <div className="ag-hero-text">
+          <h2>{agent.exec}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{talkOnly ? <Tag>只接讨论</Tag> : null}</h2>
+          <div className="ag-hero-meta">
+            <span className="ag-dev" style={color}><Icon name="devices" size={12} />{deviceName(agent.device)}</span>
+            <span><i className={`dot ${online.dot}`} />{online.text === "不知道" ? "在线状态不知道" : online.text}</span>
+            <span className={`tone-${account.tone}`}>{account.text}</span>
+          </div>
+        </div>
+        <div className="ag-hero-switch">
+          <span>{agent.enabled ? "启用" : "已停用"}</span>
+          <Switch on={agent.enabled} label={`启用 ${agent.key}`} disabled={store.agents.saveState(enabledPath).saving} onChange={(on) => store.agents.set(enabledPath, on)} />
+        </div>
+      </div>
+      <div className="ag-hero-note"><SaveNote store={store} path={enabledPath} />{agent.enabled ? null : <span>已停用：自动指派和点名都不会用它。</span>}</div>
+    </>
   );
 }
 
-/** 说明：看着像一段文字，改了才出“取消 / 保存”；超长在本地拦下。 */
+/** 额度一句话（下面是额度条）、近 30 天一句话。 */
+function Summary({ agent }: { agent: AgentInfo }) {
+  const quota = quotaBrief(agent);
+  return (
+    <section className="ag-card ag-summary">
+      <Fact label="额度">
+        <span className={`ag-brief${quota.tone === "ok" ? "" : ` tone-${quota.tone}`}`}>{quota.text}</span>
+        <QuotaBars agent={agent} />
+      </Fact>
+      <Fact label="近 30 天"><span className="ag-brief">{statsText(agent.stats)}</span></Fact>
+    </section>
+  );
+}
+
+function Rows({ store, rows, agent }: { store: Store; rows: DetailRow[]; agent: AgentInfo }) {
+  return (
+    <div className="ag-card ag-items">
+      {rows.map((r) => (
+        <ItemRow key={r.key} label={r.label} value={r.value} manual={r.manual} muted={r.key === "notes" && !agent.notes} onOpen={() => store.agents.openLayer(r.key)} />
+      ))}
+    </div>
+  );
+}
+
+function FirstLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const log = store.agents.log.data;
+  const changes = store.agents.changes.data;
+  const rows = detailRows(agent, {
+    records: log ? recordsOf(log, agent.key, Infinity).length : null,
+    changes: changes ? recentChanges(changes, agent.key, Infinity).length : null,
+  });
+  const isRecord = (r: DetailRow) => r.key === "log" || r.key === "changes";
+  return (
+    <>
+      <Hero store={store} agent={agent} />
+      <PauseBanner store={store} agent={agent} />
+      <Summary agent={agent} />
+      <Rows store={store} agent={agent} rows={rows.filter((r) => !isRecord(r))} />
+      <Rows store={store} agent={agent} rows={rows.filter(isRecord)} />
+    </>
+  );
+}
+
+// ---- 第二层 ----
+
+/** 模型的说明：手写的中文优先，没有用官方说明；后面是支持的强度。 */
+function modelHint(m: AgentModel): string {
+  const text = m.notes || m.desc || (m.name && m.name !== m.id ? m.name : "");
+  return [text, m.efforts.length ? `强度 ${m.efforts.join(" / ")}` : ""].filter(Boolean).join(" · ");
+}
+
+/** 默认模型：可用模型清单（说明、强度、中转有没有），选一个；托管着的写托管怎么选，手动的能交回托管。 */
+function ModelLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const path = agentPath(agent.key, "model");
+  const saving = store.agents.saveState(path).saving;
+  const deviceModel = agent.observed?.device_model ?? "";
+  return (
+    <>
+      <LayerHead title="默认模型">Claude 派活时没写模型就用它。</LayerHead>
+      <ManagedNote store={store} agent={agent} field="model" />
+      <SaveNote store={store} path={path} />
+      <div className="ag-card ag-choices" role="radiogroup" aria-label="默认模型">
+        {modelOptions(agent).map((o) => {
+          const m = agent.models.find((x) => x.id === o.value);
+          const hint = !o.value ? (deviceModel ? `设备上现在是 ${deviceModel}` : "用设备上配置的模型") : m ? modelHint(m) : "不在可用模型清单里";
+          const tags = m?.relay === true ? <Tag tone="ok">中转有</Tag> : m?.relay === false ? <Tag>中转没有</Tag> : null;
+          return <ChoiceRow key={o.value} checked={o.value === agent.model} disabled={saving} label={o.label} mono={!!o.value} hint={hint || undefined} tags={tags} onPick={() => store.agents.set(path, o.value)} />;
+        })}
+      </div>
+      <div className="ag-layer-foot"><ManagedNote store={store} agent={agent} field="models" /></div>
+    </>
+  );
+}
+
+/** 推理强度：档位一个个列出来，选一个。 */
+function EffortLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const path = agentPath(agent.key, "effort");
+  const saving = store.agents.saveState(path).saving;
+  const options = effortOptions(agent);
+  return (
+    <>
+      <LayerHead title="推理强度">Claude 派活时没写强度就用它。</LayerHead>
+      <SaveNote store={store} path={path} />
+      {options.length > 1 ? (
+        <div className="ag-card ag-choices" role="radiogroup" aria-label="推理强度">
+          {options.map((o) => (
+            <ChoiceRow key={o.value} checked={o.value === agent.effort} disabled={saving} label={o.value ? o.label : "默认"} hint={o.value ? undefined : "用设备上配置的强度"} onPick={() => store.agents.set(path, o.value)} />
+          ))}
+        </div>
+      ) : <p className="ag-none">这个智能体不能调强度。</p>}
+    </>
+  );
+}
+
+/** 版本：现在的版本、自动升级（托管着 / 固定，能交回托管）、上次检查；公开仓库用的临时目录也放这里。 */
+function VersionLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const version = versionOf(agent);
+  const probe = agent.observed ? probeText(agent.observed) : null;
+  const managed = autoUpgrades(agent) || agent.locked.includes("version");
+  return (
+    <>
+      <LayerHead title="版本" />
+      <ManagedNote store={store} agent={agent} field="version" />
+      <section className="ag-card">
+        <Fact label="现在的版本">{version ? <code className="ag-mono">{version}</code> : <span className="tone-muted">看不到</span>}</Fact>
+        <Fact label="装在哪">{deviceName(agent.device)}{agent.observed?.install === "npm" ? "，npm 全局安装" : ""}</Fact>
+        {probe ? <Fact label="上次检查"><span className={`tone-${probe.tone}`}>{probe.text}</span></Fact> : null}
+        {agent.scratch ? <Fact label="临时目录"><code className="ag-mono">{agent.scratch}</code><small>公开仓库的活克隆到这里</small></Fact> : null}
+      </section>
+      {managed ? null : <p className="ag-layer-foot ag-none">托管只给 npm 装的 codex 自动升级，这一种在设备上自己升级。</p>}
+    </>
+  );
+}
+
+/** 给 Claude 的备注：看着像一段文字，改了才出“取消 / 保存”；超长在本地拦下。 */
 function Notes({ store, agent }: { store: Store; agent: AgentInfo }) {
   const [text, setText] = useState(agent.notes);
   const path = agentPath(agent.key, "notes");
@@ -44,9 +178,9 @@ function Notes({ store, agent }: { store: Store; agent: AgentInfo }) {
   return (
     <div className={`ag-notes${dirty ? " dirty" : ""}`}>
       <textarea
-        aria-label="说明"
-        rows={3}
-        placeholder="这个执行器适合干什么、有什么脾气（自动指派时会参考）"
+        aria-label="给 Claude 的备注"
+        rows={5}
+        placeholder="例：只读调查和跨文件改动都可以，大任务先拆开再派"
         value={text}
         onChange={(e) => { setText(e.target.value); store.agents.dismissSave(path); }}
       />
@@ -64,113 +198,43 @@ function Notes({ store, agent }: { store: Store; agent: AgentInfo }) {
   );
 }
 
-const LOGIN_TONE: Record<string, string> = { 已登录: "ok", "已登录（API key）": "ok", 未登录: "bad", 未安装: "bad" };
-
-/** 可用模型多的（反重力 20 个）先列这么多。 */
-const MODELS_SHOWN = 8;
-
-/** 可用模型：型号、说明（手写的中文优先，没有用官方说明）、支持的强度、中转有没有、是不是默认。 */
-function ModelList({ agent }: { agent: AgentInfo }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? agent.models : agent.models.slice(0, MODELS_SHOWN);
-  const text = (m: AgentModel) => m.notes || m.desc || (m.name && m.name !== m.id ? m.name : "") || "没有说明";
+function NotesLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
   return (
     <>
-      <ul className="ag-models">
-        {shown.map((m) => (
-          <li key={m.id}>
-            <code>{m.id}</code>
-            <span className="ag-model-text">{text(m)}{m.efforts.length ? <small>强度：{m.efforts.join(" / ")}</small> : null}</span>
-            {m.relay === true ? <Tag tone="ok">中转有</Tag> : m.relay === false ? <Tag>中转没有</Tag> : null}
-            {m.id === agent.model ? <Tag tone="busy">默认</Tag> : null}
-          </li>
-        ))}
-      </ul>
-      {agent.models.length > MODELS_SHOWN ? (
-        <button type="button" className="link-btn ag-more" onClick={() => setAll(!all)}>{all ? "收起" : `展开全部 ${agent.models.length} 个`}</button>
-      ) : null}
+      <LayerHead title="给 Claude 的备注">这个智能体适合干什么、有什么脾气。Claude 挑谁来做、怎么派时会参考。</LayerHead>
+      <section className="ag-card"><Notes key={`${agent.key}\n${agent.notes}`} store={store} agent={agent} /></section>
     </>
   );
 }
 
-export function AgentView({ store, agent }: { store: Store; agent: AgentInfo }) {
-  // 颜色按全部设备分配（和左栏、总览同一套），只传这一台会和别处对不上。
-  const colors = useColors(store, groupByDevice(store.agents.list.data?.agents ?? []).map((g) => g.device));
-  const color = deviceColorVars(colors.get(agent.device) ?? 0);
-  const online = onlineView(agent.online);
-  const recent = recordsOf(store.agents.log.data ?? [], agent.key);
-  const enabledPath = agentPath(agent.key, "enabled");
-  const effortPath = agentPath(agent.key, "effort");
-  const efforts = effortOptions(agent).map((o) => (o.value ? o : { ...o, label: "默认" }));
-  const version = agent.version || agent.observed?.version || "";
-  const changes = recentChanges(store.agents.changes.data ?? [], agent.key);
+function LogLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const log = store.agents.log.data;
+  const records = recordsOf(log ?? [], agent.key, Infinity);
   return (
     <>
-      <div className="ag-hero">
-        <span className="ag-hero-icon" style={color}><Icon name="term" size={18} /></span>
-        <div className="ag-hero-text">
-          <h2>{agent.exec}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{agent.talk && agent.exec !== "codex" && agent.exec !== "cursor" ? <Tag>只接讨论</Tag> : null}</h2>
-          <div className="ag-hero-meta">
-            <span className="ag-dev" style={color}><Icon name="devices" size={12} />{deviceName(agent.device)}</span>
-            <span><i className={`dot ${online.dot}`} />{online.text === "不知道" ? "在线状态不知道" : online.text}</span>
-            <span className={`tone-${LOGIN_TONE[agent.login] ?? "muted"}`}>{agent.login}</span>
-            {version ? <span className="ag-version">v{version}</span> : null}
-          </div>
-        </div>
-        <div className="ag-hero-switch">
-          <span>{agent.enabled ? "启用" : "已停用"}</span>
-          <Switch on={agent.enabled} label={`启用 ${agent.key}`} disabled={store.agents.saveState(enabledPath).saving} onChange={(on) => store.agents.set(enabledPath, on)} />
-        </div>
-      </div>
-      <div className="ag-hero-note"><SaveNote store={store} path={enabledPath} />{agent.enabled ? null : <span>已停用：自动指派和点名都不会用它。</span>}</div>
-      <PauseBanner store={store} agent={agent} />
-
-      <AccountSection store={store} agent={agent} />
-
-      <Section title="近 30 天" plain>
-        <Tiles tiles={statTiles(agent.stats)} />
-      </Section>
-
-      <Section title="默认设置" aside="没指定模型、强度时用它">
-        <Setting label="默认模型" note="Claude 派活时没写模型就用它；在这里改了就不再托管">
-          <ModelPick store={store} agent={agent} />
-          <ManagedTag store={store} agent={agent} field="model" />
-          <SaveNote store={store} path={agentPath(agent.key, "model")} />
-        </Setting>
-        <Setting label="默认强度" note="推理强度">
-          {agent.efforts.length || agent.effort ? (
-            <Seg value={agent.effort} options={efforts} label="默认强度" disabled={store.agents.saveState(effortPath).saving} onChange={(v) => store.agents.set(effortPath, v)} />
-          ) : <span className="ag-value muted">这个执行器不能调强度</span>}
-          <SaveNote store={store} path={effortPath} />
-        </Setting>
-        {version ? (
-          <Setting label="版本" note={agent.observed?.install === "npm" ? "npm 装的，托管自动升级" : "设备上装的版本"}>
-            <code className="ag-value mono">{version}</code>
-            <ManagedTag store={store} agent={agent} field="version" />
-          </Setting>
-        ) : null}
-        {agent.scratch ? (
-          <Setting label="临时目录" note="公开仓库的活克隆到这里；只能看">
-            <code className="ag-value mono">{agent.scratch}</code>
-          </Setting>
-        ) : null}
-      </Section>
-
-      <Section title="说明" aside="手写的，自动指派时参考">
-        <Notes key={`${agent.key}\n${agent.notes}`} store={store} agent={agent} />
-      </Section>
-
-      <Section title="可用模型" aside={<ManagedTag store={store} agent={agent} field="models" />}>
-        {agent.models.length ? <ModelList agent={agent} /> : <p className="ag-none pad">没有检测到模型列表。</p>}
-      </Section>
-
-      <Section title="托管记录" plain aside={changes.length ? <button type="button" className="link-btn" onClick={() => store.agents.select("changes")}>全部记录</button> : undefined}>
-        {changes.length ? <ChangeList store={store} changes={changes} showAgent={false} /> : <p className="ag-none">{store.agents.changes.data ? "托管还没改过它。" : "正在读取…"}</p>}
-      </Section>
-
-      <Section title="最近的派活" plain aside={recent.length ? <button type="button" className="link-btn" onClick={() => store.agents.select("log")}>全部记录</button> : undefined}>
-        {recent.length ? <RecordList store={store} records={recent} showAgent={false} /> : <p className="ag-none">{store.agents.log.data ? "近来没有派过活。" : "正在读取…"}</p>}
-      </Section>
+      <LayerHead title="派活记录">派给它的活和讨论，新的在前。</LayerHead>
+      {records.length ? <RecordList store={store} records={records} showAgent={false} /> : <p className="ag-none">{log ? "近来没有派过活。" : "正在读取…"}</p>}
     </>
   );
+}
+
+function ChangesLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const all = store.agents.changes.data;
+  const changes = recentChanges(all ?? [], agent.key, Infinity);
+  return (
+    <>
+      <LayerHead title="改动记录">托管和你对它改过什么，新的在前；托管的改动能撤销。</LayerHead>
+      {changes.length ? <ChangeList store={store} changes={changes} showAgent={false} /> : <p className="ag-none">{all ? "还没有改过它。" : "正在读取…"}</p>}
+    </>
+  );
+}
+
+const LAYERS: Record<string, ComponentType<{ store: Store; agent: AgentInfo }>> = {
+  model: ModelLayer, effort: EffortLayer, version: VersionLayer, notes: NotesLayer, log: LogLayer, changes: ChangesLayer,
+};
+
+export function AgentView({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const layer = store.agents.layer;
+  const Layer = layer ? LAYERS[layer] : undefined;
+  return Layer ? <Layer store={store} agent={agent} /> : <FirstLayer store={store} agent={agent} />;
 }

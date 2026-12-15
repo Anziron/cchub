@@ -246,3 +246,40 @@ test("选中项：只在内存里，登记表里没有了就回到自动指派",
   agents.select("log");
   assert.equal(agents.current, "log");
 });
+
+test("第二层（右边原地打开）：开在当前选中的那一项里；换选中项、去设备页就关掉；那个智能体从登记表里没了就回到总览，第二层也不在了", async () => {
+  const { store, hub, agents } = await setup();
+  hub.emit(reply("list", list()));
+  agents.select("laptop/codex");
+  assert.equal(agents.layer, null);
+  agents.openLayer("model");
+  assert.equal(agents.layer, "model");
+  agents.closeLayer();
+  assert.equal(agents.layer, null, "顶上的路径点回第一层");
+  agents.openLayer("log");
+  agents.select("auto");
+  assert.equal(agents.layer, null, "换选中项就关掉");
+  agents.openLayer("rules");
+  assert.equal(agents.layer, "rules", "总览也有第二层（怎么派）");
+  store.openAgents();
+  assert.equal(agents.layer, null, "「协同」的“去设备页”打开的是总览第一层");
+  agents.openLayer("rules");
+  store.openAgents("laptop/codex");
+  assert.equal(agents.layer, null, "从「协同」点进来是第一层");
+  agents.openLayer("changes");
+  hub.emit(reply("list", list({}, [])));
+  assert.equal(agents.current, "auto");
+  assert.equal(agents.layer, null, "智能体没了：回到总览，不带着它的第二层");
+});
+
+test("第二层：登记表还没读到时打开的（点通知、demo 参数），读到后照样开着；选中的智能体没了、回到总览时打开的是总览的", async () => {
+  const { hub, agents } = await setup();
+  agents.select("laptop/codex");
+  agents.openLayer("model");
+  hub.emit(reply("list", list()));
+  assert.equal(agents.layer, "model");
+  agents.select("gone/x");
+  assert.equal(agents.current, "auto");
+  agents.openLayer("rules");
+  assert.equal(agents.layer, "rules", "页面上显示的是总览，点 ⓘ 开的就是总览的第二层");
+});

@@ -1,0 +1,268 @@
+/**
+ * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
+ * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
+ */
+import { agoText, deviceName, taskTitle, whenText, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
+import type { Thread } from "./model.ts";
+
+/** 总览要知道的会话（`store.sessions`）：等批准的派活是发起它的会话里 CLI 的审批卡片。 */
+export interface SessionLike {
+  id: string;
+  title: string;
+  running: boolean;
+  archived: boolean;
+  thread: Pick<Thread, "asks">;
+}
+
+export interface TodoInput {
+  agents: AgentInfo[];
+  devices: DeviceInfo[];
+  queue: QueueItem[];
+  changes: Change[];
+  sessions: Iterable<SessionLike>;
+}
+
+/** 点了做什么：马上恢复（撤销设下暂停的托管改动）、看看（进那个智能体）、展开排着的活、去批准（打开那个会话）。 */
+export type TodoAction =
+  | { kind: "resume"; change: string; agent: string }
+  | { kind: "agent"; agent: string }
+  | { kind: "queue"; items: QueueItem[] }
+  | { kind: "session"; session: string };
+
+/** 要你处理的一件事（只有三种，用户 12-15 定；额度到 80% 不算）。 */
+export interface Todo {
+  key: string;
+  kind: "approval" | "agent" | "queue";
+  text: string;
+  /** 小字：什么时候恢复、作废；没有是空串。 */
+  hint: string;
+  action: TodoAction;
+}
+
+const LATIN = /[A-Za-z0-9.)\]]/;
+/** 中文标点：前后都不空格。 */
+const PUNCT = /[，。：；！？、（）「」《》“”]/;
+
+/** 拼成一句：中文和英文、数字之间空一格，中文和中文之间、挨着中文标点的不空（“laptop 的 codex”“服务器的 antigravity”“codex：…”）。 */
+export function zh(...parts: string[]): string {
+  return parts.filter(Boolean).reduce((text, part) => {
+    const a = text.slice(-1);
+    const b = part[0]!;
+    const gap = text && !PUNCT.test(a) && !PUNCT.test(b) && (LATIN.test(a) || LATIN.test(b));
+    return gap ? `${text} ${part}` : text + part;
+  }, "");
+}
+
+/** “laptop 的 codex”；中枢自己写“服务器的 antigravity”。 */
+const whose = (a: Pick<AgentInfo, "device" | "exec">) => zh(deviceName(a.device), "的", a.exec);
+
+/** `<设备>/<种类>` 写成“laptop 的 codex”；只有种类的原样。 */
+export const agentText = (ref: string): string => (ref.includes("/") ? whose({ device: ref.slice(0, ref.indexOf("/")), exec: ref.slice(ref.indexOf("/") + 1) }) : ref);
+
+/**
+ * 智能体用不了了：启用着，且登录失效、连续失败、找不到，或没登录、没装。你停用的、中枢暂停的（`exec`，要在服务器上恢复）、
+ * 正在升级的（自己会好）不算。
+ */
+function agentTodo(a: AgentInfo, changes: Change[], now: number): Todo | null {
+  if (!a.enabled) return null;
+  const todo = (text: string, hint = "", action: TodoAction = { kind: "agent", agent: a.key }): Todo => ({ key: `agent:${a.key}`, kind: "agent", text, hint, action });
+  const kind = a.pause?.kind;
+  if (kind === "failures") {
+    // 马上恢复 = 撤销设下这次暂停的那条托管改动（同详情的暂停横幅）；找不到那条就只能进去看看。
+    const change = pauseChange(changes, a);
+    return todo(zh(whose(a), "连续失败，暂停中"), a.pause?.until ? `${whenText(a.pause.until, now)} 自动恢复` : "", change ? { kind: "resume", change, agent: a.key } : undefined);
+  }
+  if (kind === "login") return todo(zh(whose(a), "登录失效"), "重新登录后自动恢复");
+  if (kind === "missing") return todo(zh(deviceName(a.device), "上找不到", a.exec), "装回来后自动恢复");
+  if (kind === "exec" || kind === "upgrade") return null;
+  if (a.login === "未登录") return todo(zh(whose(a), "没登录"));
+  if (a.login === "未安装") return todo(zh(deviceName(a.device), "上没装", a.exec));
+  return null;
+}
+
+/** 排着的活在哪台设备（旧 cc-agents 不报设备，看执行器的 `<设备>/<种类>`）。 */
+export const queueDevice = (q: Pick<QueueItem, "device" | "agent">): string => q.device || q.agent.slice(0, Math.max(0, q.agent.indexOf("/")));
+
+/** 设备离线、活在等它（排着的活由 botd 在设备上线后派）：活自己报的在线为准，没报看设备列表。 */
+function waitsOffline(q: QueueItem, devices: DeviceInfo[]): boolean {
+  if (q.expired) return false;
+  if (q.online !== undefined && q.online !== null) return q.online === false;
+  return devices.find((d) => d.name === queueDevice(q))?.online === false;
+}
+
+/** 设备离线还有活在排队：按设备合成一条，写最早什么时候作废；点开是那几个活。 */
+function queueTodos(queue: QueueItem[], devices: DeviceInfo[], now: number): Todo[] {
+  const byDevice = new Map<string, QueueItem[]>();
+  for (const q of queue) if (waitsOffline(q, devices)) byDevice.set(queueDevice(q), [...(byDevice.get(queueDevice(q)) ?? []), q]);
+  return [...byDevice.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dev, items]) => {
+      const first = items.map((q) => q.expires ?? "").filter((e) => !Number.isNaN(new Date(e).getTime())).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
+      return {
+        key: `queue:${dev}`,
+        kind: "queue",
+        text: zh(deviceName(dev), `离线，${items.length} 个活等它上线`),
+        hint: first ? `${whenText(first, now)} 前不上线就作废` : "",
+        action: { kind: "queue", items },
+      } satisfies Todo;
+    });
+}
+
+// 命令位置（开头，或 `&&` `;` `|` `(` 换行之后，前面可以带路径）上的 cc-exec / botctl；只在文字里提到的不算。
+const AT_COMMAND = String.raw`(?:^|[;&|(\n])\s*(?:[^\s;&|()"']*/)?`;
+const RUN = new RegExp(AT_COMMAND + String.raw`cc-exec\s+run\s+([\w.-]+)\s+(ro|rw)\b`);
+const ASK = new RegExp(AT_COMMAND + String.raw`cc-exec\s+ask\s+(?:--(?:follow|timeout)\s+\S+\s+)*["']?([^\s"';&|]+)`);
+const CODEX_RO = new RegExp(AT_COMMAND + String.raw`botctl\s+codex-ro\b`);
+
+/** Claude 要跑的这条命令是不是派活或讨论：是就说成一句（“要派 codex 改代码”“要问 grok、反重力”），不是返回 null。 */
+export function dispatchText(command: string): string | null {
+  const run = RUN.exec(command);
+  if (run) return zh("要派", run[1]!, run[2] === "rw" ? "改代码" : "只读调查");
+  const ask = ASK.exec(command);
+  if (ask) return zh("要问", ask[1]!.split(",").filter(Boolean).map(agentText).join("、"));
+  if (CODEX_RO.test(command)) return "要派 codex 只读调查";
+  return null;
+}
+
+/** 等你批准的派活：在跑的会话里，Claude 跑 cc-exec 派活或讨论、停在没回答的审批卡片上（钩子回了 ask，或权限规则要问）。 */
+function approvalTodos(sessions: Iterable<SessionLike>): Todo[] {
+  const todos: Todo[] = [];
+  for (const s of sessions) {
+    if (!s.running || s.archived) continue;
+    for (const ask of s.thread.asks.values()) {
+      const command = ask.input.command;
+      if (ask.sent || ask.expired || ask.kind !== "approval" || ask.toolName !== "Bash" || typeof command !== "string") continue;
+      const what = dispatchText(command);
+      if (!what) continue;
+      todos.push({ key: `approval:${s.id}:${ask.requestId}`, kind: "approval", text: zh(`「${s.title || "没有标题的会话"}」里 Claude`, what), hint: "等你批准", action: { kind: "session", session: s.id } });
+    }
+  }
+  return todos;
+}
+
+/** 最近一次检查（托管探测）的时间：看设备的，旧 cc-agents 没有设备列表时看智能体的；都没有是空串。 */
+function lastProbe(devices: DeviceInfo[], agents: AgentInfo[]): string {
+  const times = [...devices.map((d) => d.probed_at), ...(devices.length ? [] : agents.map((a) => a.observed?.probed_at ?? ""))];
+  return times.filter((t) => !Number.isNaN(new Date(t).getTime())).sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ?? "";
+}
+
+/** 总览顶上的一句结论：都正常，或几件事要你处理；小字是上次检查是多久以前。 */
+export function overviewHead(todos: Todo[], devices: DeviceInfo[], agents: AgentInfo[], now: number = Date.now()): { ok: boolean; text: string; hint: string } {
+  const probed = lastProbe(devices, agents);
+  const hint = probed ? `${agoText(probed, now)}检查过` : "";
+  return todos.length ? { ok: false, text: `${todos.length} 件事要你处理`, hint } : { ok: true, text: "都正常", hint };
+}
+
+export interface BusyLine {
+  key: string;
+  status: "started" | "queued";
+  text: string;
+  time: string;
+}
+
+/** 开始了、这么久没动静的不再算在做（同服务器 `participants` 的 running）。 */
+export const STALE_MS = 3 * 3600_000;
+
+/** 进行中：开始了、没结束，3 小时内有动静。 */
+export const isRunning = (r: Pick<LogRecord, "status" | "at" | "updated">, now: number): boolean => r.status === "started" && now - new Date(r.updated || r.at).getTime() <= STALE_MS;
+
+/**
+ * 总览的“正在做”：进行中的派活一行一句（谁在做什么、多久以前开始），再加设备在线、马上要派的排队活；
+ * 设备离线排着的已经在“要你处理”里，不重复列。没有就是空的，整块不显示。
+ */
+export function busyLines(records: LogRecord[], queue: QueueItem[], devices: DeviceInfo[], now: number = Date.now()): { title: string; lines: BusyLine[] } {
+  const running = records.filter((r) => isRunning(r, now)).map((r): BusyLine => ({
+    key: r.id,
+    status: "started",
+    text: zh(agentText(r.agent), r.task_type === "讨论" ? "在讨论：" : "在做：", taskTitle(r)),
+    time: agoText(r.at, now),
+  }));
+  const waiting = queue.filter((q) => !q.expired && !waitsOffline(q, devices)).map((q): BusyLine => ({
+    key: q.id,
+    status: "queued",
+    text: zh("排队等", agentText(q.agent), "：", q.title || q.id),
+    time: agoText(q.at, now),
+  }));
+  const title = [running.length ? `正在做 ${running.length}` : "", waiting.length ? `排队 ${waiting.length}` : ""].filter(Boolean).join(" · ");
+  return { title, lines: [...running, ...waiting] };
+}
+
+const time = (iso: string | null | undefined): number => (iso ? new Date(iso).getTime() : NaN);
+
+/**
+ * 详情第一层的额度一句话（下面才是额度条）：还剩多少、几点恢复，看用得最多、还没过恢复时间的窗口（几个窗口时写是哪个）；
+ * 到 80%（自动派要你批准）黄、用完红。按量计费、读不到、太旧、后台说不能用各写一句（同 managed.ts 的 `quotaView`）。
+ */
+export function quotaBrief(a: Pick<AgentInfo, "billing" | "observed">, now: number = Date.now()): { text: string; tone: Tone } {
+  const muted = (text: string) => ({ text, tone: "muted" as Tone });
+  if (a.billing === "metered") return muted("按量计费（API key）");
+  const seen = a.observed;
+  if (!seen) return muted("还没检查过");
+  const q = seen.quota;
+  if (!q) return muted(seen.quota_error ? `读不到额度：${seen.quota_error}` : "读不到额度");
+  if (!(now - time(q.checked_at) <= QUOTA_FRESH_MS)) return muted(`额度是 ${agoText(q.checked_at, now) || "很久以前"}读的，太旧了`);
+  if (q.allowed === false) return { text: "后台说额度现在不能用", tone: "bad" };
+  if (!q.windows.length) return muted("没读到额度");
+  const live = q.windows.filter((w) => w.resets_at === null || !(time(w.resets_at) <= now));
+  if (!live.length) return muted("过了恢复时间，等下次读");
+  const top = live.reduce((x, y) => (y.used > x.used ? y : x));
+  const which = q.windows.length > 1 ? `（${top.name}）` : "";
+  const back = top.resets_at ? `，${whenText(top.resets_at, now)} 恢复` : "";
+  if (top.used >= 100) return { text: `用完了${which}${back}`, tone: "bad" };
+  return { text: `还剩 ${Math.max(0, Math.round(100 - top.used))}%${which}${back}`, tone: top.used >= QUOTA_LIMIT ? "wait" : "ok" };
+}
+
+/** 近 30 天一句话（代替原来的四张数字卡片）。 */
+export function statsText(s: AgentStats): string {
+  if (!s.total) return "没派过活";
+  return s.failed ? `派了 ${s.total} 次，失败 ${s.failed} 次` : `派了 ${s.total} 次，没有失败`;
+}
+
+/** 备注在行里只露第一行的开头。 */
+const NOTES_PEEK = 16;
+
+/** 详情第一层的一行：名字 … 当前值 >，点了在右边原地打开第二层。 */
+export interface DetailRow {
+  key: "model" | "effort" | "version" | "notes" | "log" | "changes";
+  label: string;
+  value: string;
+  /** 手动改过、托管不再动它（只有托管管的默认模型、版本会有）。 */
+  manual: boolean;
+}
+
+/** 托管自动升级的只有 npm 装的 codex（同 managed.ts 的 `managedMark`）。 */
+export const autoUpgrades = (a: Pick<AgentInfo, "exec" | "observed">): boolean => a.exec === "codex" && a.observed?.install === "npm";
+
+/** 设备上装的版本：登记表记的（托管升级的 codex），没有看探测到的。 */
+export const versionOf = (a: Pick<AgentInfo, "version" | "observed">): string => a.version || a.observed?.version || "";
+
+const count = (n: number | null) => (n === null ? "正在读取" : `${n} 条`);
+
+/**
+ * 详情第一层的几行（用户 12-15 定：第一层只放结论，细节点进去）：默认模型、推理强度、版本、给 Claude 的备注、两种记录。
+ * 托管着的什么都不标，只有手动改过（锁定）的标“手动”；不能调强度的、看不到版本的不列。
+ */
+export function detailRows(a: AgentInfo, counts: { records: number | null; changes: number | null }): DetailRow[] {
+  const rows: DetailRow[] = [{ key: "model", label: "默认模型", value: a.model || "设备上的默认", manual: a.locked.includes("model") }];
+  if (a.efforts.length || a.effort) rows.push({ key: "effort", label: "推理强度", value: a.effort || "默认", manual: false });
+  const version = versionOf(a);
+  if (version) {
+    const pinned = a.locked.includes("version");
+    rows.push({ key: "version", label: "版本", value: pinned ? `${version} · 固定` : autoUpgrades(a) ? `${version} · 自动升级` : version, manual: pinned });
+  }
+  const first = a.notes.split("\n")[0]!.trim();
+  const peek = [...first].length > NOTES_PEEK ? `${[...first].slice(0, NOTES_PEEK).join("")}…` : first;
+  rows.push(
+    { key: "notes", label: "给 Claude 的备注", value: peek || "没写", manual: false },
+    { key: "log", label: "派活记录", value: count(counts.records), manual: false },
+    { key: "changes", label: "改动记录", value: count(counts.changes), manual: false },
+  );
+  return rows;
+}
+
+/** 要你处理的事：等批准的派活、用不了的智能体、离线设备上排着的活（按这个顺序）。 */
+export function todoItems(input: TodoInput, now: number = Date.now()): Todo[] {
+  const agents = input.agents.map((a) => agentTodo(a, input.changes, now)).filter((t): t is Todo => t !== null);
+  return [...approvalTodos(input.sessions), ...agents, ...queueTodos(input.queue, input.devices, now)];
+}

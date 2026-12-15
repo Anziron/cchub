@@ -86,6 +86,8 @@ export class AgentsStore {
   unsupported = false;
   /** 配置页里选中的一项（只在内存里）。 */
   selected: AgentSel = "auto";
+  /** 第二层（右边原地打开）：开在哪一项里、是哪一页（智能体的 model / effort / version / notes / log / changes，总览的 rules）。 */
+  private opened: { sel: AgentSel; item: string } | null = null;
   /** 保存状态，按键：`set` 是路径，撤销是 `undo:<编号>`，交回托管是 `unlock:<执行器>.<字段>`。 */
   private saves = new Map<string, SaveState>();
   private sessions = new Map<string, SessionState>();
@@ -110,14 +112,37 @@ export class AgentsStore {
     this.open = open;
   }
 
+  /** 选中一项（左栏、顶上的路径）：打开的是它的第一层。 */
   select(sel: AgentSel): void {
     this.selected = sel;
+    this.opened = null;
     this.host.changed();
   }
 
   /** 选中项：登记表变了、选中的执行器没了就回到自动指派。 */
   get current(): AgentSel {
     return validSel(this.selected, this.list.data?.agents ?? []);
+  }
+
+  /**
+   * 在当前选中的一项里打开第二层。登记表读到了就按页面上显示的那一项（选中的智能体没了就是总览）；还没读到（demo 参数、
+   * 刚打开）就记在选中的那一项上，读到后对得上才显示。
+   */
+  openLayer(item: string): void {
+    if (this.list.data) this.selected = this.current;
+    this.opened = { sel: this.selected, item };
+    this.host.changed();
+  }
+
+  /** 回到第一层（顶上的路径）。 */
+  closeLayer(): void {
+    this.opened = null;
+    this.host.changed();
+  }
+
+  /** 开着的第二层；选中项变了（智能体从登记表里没了，回到了总览）就不算。 */
+  get layer(): string | null {
+    return this.opened && this.opened.sel === this.current ? this.opened.item : null;
   }
 
   /** 读登记表、派活记录、排队的活和托管记录。已经在读的不重复问。 */

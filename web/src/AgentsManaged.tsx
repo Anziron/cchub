@@ -1,29 +1,33 @@
-// 「设备」页里托管相关的部分（托管轮 3）：托管记录页和列表（撤销）、执行器的“账号和额度”、暂停横幅、托管 / 手动标记（交回托管）。
+// 「设备」页里托管相关的部分（托管轮 3，12-15 减负）：托管记录页和列表（撤销）、额度条、暂停横幅、第二层里“托管着 / 你改过”的一句话（交回托管）。
 // 显示规则在 managed.ts；改登记表都经 store.agents（undo / unlock，服务器校验），保存状态就近显示（SaveNote）。
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { agoText, clockText, dayGroups, whenText, type AgentInfo, type Change } from "./agents.ts";
 import { SaveNote, Section, Tag } from "./AgentsParts.tsx";
 import { Icon } from "./Icon.tsx";
 import {
-  accountText, autoVerdict, changeFilters, changeView, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, undoState,
+  changeFilters, changeView, filterChanges, managedMark, pauseChange, pauseView, QUOTA_LIMIT, quotaView, undoState,
   type ChangeFilter, type ManagedField,
 } from "./managed.ts";
 import type { Store } from "./store.ts";
 
-// ---- 托管 / 手动标记 ----
+// ---- 托管 / 手动（第二层） ----
 
-/** 某一项是托管着还是手动改过：托管写“托管”，手动的写“手动改过”（版本写“固定在 x”）和“交回托管”。 */
-export function ManagedTag({ store, agent, field }: { store: Store; agent: AgentInfo; field: ManagedField }) {
+/**
+ * 第二层里一句话说清这一项归谁管：托管着的写托管怎么管它；手动改过的（锁定）写“你改过”并给“交回托管”。
+ * 第一层只标手动改过的（用户 12-15 定），托管着的不标。
+ */
+export function ManagedNote({ store, agent, field }: { store: Store; agent: AgentInfo; field: ManagedField }) {
   const mark = managedMark(agent, field);
   if (!mark) return null;
   const key = `unlock:${agent.key}.${field}`;
   const saving = store.agents.saveState(key).saving;
   return (
-    <span className="ag-managed" title={mark.hint}>
-      <Tag tone={mark.managed ? "ok" : "muted"}>{mark.managed ? <><Icon name="shield" size={11} />{mark.label}</> : mark.label}</Tag>
-      {mark.unlock ? <button type="button" className="link-btn" disabled={saving} onClick={() => store.agents.unlock(agent.key, field)}>交回托管</button> : null}
+    <div className={`ag-managed${mark.managed ? "" : " manual"}`}>
+      <Icon name={mark.managed ? "shield" : "edit"} size={13} />
+      <span>{mark.managed ? `托管着：${mark.hint}` : `${mark.label}：${mark.hint}`}</span>
+      {mark.unlock ? <button type="button" className="btn ghost small" disabled={saving} onClick={() => store.agents.unlock(agent.key, field)}>交回托管</button> : null}
       <SaveNote store={store} path={key} />
-    </span>
+    </div>
   );
 }
 
@@ -49,51 +53,26 @@ export function PauseBanner({ store, agent }: { store: Store; agent: AgentInfo }
   );
 }
 
-// ---- 账号和额度 ----
+// ---- 额度条 ----
 
-function QuotaBars({ agent }: { agent: AgentInfo }) {
+/** 额度条（详情第一层，在额度一句话下面）：每个窗口一条，竖线是自动派的上限 80%；恢复时间在悬停说明里。 */
+export function QuotaBars({ agent }: { agent: AgentInfo }) {
   const view = quotaView(agent);
+  if (!view.bars.length) return null;
   return (
     <div className="ag-quota">
       {view.bars.map((b) => (
-        <div key={b.name} className={`ag-quota-row ${b.tone}`}>
+        <div key={b.name} className={`ag-quota-row ${b.tone}`} title={[b.reset, `自动派最多用到 ${QUOTA_LIMIT}%（竖线）`].filter(Boolean).join("；")}>
           <span className="ag-quota-name">{b.name}</span>
           <span className="ag-quota-bar" role="meter" aria-label={`${b.name}额度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(b.used)}>
             <i style={{ width: `${Math.max(0, Math.min(100, b.used))}%` }} />
             <em aria-hidden="true" />
           </span>
           <span className="ag-quota-num">{Math.round(b.used)}%</span>
-          <small className="ag-quota-reset">{b.reset}</small>
         </div>
       ))}
-      {view.note ? <p className={`ag-quota-note tone-${view.tone}`}>{view.note}</p> : null}
-      {view.checked && !view.note ? <p className="ag-quota-note">{view.checked}，自动派最多用到 80%（竖线）</p> : null}
+      {view.checked && !view.note ? <p className="ag-quota-note">{view.checked}</p> : null}
     </div>
-  );
-}
-
-/** 一行：左边名字，右边内容（和 `Setting` 同样式，内容不是控件）。 */
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="ag-setting ag-fact">
-      <div className="ag-setting-text"><b>{label}</b></div>
-      <div className="ag-fact-value">{children}</div>
-    </div>
-  );
-}
-
-/** 执行器的“账号和额度”：账号类型、额度条、自动派时会怎样、上次探测。 */
-export function AccountSection({ store, agent }: { store: Store; agent: AgentInfo }) {
-  const account = accountText(agent);
-  const verdict = autoVerdict(agent);
-  const probe = agent.observed ? probeText(agent.observed) : null;
-  const auto = store.agents.list.data?.settings.auto ?? false;
-  return (
-    <Section title="账号和额度" aside={probe ? <span className={`tone-${probe.tone}`}>{probe.text}</span> : "还没探测过"}>
-      <Fact label="账号"><span className={`tone-${account.tone}`}>{account.text}</span></Fact>
-      <Fact label="额度"><QuotaBars agent={agent} /></Fact>
-      <Fact label={auto ? "自动派" : "自动派（开着时）"}><span className={`tone-${verdict.tone}`}>{verdict.text}</span></Fact>
-    </Section>
   );
 }
 
