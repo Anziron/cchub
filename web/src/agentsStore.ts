@@ -218,7 +218,12 @@ export class AgentsStore {
   }
 
   private write(op: WriteOp, key: string, body: string): void {
-    if (this.unsupported) return;
+    if (this.unsupported) {
+      // 就近说清楚（撤销框、马上恢复不会悄悄没反应）。
+      this.saves.set(key, { saving: false, error: OLD_HUBD });
+      this.host.changed();
+      return;
+    }
     this.saves.set(key, { saving: true, error: null });
     this.writes.push({ op, key, body });
     this.pump();
@@ -244,7 +249,8 @@ export class AgentsStore {
     const active = this.writing;
     if (active === null || active.op !== op) return;
     this.writing = null;
-    this.saves.set(active.key, { saving: false, error });
+    // 同一个键后面还排着（两处同时撤销同一条）：最后那次回来才算存完。
+    if (!this.writes.some((w) => w.key === active.key)) this.saves.set(active.key, { saving: false, error });
     if (error === null) this.read("changes", true);
     this.pump();
   }

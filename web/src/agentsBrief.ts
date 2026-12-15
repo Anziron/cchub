@@ -2,7 +2,7 @@
  * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agentText, agoText, deviceName, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { agentText, agoText, deviceName, isTime, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import type { Thread } from "./model.ts";
 
@@ -54,7 +54,7 @@ function agentTodo(a: AgentInfo, changes: Change[], now: number): Todo | null {
   if (kind === "failures") {
     // 马上恢复 = 撤销设下这次暂停的那条托管改动（同详情的暂停横幅）；找不到那条就只能进去看看。
     const change = pauseChange(changes, a);
-    return todo(zh(whose(a), "连续失败，暂停中"), a.pause?.until ? `${whenText(a.pause.until, now)} 自动恢复` : "", change ? { kind: "resume", change, agent: a.key } : undefined);
+    return todo(zh(whose(a), "连续失败，暂停中"), isTime(a.pause?.until) ? `${whenText(a.pause.until, now)} 自动恢复` : "", change ? { kind: "resume", change, agent: a.key } : undefined);
   }
   if (kind === "login") return todo(zh(whose(a), "登录失效"), "重新登录后自动恢复");
   if (kind === "missing") return todo(zh(deviceName(a.device), "上找不到", a.exec), "装回来后自动恢复");
@@ -92,19 +92,41 @@ function queueTodos(queue: QueueItem[], devices: DeviceInfo[], now: number): Tod
     });
 }
 
-// 命令位置（开头，或 `&&` `;` `|` `(` 换行之后，前面可以带路径）上的 cc-exec / botctl；只在文字里提到的不算。
-const AT_COMMAND = String.raw`(?:^|[;&|(\n])\s*(?:[^\s;&|()"']*/)?`;
-const RUN = new RegExp(AT_COMMAND + String.raw`cc-exec\s+run\s+([\w.-]+)\s+(ro|rw)\b`);
-const ASK = new RegExp(AT_COMMAND + String.raw`cc-exec\s+ask\s+(?:--(?:follow|timeout)\s+\S+\s+)*["']?([^\s"';&|]+)`);
-const CODEX_RO = new RegExp(AT_COMMAND + String.raw`botctl\s+codex-ro\b`);
+// 和服务器上把关的钩子（agent-config 的 dispatch-gate.py）同一套：等批准的派活就是它回了 ask 的那些。命令前面可以带路径、
+// 引号（`bash -c '…'`）、`timeout`、环境变量；heredoc 的正文是写进文件的文字，不算。
+const AT_COMMAND = String.raw`(?:^|[\s;&|(])["']?(?:[^\s;&|()"']*/)?`;
+const RUN = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+run\s+([\w./-]+)\s+(ro|rw)\b`);
+const ASK = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+ask\s+(?:--(?:follow|timeout)\s+\S+\s+)*["']?([^\s"';&|]+)`);
+const CODEX_RO = new RegExp(AT_COMMAND + String.raw`botctl["']?\s+codex-ro\b`);
+const HEREDOC = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/;
 
-/** Claude 要跑的这条命令是不是派活或讨论：是就说成一句（“要派 codex 改代码”“要问 grok、反重力”），不是返回 null。 */
+/** 去掉 heredoc 的正文（同钩子的 `command_lines`）。 */
+function withoutHeredocs(command: string): string {
+  const lines: string[] = [];
+  let end: string | null = null;
+  for (const line of command.split("\n")) {
+    if (end !== null) {
+      if (line.trim() === end) end = null;
+      continue;
+    }
+    lines.push(line);
+    end = HEREDOC.exec(line)?.[1] ?? null;
+  }
+  return lines.join("\n");
+}
+
+/** 讨论的对象：`<种类>` 或 `<设备>/<种类>`，可带 `:模型`、`@强度`（只写是谁）；`auto` 是能讨论的每种一台。 */
+const askTargets = (targets: string): string =>
+  targets === "auto" ? "几个智能体" : targets.split(",").filter(Boolean).map((t) => agentText(t.replace(/[:@].*$/, ""))).join("、");
+
+/** Claude 要跑的这条命令是不是派活或讨论：是就说成一句（“要派 codex 改代码”“要问 grok、antigravity”），不是返回 null。 */
 export function dispatchText(command: string): string | null {
-  const run = RUN.exec(command);
-  if (run) return zh("要派", run[1]!, run[2] === "rw" ? "改代码" : "只读调查");
-  const ask = ASK.exec(command);
-  if (ask) return zh("要问", ask[1]!.split(",").filter(Boolean).map(agentText).join("、"));
-  if (CODEX_RO.test(command)) return "要派 codex 只读调查";
+  const text = withoutHeredocs(command);
+  const run = RUN.exec(text);
+  if (run) return zh("要派", agentText(run[1]!), run[2] === "rw" ? "改代码" : "只读调查");
+  const ask = ASK.exec(text);
+  if (ask) return zh("要问", askTargets(ask[1]!));
+  if (CODEX_RO.test(text)) return "要派 codex 只读调查";
   return null;
 }
 
@@ -157,13 +179,14 @@ export function recordSentence(r: LogRecord, now: number = Date.now(), showAgent
   const review = r.review === "fail" ? "（审查没过）" : "";
   switch (r.status) {
     case "started":
-      return zh(who, `${DOING[kind]}：`, title);
+      // 开始了、3 小时没动静的（进程多半没了）不再说“在查”（同「协同」的参与者）。
+      return zh(who, isRunning(r, now) ? `${DOING[kind]}：` : "很久没动静：", title);
     case "done":
       return zh(who, `${DONE[kind]}：`, title) + review;
     case "failed":
       return zh(who, "没做成：", title) + review;
     case "queued":
-      return zh(who ? zh("排队等", who, "：") : "排队：", title) + (r.expires ? `（${whenText(r.expires, now)} 前不上线就作废）` : "");
+      return zh(who ? zh("排队等", who, "：") : "排队：", title) + (isTime(r.expires) ? `（${whenText(r.expires, now)} 前不上线就作废）` : "");
     case "expired":
       return zh(who, "没等到设备上线，作废：", title);
     case "cancelled":
@@ -227,7 +250,7 @@ export function quotaBrief(a: Pick<AgentInfo, "billing" | "observed">, now: numb
   if (!live.length) return muted("过了恢复时间，等下次读");
   const top = live.reduce((x, y) => (y.used > x.used ? y : x));
   const which = q.windows.length > 1 ? `（${top.name}）` : "";
-  const back = top.resets_at ? `，${whenText(top.resets_at, now)} 恢复` : "";
+  const back = isTime(top.resets_at) ? `，${whenText(top.resets_at, now)} 恢复` : "";
   if (top.used >= 100) return { text: `用完了${which}${back}`, tone: "bad" };
   return { text: `还剩 ${Math.max(0, Math.round(100 - top.used))}%${which}${back}`, tone: top.used >= QUOTA_LIMIT ? "wait" : "ok" };
 }
@@ -263,14 +286,15 @@ const count = (n: number | null) => (n === null ? "正在读取" : `${n} 条`);
  * 托管着的什么都不标，只有手动改过（锁定）的标“手动”；不能调强度的、看不到版本的不列。
  */
 export function detailRows(a: AgentInfo, counts: { records: number | null; changes: number | null }): DetailRow[] {
-  const rows: DetailRow[] = [{ key: "model", label: "默认模型", value: a.model || "设备上的默认", manual: a.locked.includes("model") }];
+  // 可用模型在“默认模型”的第二层里，锁定了也算这一行手动改过。
+  const rows: DetailRow[] = [{ key: "model", label: "默认模型", value: a.model || "设备上的默认", manual: a.locked.includes("model") || a.locked.includes("models") }];
   if (a.efforts.length || a.effort) rows.push({ key: "effort", label: "推理强度", value: a.effort || "默认", manual: false });
   const version = versionOf(a);
   if (version) {
     const pinned = a.locked.includes("version");
     rows.push({ key: "version", label: "版本", value: pinned ? `${version} · 固定` : autoUpgrades(a) ? `${version} · 自动升级` : version, manual: pinned });
   }
-  const first = a.notes.split("\n")[0]!.trim();
+  const first = a.notes.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
   const peek = [...first].length > NOTES_PEEK ? `${[...first].slice(0, NOTES_PEEK).join("")}…` : first;
   rows.push(
     { key: "notes", label: "给 Claude 的备注", value: peek || "没写", manual: false },

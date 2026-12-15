@@ -6,18 +6,21 @@ import {
   agentText, clockText, costText, dayGroups, durationText, expiryText, filterRecords, modeText, originText, recordFilters, reviewText, reviewTone,
   whenText, type LogRecord, type QueueItem, type RecordFilter,
 } from "./agents.ts";
-import { recordSentence } from "./agentsBrief.ts";
+import { isRunning, recordSentence } from "./agentsBrief.ts";
 import { FilterMenu, Section, StatusIcon } from "./AgentsParts.tsx";
 import { TalkBody } from "./AgentsTalk.tsx";
 import { Markdown } from "./Markdown.tsx";
 import type { Store } from "./store.ts";
 
 function RecordRow({ store, r, open, onToggle, showAgent, fullTime }: { store: Store; r: LogRecord; open: boolean; onToggle: () => void; showAgent: boolean; fullTime: boolean }) {
+  const now = Date.now();
+  // 开始了、3 小时没动静的不转圈（句子写“很久没动静”）。
+  const status = r.status === "started" && !isRunning(r, now) ? "stale" : r.status;
   return (
     <li className={`ag-rec${open ? " open" : ""}`}>
       <button type="button" className="ag-rec-head" aria-expanded={open} onClick={onToggle}>
-        <StatusIcon status={r.status} />
-        <span className="ag-rec-line">{recordSentence(r, Date.now(), showAgent)}</span>
+        <StatusIcon status={status} />
+        <span className="ag-rec-line">{recordSentence(r, now, showAgent)}</span>
         <time className="ag-rec-time" dateTime={r.at}>{fullTime ? whenText(r.at) : clockText(r.at) || whenText(r.at)}</time>
       </button>
       {open ? <RecordBody store={store} r={r} /> : null}

@@ -1611,7 +1611,6 @@ button.proc-row:hover { background: var(--hover); }
 .ag-pause .btn { flex: none; }
 .ag-quota { display: grid; grid-template-columns: auto minmax(80px, 1fr) 3.2em; gap: 10px 12px; }
 .ag-quota-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 2px; font-size: 12.5px; }
-.ag-quota-note { grid-column: 1 / -1; }
 .ag-quota-name { color: var(--text-2); white-space: nowrap; }
 .ag-quota-bar { position: relative; display: block; height: 6px; border-radius: 3px; background: var(--hover); }
 .ag-quota-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
@@ -1623,7 +1622,7 @@ button.proc-row:hover { background: var(--hover); }
 .ag-quota-row.wait .ag-quota-num { color: var(--warn); }
 .ag-quota-row.bad .ag-quota-num { color: var(--del); }
 .ag-quota-row.muted .ag-quota-num, .ag-quota-row.muted .ag-quota-name { color: var(--faint); }
-.ag-quota-note { margin: 0; color: var(--faint); font-size: 11.5px; line-height: 1.5; }
+.ag-quota-note { grid-column: 1 / -1; margin: 0; color: var(--faint); font-size: 11.5px; line-height: 1.5; }
 .ag-change-icon { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--muted); }
 .ag-change-icon.managed { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 .ag-talk-q pre { margin: 4px 0 0; padding: 8px 10px; border-radius: var(--r-md); background: var(--hover); color: var(--text-2); font: 12.5px/1.65 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -283,3 +283,27 @@ test("第二层：登记表还没读到时打开的（点通知、demo 参数）
   agents.openLayer("rules");
   assert.equal(agents.layer, "rules", "页面上显示的是总览，点 ⓘ 开的就是总览的第二层");
 });
+
+test("旧 hubd 时改配置、撤销：不发请求，就近说服务器版本较旧（撤销框、马上恢复不会悄悄没反应）", async () => {
+  const { hub, agents } = await setup();
+  agents.refresh();
+  hub.emit({ type: "error", session: null, message: "无法解析消息：unknown variant `agents`, expected one of `start`, `list`" });
+  const sent = hub.of("agents").length;
+  agents.undo("c1");
+  agents.set("settings.auto", true);
+  assert.equal(hub.of("agents").length, sent);
+  assert.deepEqual(agents.saveState("undo:c1"), { saving: false, error: "服务器版本较旧，升级 hubd 后可用" });
+  assert.equal(agents.saveState("settings.auto").error, "服务器版本较旧，升级 hubd 后可用");
+});
+
+test("同一条改动两处同时撤销（暂停横幅的马上恢复和撤销框）：前一次回来时还算在保存，最后一次的结果才算", async () => {
+  const { hub, agents } = await setup();
+  hub.emit(reply("list", list()));
+  agents.undo("c1");
+  agents.undo("c1");
+  hub.emit(reply("undo", list()));
+  assert.deepEqual(agents.saveState("undo:c1"), { saving: true, error: null }, "第二次还在排队");
+  hub.emit(reply("undo", null, "cc-agents: 这条已经撤销过了"));
+  assert.deepEqual(agents.saveState("undo:c1"), { saving: false, error: "cc-agents: 这条已经撤销过了" });
+});
+

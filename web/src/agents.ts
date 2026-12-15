@@ -742,6 +742,9 @@ export function costText(usd?: number): string {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
+/** 时间读得懂（读不懂的恢复、作废时间不写进句子）。 */
+export const isTime = (iso: string | null | undefined): iso is string => !!iso && !Number.isNaN(new Date(iso).getTime());
+
 /** 时间（本地时区）：今天、昨天、明天（恢复、作废时间）写“今天 时分”这样，其余写“月-日 时分”，跨年带年份；读不懂就原样返回。 */
 export function whenText(iso: string | undefined, now: number = Date.now()): string {
   if (!iso) return "";

@@ -5,7 +5,7 @@
  * 规矩在服务器上（agent-config 的 `cc_agents_managed.py`：`quota_verdict`、暂停的种类；`cc-agents` 的 `gate`、`undo`），
  * 这里照着写成给人看的话；真正放不放行、撤不撤得了仍由服务器定，写不准只会说错，不会多派。
  */
-import { agentText, agoText, defaultChoice, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
+import { agentText, agoText, defaultChoice, isTime, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
 
 /** 自动派最多用到任一额度窗口的这么多（用户 12-12 定）；额度超过这么久没更新就当读不到。 */
 export const QUOTA_LIMIT = 80;
@@ -49,7 +49,7 @@ export function quotaView(a: Pick<AgentInfo, "billing" | "observed">, now: numbe
       name: w.name,
       used: w.used,
       tone: stale || expired ? "muted" : barTone(w.used),
-      reset: expired ? "已过恢复时间" : w.resets_at ? `${whenText(w.resets_at, now)} 恢复` : "",
+      reset: expired ? "已过恢复时间" : isTime(w.resets_at) ? `${whenText(w.resets_at, now)} 恢复` : "",
       expired,
     } satisfies QuotaBar;
   });
@@ -72,7 +72,7 @@ const PAUSES: Record<string, { title: string; back?: string }> = {
 export function pauseView(pause: Pause | null, now: number = Date.now()): { title: string; back: string; canResume: boolean } | null {
   if (!pause) return null;
   const known = PAUSES[pause.kind];
-  const until = pause.until ? whenText(pause.until, now) : "";
+  const until = isTime(pause.until) ? whenText(pause.until, now) : "";
   let back = known?.back ?? (until ? `${until} 自动恢复` : "");
   if (pause.kind === "upgrade") back = until ? `升级完自动恢复（最迟${until}）` : "升级完自动恢复";
   return { title: known?.title ?? "暂停中", back, canResume: pause.kind === "failures" };

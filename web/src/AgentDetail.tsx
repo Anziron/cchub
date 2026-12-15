@@ -72,7 +72,7 @@ function Rows({ store, rows, agent }: { store: Store; rows: DetailRow[]; agent: 
   return (
     <div className="ag-card ag-items">
       {rows.map((r) => (
-        <ItemRow key={r.key} label={r.label} value={r.value} manual={r.manual} muted={r.key === "notes" && !agent.notes} onOpen={() => store.agents.openLayer(r.key)} />
+        <ItemRow key={r.key} label={r.label} value={r.value} manual={r.manual} muted={r.key === "notes" && !agent.notes.trim()} onOpen={() => store.agents.openLayer(r.key)} />
       ))}
     </div>
   );

@@ -4,7 +4,7 @@ import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type DeviceInfo } from "../src/agents.ts";
-import { busyLines, detailRows, overviewHead, quotaBrief, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
+import { busyLines, detailRows, dispatchText, overviewHead, quotaBrief, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
 import type { Ask } from "../src/model.ts";
 
 // 时间按本地时间造（同 managed.test.ts），测试不受时区影响。
@@ -79,7 +79,7 @@ test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活�
     session("s5", "进程不在了", [ask("cc-exec run codex ro t.md")], { running: false }),
     session("s6", "关掉的", [ask("cc-exec run codex ro t.md")], { archived: true }),
     session("s7", "卡片过期", [ask("cc-exec run codex ro t.md", { expired: true })]),
-    session("s8", "只是提到", [ask("echo 'cc-exec run codex ro' > notes.md")]),
+    session("s8", "只是写在任务单里", [ask("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF")]),
   ];
   const todos = todoItems(input({ sessions }), NOW);
   assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action]), [
@@ -212,5 +212,32 @@ test("派活记录一行一句：谁、做到哪（在查 / 查完 / 改完 / �
   ]);
   assert.equal(recordSentence(recs[1]!, NOW, false), "查完：登录失败的根因", "智能体自己的记录里不写是谁");
   assert.equal(recordSentence(recs[5]!, NOW, false), "排队：统计覆盖率（明天 15:00 前不上线就作废）");
+});
+
+test("认出派活和讨论的命令（和服务器上把关的钩子 dispatch-gate 同一套）：前面带 timeout、环境变量、bash -c 的也认；heredoc 正文不算；讨论对象去掉模型和强度，auto 写“几个智能体”", () => {
+  assert.equal(dispatchText("timeout 600 cc-exec run codex ro t.md"), "要派 codex 只读调查");
+  assert.equal(dispatchText("FOO=1 cc-exec run codex rw t.md -m gpt-6.1-sol"), "要派 codex 改代码");
+  assert.equal(dispatchText("bash -c 'cc-exec run cursor ro t.md'"), "要派 cursor 只读调查");
+  assert.equal(dispatchText("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
+  assert.equal(dispatchText("cat > q.md <<EOF\n问题\nEOF\ncc-exec ask auto q.md"), "要问几个智能体");
+  assert.equal(dispatchText("cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md"), "要问 codex、laptop 的 grok");
+  assert.equal(dispatchText("cc-exec ask --follow t-20261214-101500-9f3c2a auto q2.md"), "要问几个智能体");
+  assert.equal(dispatchText("cc-exec list"), null);
+});
+
+test("读不懂的恢复、作废时间不写进句子；开始了 3 小时没动静的写“很久没动静”", () => {
+  assert.deepEqual(quotaOf({ observed: seenQuota([win("每周", 30, "乱写的")]) }), { text: "还剩 70%", tone: "ok" });
+  const recs = parseLog(JSON.stringify({ version: 1, records: [
+    { id: "q", agent: "desktop/codex", at: ago(70), status: "queued", task: "统计覆盖率", expires: "乱写的" },
+    { id: "s", agent: "laptop/codex", at: ago(300), updated: ago(200), status: "started", mode: "ro", task: "很久之前开始的" },
+  ] })).value!;
+  assert.equal(recordSentence(recs[0]!, NOW), "排队等 desktop 的 codex：统计覆盖率");
+  assert.equal(recordSentence(recs[1]!, NOW), "laptop 的 codex 很久没动静：很久之前开始的");
+});
+
+test("详情的设置行：备注取第一行有字的；可用模型锁定了也算默认模型那一行手动改过", () => {
+  const rows = detailRows(agents({ notes: "\n\n  只读调查可以\n第二段", locked: ["models"] })[0]!, { records: 0, changes: 0 });
+  assert.equal(rows.find((r) => r.key === "notes")!.value, "只读调查可以");
+  assert.equal(rows.find((r) => r.key === "model")!.manual, true);
 });
 

@@ -7,7 +7,7 @@ import {
   agentFlags, agentText, DAILY_CAP_MAX, defaultsText, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
   type AgentInfo, type QueueItem,
 } from "./agents.ts";
-import { busyLines, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
+import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
 import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
 import { LogView, QueueLines } from "./AgentsLog.tsx";
 import { ChangesView } from "./AgentsManaged.tsx";
@@ -52,7 +52,7 @@ export function AgentsSide({ store }: { store: Store }) {
   const groups = groupByDevice(data?.agents ?? []);
   const colors = useColors(store, groups.map((g) => g.device));
   const queued = a.queue.data?.length ?? 0;
-  const running = (a.log.data ?? []).filter((r) => r.status === "started").length;
+  const running = (a.log.data ?? []).filter((r) => isRunning(r, Date.now())).length;
   return (
     <>
       <div className="side-head bot-side-head"><span>设备</span></div>

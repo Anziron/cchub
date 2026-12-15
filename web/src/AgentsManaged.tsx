@@ -2,7 +2,7 @@
 // 第二层里“托管着 / 你改过”的一句话（交回托管）。
 // 显示规则在 managed.ts；改登记表都经 store.agents（undo / unlock，服务器校验），保存状态就近显示（SaveNote）。
 import { useEffect, useState } from "react";
-import { agoText, clockText, dayGroups, whenText, type AgentInfo, type Change } from "./agents.ts";
+import { agoText, clockText, dayGroups, isTime, whenText, type AgentInfo, type Change } from "./agents.ts";
 import { FilterMenu, SaveNote, Section } from "./AgentsParts.tsx";
 import { Dropdown, MenuItem } from "./Common.tsx";
 import { Modal } from "./Dialogs.tsx";
@@ -48,7 +48,7 @@ export function PauseBanner({ store, agent }: { store: Store; agent: AgentInfo }
       <div className="ag-pause-text">
         <b>{view.title}</b>
         <span>{agent.pause.reason}</span>
-        {view.back || agent.pause.at ? <small>{[agent.pause.at ? `${whenText(agent.pause.at)} 停的` : "", view.back].filter(Boolean).join("，")}</small> : null}
+        {view.back || isTime(agent.pause.at) ? <small>{[isTime(agent.pause.at) ? `${whenText(agent.pause.at)} 停的` : "", view.back].filter(Boolean).join("，")}</small> : null}
         {key ? <SaveNote store={store} path={key} /> : null}
       </div>
       {change ? <button type="button" className="btn ghost small" disabled={store.agents.saveState(key).saving} onClick={() => store.agents.undo(change)}>马上恢复</button> : null}
@@ -157,16 +157,17 @@ export function ChangeList({ store, changes, showAgent = true }: { store: Store;
   const all = store.agents.changes.data ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const [undoing, setUndoing] = useState<Change | null>(null);
-  const keyOf = (c: Change, i: number) => c.id || `${c.at}-${i}`;
+  // 早期的改动没有编号：用时间、项、谁改的当键，刷新后前面多了几条，展开的那条也不会错位。
+  const keyOf = (c: Change) => c.id || `${c.at}|${c.path}|${c.by}`;
   return (
     <div className="ag-days">
       {dayGroups(changes).map((g) => (
         <div key={g.label} className="ag-day">
           <div className="ag-day-label">{g.label}</div>
           <ul className="ag-recs">
-            {g.records.map((c, i) => (
-              <ChangeRow key={keyOf(c, i)} store={store} c={c} changes={all} showAgent={showAgent} fullTime={g.label === "时间不明"}
-                open={open === keyOf(c, i)} onToggle={() => setOpen(open === keyOf(c, i) ? null : keyOf(c, i))} onUndo={setUndoing} />
+            {g.records.map((c) => (
+              <ChangeRow key={keyOf(c)} store={store} c={c} changes={all} showAgent={showAgent} fullTime={g.label === "时间不明"}
+                open={open === keyOf(c)} onToggle={() => setOpen(open === keyOf(c) ? null : keyOf(c))} onUndo={setUndoing} />
             ))}
           </ul>
         </div>
