@@ -1,10 +1,9 @@
-// 输入框「协同」：按钮显示这个对话里参与过的智能体，面板列参与者、设限制（自动 / 只用某一个 / 不找，存在服务器上，见 collab.ts 开头）。
+// 输入框「协同」：按钮只写当前选的（自动 / 某一个 / 不找），点开是选单，“自动”那行照实写它会怎么做（存在服务器上，见 collab.ts 开头）。
 import { fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { collabButton, collabIcon, collabLabel, execTick, kindRows, personStatus } from "../src/collab.ts";
-import type { AgentInfo, Collab, Participant } from "../src/agents.ts";
-import type { Item, Task, Thread } from "../src/model.ts";
+import { autoHint, collabButton, collabLabel, kindRows } from "../src/collab.ts";
+import type { AgentInfo, AgentList, Collab, Participant } from "../src/agents.ts";
 import { NEW_DRAFT } from "../src/nav.ts";
 import { Store } from "../src/store.ts";
 
@@ -35,22 +34,34 @@ const person = (agentKey: string, extra: Partial<Participant> = {}): Participant
 const AUTO: Collab = { mode: "auto" };
 const only = (agentRef: string, model = "", effort = ""): Collab => ({ mode: "only", agent: agentRef, model, effort });
 
-test("按钮上的字：没人参与是 null（灰色“协同”）；1 个写名字，2 个用 · 连起来，3 个以上写第一个 +N；按种类去重；有在跑的带圆点", () => {
-  assert.equal(collabButton([]), null);
-  assert.deepEqual(collabButton([person("laptop/codex")]), { text: "codex", running: false });
-  assert.deepEqual(collabButton([person("laptop/codex", { running: true }), person("laptop/cursor")]), { text: "codex · cursor", running: true });
-  assert.deepEqual(collabButton([person("laptop/codex"), person("laptop/grok"), person("server/antigravity")]), { text: "codex +2", running: false });
-  assert.deepEqual(collabButton([person("laptop/codex"), person("desktop/codex"), person("laptop/grok")]), { text: "codex · grok", running: false }, "两台的 codex 算一个");
+test("按钮只写当前选的：自动是两个人的图标加“自动”；只用某一个是它的标志和名字（写了设备的也只写种类）；不找是禁止图标加“不找”", () => {
+  assert.deepEqual(collabButton(AUTO), { text: "自动", icon: "agents", logo: null });
+  assert.deepEqual(collabButton(only("codex")), { text: "codex", icon: null, logo: "codex" });
+  assert.deepEqual(collabButton(only("laptop/grok", "grok-4", "high")), { text: "grok", icon: null, logo: "grok" });
+  assert.deepEqual(collabButton({ mode: "none" }), { text: "不找", icon: "ban", logo: null });
 });
 
-test("图标和悬停说明跟着限制：自动、只用某一个（旧 exe 存的模型、强度也写上）、不找；带上参与过谁", () => {
-  assert.deepEqual([collabIcon(AUTO), collabIcon(only("codex")), collabIcon({ mode: "none" })], ["agents", "pin", "ban"]);
-  assert.equal(collabLabel(AUTO, []), "协同：自动，Claude 自己挑；还没有智能体参与");
-  assert.equal(collabLabel(only("codex", "gpt-6.1-sol", "high"), [person("laptop/codex")]), "协同：只用 codex（gpt-6.1-sol · high）；参与过：codex");
-  assert.equal(collabLabel({ mode: "none" }, [person("laptop/codex"), person("server/antigravity")]), "协同：这个对话不找别的智能体；参与过：codex、antigravity");
+test("悬停说明只说限制，不再列参与过谁；只用某一个时带上旧 exe 存的模型、强度", () => {
+  assert.equal(collabLabel(AUTO), "协同：自动");
+  assert.equal(collabLabel(only("codex", "gpt-6.1-sol", "high")), "协同：只用 codex（gpt-6.1-sol · high）");
+  assert.equal(collabLabel(only("laptop/codex")), "协同：只用 laptop/codex");
+  assert.equal(collabLabel({ mode: "none" }), "协同：这个对话不找别的智能体");
 });
 
-test("“只用…”按种类列（codex、grok、antigravity 在前，别的种类按名字排在后面），每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
+const list = (auto: boolean, agents: AgentInfo[]): Pick<AgentList, "settings" | "agents"> => ({ settings: { auto, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" }, agents });
+
+test("“自动”那行照实写：总开关关着是“点名才找”（界面带“去打开”）；开着写会派给谁、问谁（只算能用的，两台同种算一个）；都用不了、登记表没读到各有一句", () => {
+  const all = [agent("laptop/codex"), agent("desktop/codex"), agent("laptop/grok", { enabled: false }), agent("server/antigravity")];
+  assert.deepEqual(autoHint(list(false, all)), { text: "自动指派关着：你在消息里点名才找", off: true });
+  assert.deepEqual(autoHint(list(true, all)), { text: "Claude 自己挑：派活给 codex，讨论问 codex、antigravity", off: false });
+  assert.deepEqual(autoHint(list(true, [agent("server/antigravity"), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
+    { text: "Claude 自己挑：讨论问 antigravity", off: false }, "暂停中的 codex 不算，没有能派活的就只写讨论");
+  assert.deepEqual(autoHint(list(true, [agent("laptop/codex", { talk: false })])), { text: "Claude 自己挑：派活给 codex", off: false }, "不接讨论的只写派活");
+  assert.deepEqual(autoHint(list(true, [agent("laptop/grok", { login: "未登录" })])), { text: "自动指派开着，但现在没有能用的智能体", off: false });
+  assert.deepEqual(autoHint(undefined), { text: "Claude 按「设备」页的规矩挑", off: false }, "登记表还没读到");
+});
+
+test("选单里各家按种类一行（codex、grok、antigravity 在前，别的种类按名字排在后面），每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
   const agents = [
     agent("laptop/qwen"), agent("laptop/codex", withQuota([25.4, 10])), agent("desktop/codex", { online: false }),
     agent("laptop/grok", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } }),
@@ -69,29 +80,6 @@ test("“只用…”按种类列（codex、grok、antigravity 在前，别的�
   assert.deepEqual(kindRows(agents, only("laptop/codex")).filter((r) => r.checked).map((r) => r.kind), ["codex"], "写了设备的也认种类");
   const gone = kindRows([agent("laptop/codex")], only("grok"));
   assert.deepEqual(gone.at(-1), { kind: "grok", reason: "登记表里没有了", disabled: false, checked: true }, "只用的那种不在登记表了也列出来，好改掉");
-});
-
-test("参与者的状态：在跑的是进行中；开始了 3 小时还没结束的不算在跑；其余照派活记录", () => {
-  assert.deepEqual(personStatus(person("laptop/codex", { status: "started", running: true })), { text: "进行中", tone: "busy", icon: "started" });
-  assert.deepEqual(personStatus(person("laptop/codex", { status: "started", running: false })), { text: "很久没动静", tone: "muted", icon: "unknown" });
-  assert.deepEqual(personStatus(person("laptop/codex", { status: "done" })), { text: "完成", tone: "ok", icon: "done" });
-  assert.deepEqual(personStatus(person("laptop/codex", { status: "failed" })), { text: "失败", tone: "bad", icon: "failed" });
-  assert.deepEqual(personStatus(person("laptop/codex", { status: "queued" })), { text: "排队中", tone: "wait", icon: "queued" });
-});
-
-const tool = (id: string, command: string, result?: string): Item => ({ kind: "tool", id, name: "Bash", input: { command }, result, children: 0 }) as Item;
-const task = (toolUseId: string, status: Task["status"]): Task => ({ id: `task-${toolUseId}`, backgrounded: true, status, toolUseId });
-const thread = (items: Item[], tasks: Task[] = [], turns = 0) => ({ items, tasks: new Map(tasks.map((t) => [t.id, t])), stats: { turns, durationMs: 0, outputTokens: 0 } }) as Pick<Thread, "items" | "tasks" | "stats">;
-
-test("什么时候重读参与者：Claude 跑 cc-exec 开始、出结果、转后台的跑完、一轮结束都会变；别的命令不变", () => {
-  const started = execTick(thread([tool("t1", "cd /mnt/laptop/d/app && cc-exec run laptop task.md")]));
-  const done = execTick(thread([tool("t1", "cd /mnt/laptop/d/app && cc-exec run laptop task.md", "已派出")]));
-  assert.notEqual(started, done);
-  assert.equal(execTick(thread([tool("t1", "cc-exec ask auto q.md", "ok"), tool("t2", "ls -la", "x")])), execTick(thread([tool("t1", "cc-exec ask auto q.md", "ok")])), "别的命令不算");
-  const running = execTick(thread([tool("t1", "cc-exec run laptop t.md", "后台")], [task("t1", "running")]));
-  assert.notEqual(running, execTick(thread([tool("t1", "cc-exec run laptop t.md", "后台")], [task("t1", "completed")])));
-  assert.notEqual(execTick(thread([], [], 1)), execTick(thread([], [], 2)), "一轮结束（子代理里派的也在这时看到）");
-  assert.equal(execTick(thread([tool("t3", "echo cc-executor")])), execTick(thread([])), "只认 cc-exec 这个命令");
 });
 
 async function connected() {
@@ -152,16 +140,15 @@ test("断线时开新会话：草稿里选的限制留着，没发出去也不�
   assert.deepEqual(store.collab(NEW_DRAFT), { mode: "none" }, "重连后再开，限制还在");
 });
 
-test("开着的对话：一个请求读参与者和限制；在读时又要读的，回来后再读一次；草稿不读", async () => {
+test("开着的对话：一个请求读限制（participants，回复里带参与者，界面不再用）；在读时又要读的，回来后再读一次；草稿不读", async () => {
   const { hub, store, session } = await connected();
-  assert.deepEqual([store.collab(session.id), store.participants(session.id)], [AUTO, []]);
+  assert.deepEqual(store.collab(session.id), AUTO);
   store.refreshCollab(session.id);
   store.refreshCollab(session.id);
   assert.deepEqual(asks(hub, "participants"), [{ session: "s1" }]);
   const p = person("laptop/codex", { running: true });
   hub.emit({ type: "agents", op: "participants", json: JSON.stringify({ version: 1, session: "s1", collab: { mode: "none" }, participants: [p] }), error: null });
   assert.deepEqual(store.collab(session.id), { mode: "none" });
-  assert.deepEqual(store.participants(session.id), [p]);
   assert.equal(asks(hub, "participants").length, 2, "在读时又要读：回来后再读一次，拿到最新的");
   store.refreshCollab(NEW_DRAFT);
   store.refreshCollab(`side:${session.id}`);

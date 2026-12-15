@@ -13,7 +13,7 @@ import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import { COLLAB_AUTO, type Collab, type Participant } from "./agents.ts";
+import { COLLAB_AUTO, type Collab } from "./agents.ts";
 import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { BotStore } from "./botStore.ts";
 import { AgentsStore } from "./agentsStore.ts";
@@ -1015,11 +1015,6 @@ export class Store {
     return isDraftKey(key) ? this.collabDrafts.get(key) ?? COLLAB_AUTO : this.agents.sessionState(key).collab;
   }
 
-  /** 这个对话里参与过的智能体；草稿还没有。 */
-  participants(key: string): Participant[] {
-    return isDraftKey(key) ? [] : this.agents.sessionState(key).participants;
-  }
-
   setCollab(key: string, collab: Collab): void {
     if (!isDraftKey(key)) {
       this.agents.setSession(key, collab);
@@ -1030,7 +1025,7 @@ export class Store {
     this.changed();
   }
 
-  /** 读这个对话的参与者和限制（打开对话、Claude 跑了 `cc-exec`、一轮结束时由按钮调用，见 `collab.ts` 的 `execTick`）。草稿不读。 */
+  /** 读这个对话的「协同」限制（打开对话、连上服务器、点开选单时由「协同」调用）。草稿不读。 */
   refreshCollab(key: string): void {
     if (!isDraftKey(key)) this.agents.loadSession(key);
   }

@@ -367,7 +367,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
             }}
           />
           <div className="tools">
-            <CollabMenu key={draftKey} store={store} draftKey={draftKey} thread={newSide ? undefined : session.thread} />
+            <CollabMenu key={draftKey} store={store} draftKey={draftKey} />
             <span className="grow" />
             <ModelMenu
               models={store.models}

@@ -4,8 +4,9 @@
 // `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置、撤销总是失败；`?scene=agents-broken` 登记表读不出（带提示）；
 // `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
 // `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
-// `?scene=agents-ok` 没有排队的活，总览“都正常”。`&layer=<项>` 打开第二层（智能体的 model|effort|version|notes|log|changes，总览的 rules）。
-// 输入框「协同」：`?people=1|2|3` 这个对话里有几个参与者（3 个时 codex 在跑），`?collab=only|none|legacy` 限制（legacy 是旧 exe 存的带模型、强度）。
+// `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model|effort|version|notes|log|changes，总览的 rules）。
+// 输入框「协同」：`?collab=only|none|legacy` 限制（legacy 是旧 exe 存的带模型、强度），`?autoassign=on` 总开关开着；
+// `?people=1|2|3` 是参与者回复里带几个（3 个时 codex 在跑；选单不再显示）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
 import type { UiEvent } from "./generated/UiEvent.ts";
 
@@ -162,13 +163,15 @@ const changes: Obj[] = [
   { at: iso(3000), path: "settings.daily_cap", old: 30, new: 20, by: "ui" },
 ];
 
-const settings: Obj = { auto: false, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" };
-const choices = new Map<string, Obj | null>();
 const params = () => new URLSearchParams(location.search);
+// `?autoassign=on`：总开关开着（「协同」选单里“自动”的说明跟着变）。
+const settings: Obj = { auto: params().get("autoassign") === "on", daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" };
+const choices = new Map<string, Obj | null>();
 
-/** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%）。 */
+/** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%、codex 和 grok 都停用）。 */
 function sceneAgents(scene: string | null): Obj[] {
   if (scene === "agents-empty") return [];
+  if (scene === "agents-off") return agents.map((a) => (a.exec === "codex" || a.exec === "grok" ? { ...a, enabled: false } : a));
   return agents.map((a) => {
     if (a.key !== "laptop/codex") return a;
     const o = a.observed as Obj;

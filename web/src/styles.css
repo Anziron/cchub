@@ -1285,28 +1285,31 @@ button.proc-row:hover { background: var(--hover); }
 .cache-panel .actions .push { margin-left: auto; }
 .btn.solid.danger { background: var(--del); color: var(--on-solid); }
 
-/* 「协同」（托管轮 3，用户 12-12 晚定）：输入框左下角的按钮显示这个对话里参与过的智能体（没人参与是灰色“协同”），
-   图标跟着限制（自动两个人、只用某一个图钉、不找禁止），有在跑的带一个呼吸的圆点；面板上面是参与者，下面三选一，
-   “只用…”点进去按种类选。窄屏的面板贴满视口宽度。 */
+/* 「协同」（用户 12-15 晚按参考第 1 组定）：输入框左下角的按钮只写当前选的（自动两个人的图标、只用某一个是它的产品标志、
+   不找是禁止图标）；点开是选单：“自动”两行（名字 + 照实的说明，总开关关着时右上角“去打开”），各家一行（用不了的变灰、
+   右边写原因），“不找”，去设备页。谁参与了写在对话里（`.collab-step`）。窄屏的选单贴满视口宽度。 */
 .collab-trigger { min-width: 0; max-width: 48%; }
 .collab-trigger .dd-btn { display: flex; align-items: center; gap: 5px; max-width: 100%; height: 26px; padding: 0 8px; border-radius: var(--r-sm); color: var(--muted); font-size: 12px; white-space: nowrap; }
 .collab-trigger .dd-btn:hover, .collab-trigger.open .dd-btn { background: var(--hover); color: var(--text); }
 .collab-trigger .dd-btn svg { flex: none; }
-.collab-trigger.on .dd-btn { color: var(--accent); }
-.collab-trigger.on .dd-btn:hover, .collab-trigger.on.open .dd-btn { background: var(--accent-soft); color: var(--accent); }
-.collab-trigger.mode-only .dd-btn svg { color: var(--accent); }
+.collab-trigger.mode-only .dd-btn { color: var(--text-2); }
 .collab-trigger.mode-none .dd-btn svg { color: var(--warn); }
-.collab-trigger b { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
-.collab-live { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: breathe 1.6s ease-in-out infinite; }
-.collab-panel { width: 320px; padding: 6px; }
-.collab-head { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 6px; }
-.collab-head b { font-size: 13px; font-weight: 600; }
-.collab-head small { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
-.collab-panel .menu-title { padding-top: 8px; }
+.collab-trigger-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.collab-panel { width: 340px; padding: 6px; }
+.collab-panel .menu-title { padding-top: 6px; padding-bottom: 4px; }
 .collab-choice .radio { position: relative; flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .collab-choice.on .radio { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .collab-choice.on .radio::after { content: ""; position: absolute; inset: 3.5px; border-radius: 50%; background: var(--accent); }
-.collab-choice .mi-hint { display: inline-flex; align-items: center; gap: 5px; }
+.collab-choice-icon { display: inline-flex; flex: none; justify-content: center; width: 16px; color: var(--muted); }
+.collab-choice-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.collab-choice-desc { color: var(--muted); font-size: 11.5px; line-height: 1.5; white-space: normal; }
+/* 两行的（“自动”）：圆圈和图标对齐第一行 */
+.collab-choice.two-line { align-items: flex-start; padding-top: 6px; padding-bottom: 7px; }
+.collab-choice.two-line .radio { margin-top: 2px; }
+.collab-choice.two-line .collab-choice-icon { margin-top: 1px; }
+.collab-auto { position: relative; }
+.collab-auto .collab-choice.two-line .mi-label { padding-right: 52px; }
+.collab-open { position: absolute; top: 5px; right: 10px; font-size: 12px; }
 .collab-chev { flex: none; margin-left: auto; color: var(--faint); }
 .collab-manage .mi-icon { color: var(--muted); }
 .collab-note { display: flex; align-items: baseline; gap: 8px; margin: 2px 10px 6px; color: var(--muted); font-size: 12px; line-height: 1.6; }
@@ -1314,26 +1317,6 @@ button.proc-row:hover { background: var(--hover); }
 .collab-note .link-btn { flex: none; margin-left: auto; font-size: 12px; }
 .collab-foot { margin: 6px 10px 4px; }
 .collab-foot svg { color: var(--faint); }
-.collab-empty { margin: 2px 10px 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.collab-people { margin: 0 0 2px; padding: 0; list-style: none; }
-/* 参与者一行只有名字和状态（用户 12-15 定），点开看在哪台、什么活、任务和“去设备页” */
-.collab-person { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: var(--r-md); text-align: left; }
-.collab-person:hover { background: var(--hover); }
-.collab-person .ag-status { margin-top: 0; }
-.collab-person b { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
-.collab-person-status { flex: none; font-size: 12px; }
-.collab-person .collab-chev { margin-left: 0; transition: transform .15s var(--ease); }
-.collab-person[aria-expanded="true"] .collab-chev { transform: rotate(180deg); }
-.collab-person-more { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 8px 36px; color: var(--muted); font-size: 12px; line-height: 1.55; }
-.collab-person-task { color: var(--text-2); overflow-wrap: anywhere; }
-.collab-person-more .link-btn { align-self: flex-start; margin-top: 2px; font-size: 12px; }
-.collab-more { padding: 4px 10px 6px 36px; color: var(--faint); font-size: 11.5px; }
-.collab-panel .tone-ok { color: var(--ok); }
-.collab-panel .tone-bad { color: var(--del); }
-.collab-panel .tone-wait { color: var(--warn); }
-.collab-panel .tone-busy { color: var(--accent); }
-.collab-panel .tone-muted { color: var(--faint); }
-@media (prefers-reduced-motion: reduce) { .collab-live { animation: none; } }
 @media (max-width: 640px) {
   .collab-panel { left: 12px !important; right: 12px !important; width: auto; max-width: none; }
 }
