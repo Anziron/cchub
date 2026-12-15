@@ -1,8 +1,8 @@
-// 输入框「协同」：按钮只写当前选的（自动 / 某一个 / 不找），点开是选单，“自动”那行照实写它会怎么做（存在服务器上，见 collab.ts 开头）。
+// 输入框「协同」：开关 → 自动 / 手动 → 手动选哪家、再可选模型（用户 12-15 晚定，存在服务器上，见 collab.ts 开头）。
 import { fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { autoHint, collabButton, collabLabel, kindRows } from "../src/collab.ts";
+import { autoHint, collabButton, collabLabel, defaultCollab, kindRows, modelChoices } from "../src/collab.ts";
 import type { AgentInfo, AgentList, Collab, Participant } from "../src/agents.ts";
 import { NEW_DRAFT } from "../src/nav.ts";
 import { Store } from "../src/store.ts";
@@ -34,31 +34,52 @@ const person = (agentKey: string, extra: Partial<Participant> = {}): Participant
 const AUTO: Collab = { mode: "auto" };
 const only = (agentRef: string, model = "", effort = ""): Collab => ({ mode: "only", agent: agentRef, model, effort });
 
-test("按钮只写当前选的：自动是两个人的图标加“自动”；只用某一个是它的标志和名字（写了设备的也只写种类）；不找是禁止图标加“不找”", () => {
+const models = (...ids: [string, string][]) => ids.map(([id, name]) => ({ id, name, desc: `${name} 的说明`, notes: "", efforts: [], relay: null }));
+const list = (auto: boolean, agents: AgentInfo[]): Pick<AgentList, "settings" | "agents"> => ({ settings: { auto, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" }, agents });
+const codexes = [
+  agent("laptop/codex", { model: "gpt-6.3-astra", models: models(["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-sol", "GPT-6.2-Sol"]) }),
+  agent("desktop/codex", { model: "gpt-6.2-sol", models: models(["gpt-6.2-sol", "GPT-6.2-Sol"], ["gpt-6-luna", "GPT-6-Luna"]) }),
+];
+
+test("按钮：开着自动是两个人的图标加“自动”；手动是那家的标志和显示名（codex 叫 ChatGPT），选了模型带上模型名（登记表里有显示名就用它）；关着是禁止图标加“已关”", () => {
   assert.deepEqual(collabButton(AUTO), { text: "自动", icon: "agents", logo: null });
   assert.deepEqual(collabButton(only("codex")), { text: "ChatGPT", icon: null, logo: "codex" });
-  assert.deepEqual(collabButton(only("laptop/grok", "grok-4", "high")), { text: "Grok", icon: null, logo: "grok" });
-  assert.deepEqual(collabButton({ mode: "none" }), { text: "不找", icon: "ban", logo: null });
+  assert.deepEqual(collabButton(only("laptop/codex", "gpt-6.2-sol"), codexes), { text: "ChatGPT · GPT-6.2-Sol", icon: null, logo: "codex" });
+  assert.deepEqual(collabButton(only("codex", "gpt-7-new")), { text: "ChatGPT · gpt-7-new", icon: null, logo: "codex" }, "登记表没读到或没有这个模型：写模型 ID");
+  assert.deepEqual(collabButton({ mode: "none" }), { text: "已关", icon: "ban", logo: null });
 });
 
-test("悬停说明只说限制，不再列参与过谁；只用某一个时带上旧 exe 存的模型、强度", () => {
-  assert.equal(collabLabel(AUTO), "协同：自动");
-  assert.equal(collabLabel(only("codex", "gpt-6.1-sol", "high")), "协同：只用 ChatGPT（gpt-6.1-sol · high）");
-  assert.equal(collabLabel(only("laptop/codex")), "协同：只用 laptop 的 ChatGPT");
-  assert.equal(collabLabel({ mode: "none" }), "协同：这个对话不找别的智能体");
+test("悬停说明：开着自动、手动（带模型和旧 exe 存的强度）、关着", () => {
+  assert.equal(collabLabel(AUTO), "协同：开着，自动");
+  assert.equal(collabLabel(only("codex", "gpt-6.1-sol", "high")), "协同：手动，只用 ChatGPT（gpt-6.1-sol · high）");
+  assert.equal(collabLabel(only("laptop/codex")), "协同：手动，只用 laptop 的 ChatGPT");
+  assert.equal(collabLabel({ mode: "none" }), "协同：关着");
 });
 
-const list = (auto: boolean, agents: AgentInfo[]): Pick<AgentList, "settings" | "agents"> => ({ settings: { auto, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" }, agents });
-
-test("“自动”那行照实写：总开关关着是“点名才找”（界面带“去打开”）；开着写会派给谁、问谁（只算能用的，两台同种算一个）；都用不了、登记表没读到各有一句", () => {
+test("“自动”下面那行写 Claude 会派给谁、问谁（只算能用的，两台同种算一个）；都用不了、登记表没读到各有一句；和“新对话默认”无关", () => {
   const all = [agent("laptop/codex"), agent("desktop/codex"), agent("laptop/grok", { enabled: false }), agent("server/antigravity")];
-  assert.deepEqual(autoHint(list(false, all)), { text: "自动指派关着：你在消息里点名才找", off: true });
-  assert.deepEqual(autoHint(list(true, all)), { text: "Claude 自己挑：派活给 ChatGPT，讨论问 ChatGPT、Antigravity", off: false });
-  assert.deepEqual(autoHint(list(true, [agent("server/antigravity"), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
-    { text: "Claude 自己挑：讨论问 Antigravity", off: false }, "暂停中的 ChatGPT 不算，没有能派活的就只写讨论");
-  assert.deepEqual(autoHint(list(true, [agent("laptop/codex", { talk: false })])), { text: "Claude 自己挑：派活给 ChatGPT", off: false }, "不接讨论的只写派活");
-  assert.deepEqual(autoHint(list(true, [agent("laptop/grok", { login: "未登录" })])), { text: "自动指派开着，但现在没有能用的智能体", off: false });
-  assert.deepEqual(autoHint(undefined), { text: "Claude 按「设备」页的规矩挑", off: false }, "登记表还没读到");
+  assert.equal(autoHint(list(false, all)), "Claude 自己挑：派活给 ChatGPT，讨论问 ChatGPT、Antigravity", "这个对话开着就照开着说，默认关也一样");
+  assert.equal(autoHint(list(true, [agent("server/antigravity"), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
+    "Claude 自己挑：讨论问 Antigravity", "暂停中的 ChatGPT 不算，没有能派活的就只写讨论");
+  assert.equal(autoHint(list(true, [agent("laptop/codex", { talk: false })])), "Claude 自己挑：派活给 ChatGPT", "不接讨论的只写派活");
+  assert.equal(autoHint(list(true, [agent("laptop/grok", { login: "未登录" })])), "现在没有能用的智能体，Claude 自己做");
+  assert.equal(autoHint(undefined), "Claude 自己挑派活、找谁讨论", "登记表还没读到");
+});
+
+test("没设过的对话（新会话页、侧边对话的草稿）跟“新对话默认”：开是自动，关是关着；登记表没读到按开（服务器的默认）", () => {
+  assert.deepEqual(defaultCollab(list(true, [])), AUTO);
+  assert.deepEqual(defaultCollab(list(false, [])), { mode: "none" });
+  assert.deepEqual(defaultCollab(undefined), AUTO);
+});
+
+test("手动选了一家后能选的模型：这种各台的模型合在一起（同 ID 算一个），默认写托管给能用的那台定的；选中的打勾", () => {
+  const got = modelChoices(codexes, only("codex", "gpt-6-luna"));
+  assert.deepEqual(got.rows.map((r) => [r.id, r.name, r.checked]), [["gpt-6.3-astra", "GPT-6.3-Astra", false], ["gpt-6.2-sol", "GPT-6.2-Sol", false], ["gpt-6-luna", "GPT-6-Luna", true]]);
+  assert.equal(got.fallback, "GPT-6.3-Astra", "托管的默认：能用的第一台的默认模型");
+  assert.equal(modelChoices([{ ...codexes[0]!, enabled: false }, codexes[1]!], only("codex")).fallback, "GPT-6.2-Sol", "停用的那台不算");
+  assert.deepEqual(modelChoices(codexes, only("desktop/codex")).rows.map((r) => r.id), ["gpt-6.2-sol", "gpt-6-luna"], "写了设备的只列那一台的");
+  assert.equal(modelChoices([agent("laptop/grok", { models: models(["grok-4", "Grok 4"]) })], only("grok")).rows.length, 1, "只有一个模型：界面不出“模型”那行");
+  assert.deepEqual(modelChoices(codexes, AUTO).rows, [], "不是手动就没有");
 });
 
 test("选单里各家按种类一行（codex、grok、antigravity 在前，别的种类按名字排在后面），每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
@@ -95,7 +116,7 @@ async function connected() {
 const sessionSets = (hub: ReturnType<typeof fakeHub>) => hub.of("agents").filter((m) => m.op === "session-set").map((m) => JSON.parse(m.body));
 const asks = (hub: ReturnType<typeof fakeHub>, op: string) => hub.of("agents").filter((m) => m.op === op).map((m) => JSON.parse(m.body));
 
-test("对话里的限制存到服务器（session-set，按会话 ID，新格式；自动不存），马上显示；消息原样发出", async () => {
+test("对话里的「协同」存到服务器（session-set，按会话 ID，新格式；开着自动也明确存），马上显示；消息原样发出", async () => {
   const { hub, store, session } = await connected();
   store.setCollab(session.id, only("codex"));
   assert.deepEqual(sessionSets(hub), [{ session: "s1", value: { mode: "only", agent: "codex" } }]);
@@ -104,10 +125,10 @@ test("对话里的限制存到服务器（session-set，按会话 ID，新格式
   assert.equal(hub.users()[0]!.body.message.content, "查一下登录为什么失败");
   store.setCollab(session.id, { mode: "none" });
   store.setCollab(session.id, AUTO);
-  assert.deepEqual(sessionSets(hub).slice(1), [{ session: "s1", value: { mode: "none" } }, { session: "s1", value: null }]);
+  assert.deepEqual(sessionSets(hub).slice(1), [{ session: "s1", value: { mode: "none" } }, { session: "s1", value: { mode: "auto" } }], "开着自动也明确存下");
 });
 
-test("新会话页、还没开始的侧边对话里选的，开会话时先存到新会话的 ID 上，再启动；自动的不用存", async () => {
+test("新会话页、还没开始的侧边对话里选的，开会话时先存到新会话的 ID 上，再启动；没动过的不存", async () => {
   const { hub, store, session } = await connected();
   assert.deepEqual(store.collab(NEW_DRAFT), AUTO);
   store.setCollab(NEW_DRAFT, { mode: "none" });
@@ -128,7 +149,9 @@ test("新会话页、还没开始的侧边对话里选的，开会话时先存�
   store.setCollab(NEW_DRAFT, only("codex"));
   store.setCollab(NEW_DRAFT, AUTO);
   store.newSession("再来一个", "/mnt/laptop/d/work", "");
-  assert.equal(sessionSets(hub).length, 2, "改回自动的草稿不用存");
+  assert.deepEqual(sessionSets(hub)[2], { session: store.selected, value: { mode: "auto" } }, "选过自动的也存：新对话默认关时，这个对话照样开着");
+  store.newSession("第三个", "/mnt/laptop/d/work", "");
+  assert.equal(sessionSets(hub).length, 3, "没动过的草稿跟默认，不存");
 });
 
 test("断线时开新会话：草稿里选的限制留着，没发出去也不丢", async () => {

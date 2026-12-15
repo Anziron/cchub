@@ -5,7 +5,8 @@
 // `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
 // `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
 // `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model|effort|version|notes|log|changes，总览的 rules）。
-// 输入框「协同」：`?collab=only|none|legacy` 限制（legacy 是旧 exe 存的带模型、强度），`?autoassign=on` 总开关开着；
+// 输入框「协同」：`?collab=only|model|none|legacy` 每个对话一开始的样子（model 是手动选了 codex 和模型，legacy 是旧 exe 存的带模型、
+// 强度），`?autoassign=off` 新对话默认关（默认开，和正式登记表一样）；
 // `?people=1|2|3` 是参与者回复里带几个（3 个时 codex 在跑；选单不再显示）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -164,8 +165,8 @@ const changes: Obj[] = [
 ];
 
 const params = () => new URLSearchParams(location.search);
-// `?autoassign=on`：总开关开着（「协同」选单里“自动”的说明跟着变）。
-const settings: Obj = { auto: params().get("autoassign") === "on", daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" };
+// `?autoassign=off`：新对话默认关「协同」（没设过的对话、新会话页显示“已关”）。
+const settings: Obj = { auto: params().get("autoassign") !== "off", daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" };
 const choices = new Map<string, Obj | null>();
 
 /** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%、codex 和 grok 都停用）。 */
@@ -260,16 +261,18 @@ function people(): Obj[] {
   return all.slice(0, Math.max(0, Math.min(3, n)));
 }
 
-/** `?collab=only|none|legacy`（`codex` 是旧参数，同 only）：每个对话一开始的限制。 */
+/** `?collab=only|model|none|legacy`（`codex` 是旧参数，同 only）：每个对话一开始的样子。 */
 function presetCollab(): Obj | null {
   const c = params().get("collab");
   if (c === "only" || c === "codex") return { mode: "only", agent: "codex" };
+  if (c === "model") return { mode: "only", agent: "codex", model: "gpt-6-astra" };
   if (c === "legacy") return { mode: "only", agent: "codex", model: "gpt-6.1-sol", effort: "high" };
   if (c === "none") return { mode: "none" };
   return null;
 }
 
-const collabOf = (session: string): Obj => (choices.has(session) ? choices.get(session) : presetCollab()) ?? { mode: "auto" };
+/** 这个对话实际是什么（同服务器）：设过的照设的；没设过的跟“新对话默认”。 */
+const collabOf = (session: string): Obj => (choices.has(session) ? choices.get(session) : presetCollab()) ?? (settings.auto ? { mode: "auto" } : { mode: "none" });
 
 /** 处理一个 `agents` 请求（demo.ts 的假 hub 调用）。 */
 export function demoAgents(op: string, body: string, scene: string | null, emit: (event: UiEvent) => void): void {

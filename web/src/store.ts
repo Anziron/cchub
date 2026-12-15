@@ -13,8 +13,9 @@ import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import { COLLAB_AUTO, type Collab } from "./agents.ts";
+import type { Collab } from "./agents.ts";
 import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
+import { defaultCollab } from "./collab.ts";
 import { BotStore } from "./botStore.ts";
 import { AgentsStore } from "./agentsStore.ts";
 import { isBotKey } from "./bots.ts";
@@ -1008,11 +1009,11 @@ export class Store {
   }
 
   /**
-   * 「协同」的限制（见 `collab.ts`）。`key` 是会话 ID，或草稿的键（新会话页 `NEW_DRAFT`、侧边对话 `side:<主对话>`）：
-   * 会话的存服务器、草稿的记在窗口里（自动不记）。
+   * 这个对话的「协同」（见 `collab.ts`）。`key` 是会话 ID，或草稿的键（新会话页 `NEW_DRAFT`、侧边对话 `side:<主对话>`）：
+   * 会话的存服务器（回复里已是实际的，没设过的按默认），草稿选过的记在窗口里，没动过的跟“新对话默认”。
    */
   collab(key: string): Collab {
-    return isDraftKey(key) ? this.collabDrafts.get(key) ?? COLLAB_AUTO : this.agents.sessionState(key).collab;
+    return isDraftKey(key) ? this.collabDrafts.get(key) ?? defaultCollab(this.agents.list.data) : this.agents.sessionState(key).collab;
   }
 
   setCollab(key: string, collab: Collab): void {
@@ -1020,8 +1021,7 @@ export class Store {
       this.agents.setSession(key, collab);
       return;
     }
-    if (collab.mode === "auto") this.collabDrafts.delete(key);
-    else this.collabDrafts.set(key, collab);
+    this.collabDrafts.set(key, collab);
     this.changed();
   }
 
@@ -1048,13 +1048,13 @@ export class Store {
   private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
     const now = Date.now();
     const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
-    // 草稿里「协同」选的限制先存到新会话的 ID 上再启动：服务器上第一轮就用得上（自动的不用存）。
-    // 没连上时发不出去：草稿留着，重连后再开还在。
+    // 草稿里「协同」选过的先存到新会话的 ID 上再启动：服务器上第一轮就用得上（选过自动的也存：新对话默认关时照样开着）；
+    // 没动过的跟默认，不存。没连上时发不出去：草稿留着，重连后再开还在。
     const draftKey = parent ? `side:${parent.id}` : NEW_DRAFT;
     const collab = this.collabDrafts.get(draftKey);
     if (collab && this.connection === "connected") {
       this.collabDrafts.delete(draftKey);
-      if (collab.mode !== "auto") this.agents.setSession(id, collab);
+      this.agents.setSession(id, collab);
     }
     const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
     const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });

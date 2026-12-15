@@ -138,8 +138,8 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
     [{ path: "agents.desktop/cursor", old: "registered", new: "removed", by: "cli" }, "命令行从登记表删掉了 desktop 的 cursor"],
     [{ path: "agents", old: null, new: { synced: ["laptop/codex", "desktop/codex"] }, by: "cli" }, "命令行同步了登记表：laptop/codex、desktop/codex"],
     [{ path: "settings.daily_cap", old: 20, new: 30, by: "ui" }, "你把每天上限从 20 改成 30"],
-    [{ path: "settings.auto", old: false, new: true, by: "ui" }, "你打开了自动指派"],
-    [{ path: "settings.auto", old: true, new: false, by: "ui" }, "你关上了自动指派"],
+    [{ path: "settings.auto", old: false, new: true, by: "ui" }, "你把新对话的「协同」默认改成开"],
+    [{ path: "settings.auto", old: true, new: false, by: "ui" }, "你把新对话的「协同」默认改成关"],
     [{ path: "agents.server/antigravity.model", old: "", new: "gemini-4-neon-high", by: "weird" }, "不知道谁把服务器的 Antigravity 的默认模型换成 gemini-4-neon-high"],
   ];
   for (const [c, text] of cases) assert.equal(changeSentence(change(c)), text);

@@ -1285,9 +1285,10 @@ button.proc-row:hover { background: var(--hover); }
 .cache-panel .actions .push { margin-left: auto; }
 .btn.solid.danger { background: var(--del); color: var(--on-solid); }
 
-/* 「协同」（用户 12-15 晚按参考第 1 组定）：输入框左下角的按钮只写当前选的（自动两个人的图标、只用某一个是它的产品标志、
-   不找是禁止图标）；点开是选单：“自动”两行（名字 + 照实的说明，总开关关着时右上角“去打开”），各家一行（用不了的变灰、
-   右边写原因），“不找”，去设备页。谁参与了写在对话里（`.collab-step`）。窄屏的选单贴满视口宽度。 */
+/* 「协同」（用户 12-15 晚定的三层）：输入框左下角的按钮写这个对话现在是什么（开着自动是两个人的图标加“自动”，手动是那家的
+   产品标志、名字和模型，关着是禁止图标加“已关”）；点开是选单：顶上“协同”开关，开着时下面“自动 | 手动”两段（.collab-seg，
+   不用全局的 .seg），自动时一行说明，手动时各家一行（用不了的变灰、右边写原因）和“模型 ›”（第二层选模型）。
+   谁参与了写在对话里。窄屏的选单贴满视口宽度。 */
 .collab-trigger { min-width: 0; max-width: 48%; }
 .collab-trigger .dd-btn { display: flex; align-items: center; gap: 5px; max-width: 100%; height: 26px; padding: 0 8px; border-radius: var(--r-sm); color: var(--muted); font-size: 12px; white-space: nowrap; }
 .collab-trigger .dd-btn:hover, .collab-trigger.open .dd-btn { background: var(--hover); color: var(--text); }
@@ -1295,21 +1296,28 @@ button.proc-row:hover { background: var(--hover); }
 .collab-trigger.mode-only .dd-btn { color: var(--text-2); }
 .collab-trigger.mode-none .dd-btn svg { color: var(--warn); }
 .collab-trigger-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.collab-panel { width: 340px; padding: 6px; }
-.collab-panel .menu-title { padding-top: 6px; padding-bottom: 4px; }
+.collab-panel { width: 320px; padding: 6px; }
+.collab-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px 10px; }
+.collab-head-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.collab-head-text b { font-size: 13.5px; font-weight: 600; }
+.collab-head-text small { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.collab-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 0 10px 8px; padding: 2px; border-radius: var(--r-md); background: var(--hover); }
+.collab-seg button { height: 28px; border-radius: calc(var(--r-md) - 2px); color: var(--muted); font-size: 12.5px; }
+.collab-seg button:hover { color: var(--text); }
+.collab-seg button.on { background: var(--surface); box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(0, 0, 0, .12); color: var(--text); font-weight: 500; }
+.collab-hint { margin: 0 10px 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .collab-choice .radio { position: relative; flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .collab-choice.on .radio { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .collab-choice.on .radio::after { content: ""; position: absolute; inset: 3.5px; border-radius: 50%; background: var(--accent); }
 .collab-choice-icon { display: inline-flex; flex: none; justify-content: center; width: 16px; color: var(--muted); }
 .collab-choice-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.collab-choice-desc { color: var(--muted); font-size: 11.5px; line-height: 1.5; white-space: normal; }
-/* 两行的（“自动”）：圆圈和图标对齐第一行 */
+.collab-choice-desc { overflow: hidden; color: var(--muted); font-size: 11.5px; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; }
+/* 两行的（模型的名字 + 官方说明）：圆圈对齐第一行 */
 .collab-choice.two-line { align-items: flex-start; padding-top: 6px; padding-bottom: 7px; }
 .collab-choice.two-line .radio { margin-top: 2px; }
-.collab-choice.two-line .collab-choice-icon { margin-top: 1px; }
-.collab-auto { position: relative; }
-.collab-auto .collab-choice.two-line .mi-label { padding-right: 52px; }
-.collab-open { position: absolute; top: 5px; right: 10px; font-size: 12px; }
+.collab-model { margin-top: 2px; }
+.collab-model .mi-hint { overflow: hidden; max-width: 190px; text-overflow: ellipsis; }
+.collab-models { max-height: min(340px, 50vh); overflow-y: auto; }
 .collab-chev { flex: none; margin-left: auto; color: var(--faint); }
 .collab-manage .mi-icon { color: var(--muted); }
 .collab-note { display: flex; align-items: baseline; gap: 8px; margin: 2px 10px 6px; color: var(--muted); font-size: 12px; line-height: 1.6; }

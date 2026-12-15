@@ -165,23 +165,30 @@ $shots = @(
   # 侧边对话（PR #36）：右侧窗格里的分叉对话；旧 hubd 不说支持分叉时提示升级、输入框锁住
   @("side-pane", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
   @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900"),
-  # 输入框左下角的「协同」（12-15 晚按参考第 1 组改）：按钮只写当前选的（自动、只用某一个、不找）；选单（总开关关着 / 开着时“自动”的说明、
-  # 只用某一个、旧 exe 存的模型强度、codex 和 grok 都停用时变灰）、暗色、旧 hubd、小窗、窄屏、新会话页、侧边对话，
-  # 以及服务器上是“跳过权限”时发送键左边的提醒
+  # 输入框左下角的「协同」（12-15 晚用户定的三层：开关 → 自动 | 手动 → 手动选哪家、再可选模型）：按钮（自动、手动、手动带模型、已关）；
+  # 选单（开着自动、点了手动、手动选了一家、模型第二层、关着、两家停用时手动变灰、旧 exe 存的强度）、新对话默认关时的新会话页、
+  # 暗色、旧 hubd、小窗、窄屏、新会话页、侧边对话、设备页那张“新对话默认开「协同」”卡片，以及“跳过权限”时发送键左边的提醒
   @("collab-btn-auto", "/?s=rich&theme=light&pane=", "1200,800"),
   @("collab-btn-only", "/?s=rich&theme=light&pane=&collab=only", "1200,800"),
+  @("collab-btn-model", "/?s=rich&theme=light&pane=&collab=model", "1200,800"),
   @("collab-btn-none", "/?s=rich&theme=light&pane=&collab=none", "1200,800"),
   @("collab-menu", "/?s=rich&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
-  @("collab-menu-on", "/?s=rich&theme=light&pane=&autoassign=on&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-menu-pick", "/?s=rich&theme=light&pane=&click=.collab-trigger%20.dd-btn&then=.collab-seg%20button:nth-child(2)", "1200,800"),
   @("collab-menu-only", "/?s=rich&theme=light&pane=&collab=only&click=.collab-trigger%20.dd-btn", "1200,800"),
-  @("collab-menu-off", "/?s=rich&scene=agents-off&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-menu-models", "/?s=rich&theme=light&pane=&collab=model&click=.collab-trigger%20.dd-btn&then=.collab-model", "1200,800"),
+  @("collab-menu-off", "/?s=rich&theme=light&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-menu-stopped", "/?s=rich&scene=agents-off&theme=light&pane=&click=.collab-trigger%20.dd-btn&then=.collab-seg%20button:nth-child(2)", "1200,800"),
   @("collab-legacy", "/?s=rich&theme=light&pane=&collab=legacy&click=.collab-trigger%20.dd-btn", "1200,800"),
-  @("collab-dark", "/?s=rich&theme=dark&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-dark", "/?s=rich&theme=dark&pane=&collab=model&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-dark-off", "/?s=rich&theme=dark&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-old", "/?s=rich&scene=agents-old&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
-  @("collab-small", "/?s=rich&theme=light&pane=&click=.collab-trigger%20.dd-btn", "900,460"),
-  @("collab-narrow", "/?s=rich&theme=light&pane=&click=.collab-trigger%20.dd-btn", "600,900"),
+  @("collab-small", "/?s=rich&theme=light&pane=&collab=only&click=.collab-trigger%20.dd-btn", "900,460"),
+  @("collab-narrow", "/?s=rich&theme=light&pane=&collab=only&click=.collab-trigger%20.dd-btn", "600,900"),
   @("collab-welcome", "/?theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
+  @("collab-welcome-off", "/?theme=light&pane=&autoassign=off", "1200,800"),
   @("collab-side", "/?s=rich&pane=side&theme=light&collab=only&frame=custom", "1440,900"),
+  @("collab-agents-card", "/?view=agents&theme=light&pane=&frame=custom", "1200,800"),
+  @("collab-agents-card-off", "/?view=agents&theme=light&pane=&frame=custom&autoassign=off", "1200,800"),
   @("collab-perm", "/?s=rich&theme=light&pane=&perm=bypassPermissions", "1200,800")
 )
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"

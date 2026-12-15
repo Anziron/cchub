@@ -661,7 +661,8 @@ export const unlockBody = (agent: string, field: string) => JSON.stringify({ age
 
 /** 存「协同」限制：自动不存（null）；只用某一个只带非空的模型、强度（只有旧 exe 存过）。 */
 export function sessionSetBody(session: string, collab: Collab): string {
-  if (collab.mode === "auto") return JSON.stringify({ session, value: null });
+  // 开着自动也明确存（12-15 晚起）：没设过的才跟“新对话默认开不开”。
+  if (collab.mode === "auto") return JSON.stringify({ session, value: { mode: "auto" } });
   if (collab.mode === "none") return JSON.stringify({ session, value: { mode: "none" } });
   const value = { mode: "only", agent: collab.agent, ...(collab.model ? { model: collab.model } : {}), ...(collab.effort ? { effort: collab.effort } : {}) };
   return JSON.stringify({ session, value });

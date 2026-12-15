@@ -129,7 +129,7 @@ export function managedMark(a: Pick<AgentInfo, "locked" | "exec" | "observed" | 
 const FIELDS: Record<string, string> = {
   enabled: "启用", model: "默认模型", effort: "推理强度", notes: "备注", models: "可用模型", version: "版本", pause: "暂停", locked: "锁定", scratch: "临时目录",
 };
-const SETTINGS: Record<string, string> = { auto: "自动指派", daily_cap: "每天上限", tz: "时区", gate_model: "逐条审命令的模型" };
+const SETTINGS: Record<string, string> = { auto: "新对话默认开「协同」", daily_cap: "每天上限", tz: "时区", gate_model: "逐条审命令的模型" };
 const BY: Record<string, string> = { managed: "托管", ui: "你（cchub）", cli: "命令行", device: "设备上换的" };
 /** 一句话里的“谁”。 */
 const SUBJECT: Record<string, string> = { managed: "托管", ui: "你", cli: "命令行", device: "设备上" };
@@ -220,7 +220,7 @@ export function changeSentence(c: Change, showAgent = true): string {
     return zh(who, "同步了登记表", synced.length ? `：${synced.join("、")}` : "");
   }
   const setting = /^settings\.(.+)$/.exec(c.path);
-  if (setting?.[1] === "auto") return zh(who, c.new ? "打开了" : "关上了", "自动指派");
+  if (setting?.[1] === "auto") return zh(who, "把新对话的「协同」默认改成", c.new ? "开" : "关");
   if (setting) return zh(who, "把", SETTINGS[setting[1]!] ?? setting[1]!, "从", plain(c.old), "改成", plain(c.new));
   return zh(who, "改了", c.path);
 }

@@ -1,6 +1,6 @@
 // 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管；12-15 右边减负）：左栏是总览、派活记录、托管记录和
-// 按设备分组的智能体。主区域默认是总览：一句结论、只列要你处理的事（用户 12-15 定只算三种）、正在做的、自动指派一行（ⓘ 进第二层
-// “派活规矩”：规矩和每天上限）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
+// 按设备分组的智能体。主区域默认是总览：一句结论、只列要你处理的事（用户 12-15 定只算三种）、正在做的、“新对话默认开「协同」”
+// 一张卡片（12-15 晚由“自动指派”改名，用户定；下面一行进第二层“派活规矩”：规矩和每天上限）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
@@ -65,7 +65,7 @@ export function AgentsSide({ store }: { store: Store }) {
         <button type="button" className={`row ag-nav${sel === "auto" ? " current" : ""}`} onClick={() => a.select("auto")}>
           <Icon name="grid" size={15} />
           <span className="name">总览</span>
-          {data ? <span className={`ag-pill${data.settings.auto ? " on" : ""}`} title={`自动指派${data.settings.auto ? "开着" : "关着"}，今天自动派了 ${data.used_today} / ${data.settings.daily_cap} 次`}>自动{data.settings.auto ? "开" : "关"}</span> : null}
+          {data ? <span className={`ag-pill${data.settings.auto ? " on" : ""}`} title={`新对话默认${data.settings.auto ? "开" : "关"}「协同」（每个对话能单独改），今天自动派了 ${data.used_today} / ${data.settings.daily_cap} 次`}>协同{data.settings.auto ? "开" : "关"}</span> : null}
         </button>
         <button type="button" className={`row ag-nav${sel === "log" ? " current" : ""}`} onClick={() => a.select("log")}>
           <Icon name="history" size={15} />
@@ -131,14 +131,14 @@ function Rule({ icon, title, text, tone }: { icon: string; title: string; text: 
   );
 }
 
-/** 总览的第二层“派活规矩”：自动指派开着时的规矩、今天按上限派了几次、每天上限。 */
+/** 总览的第二层“派活规矩”：对话的「协同」开着自动时的规矩、今天按上限派了几次、每天上限。 */
 function RulesLayer({ store }: { store: Store }) {
   const data = store.agents.list.data!;
   const { settings } = data;
   const ratio = usageRatio(data.used_today, settings.daily_cap);
   return (
     <>
-      <LayerHead title="派活规矩">自动指派开着时，Claude 没点名的活按下面的规矩派。你点名的、「协同」里只用某一个的照常派。</LayerHead>
+      <LayerHead title="派活规矩">对话的「协同」开着、自动时，Claude 没点名的活按下面的规矩派。你点名的、「协同」手动选的照常派。</LayerHead>
       <section className="ag-card">
         <ul className="ag-rules">
           <Rule icon="search" title="只读调查" text={`自动派。看额度：任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
@@ -146,7 +146,7 @@ function RulesLayer({ store }: { store: Store }) {
           <Rule icon="edit" title="改代码" text="每次出审批卡片，你批准了才派" />
           <Rule icon="alert" title="按量计费、暂停中" text="按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派" />
           <Rule icon="ban" title="碰钱、账号、对外发消息" text="一律不派" tone="bad" />
-          <Rule icon="pin" title="你点名或「协同」只用某一个" text="照常派，不受自动指派开关影响；「协同」选了“不找”的对话，没点名的都不派" />
+          <Rule icon="pin" title="你点名或「协同」手动选的" text="照常派；「协同」关着的对话，没点名的都不派" />
         </ul>
       </section>
       <section className="ag-card ag-cap-card">
@@ -239,10 +239,10 @@ function OverviewView({ store }: { store: Store }) {
       <section className={`ag-card ag-auto-card${settings.auto ? " on" : ""}`}>
         <div className="ag-auto">
           <div className="ag-auto-text">
-            <b>自动指派</b>
-            <small>{settings.auto ? "开着：没点名的只读调查和讨论自动派" : "关着：只在你点名或「协同」里指定时才派"}</small>
+            <b>新对话默认开「协同」</b>
+            <small>{settings.auto ? "开着：新对话里 Claude 能自己派只读的活、找人讨论；每个对话可以在输入框左下角的「协同」里关掉或改成手动" : "关着：新对话的「协同」默认关，要用时在对话里打开，或在消息里点名"}</small>
           </div>
-          <Switch on={settings.auto} label="自动指派" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
+          <Switch on={settings.auto} label="新对话默认开「协同」" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
         </div>
         <ItemRow label="派活规矩" value={`每天上限 ${settings.daily_cap} 次`} onOpen={() => a.openLayer("rules")} />
       </section>

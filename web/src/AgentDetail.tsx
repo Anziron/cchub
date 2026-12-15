@@ -50,7 +50,7 @@ function Hero({ store, agent }: { store: Store; agent: AgentInfo }) {
           <Switch on={agent.enabled} label={`启用 ${agent.key}`} disabled={store.agents.saveState(enabledPath).saving} onChange={(on) => store.agents.set(enabledPath, on)} />
         </div>
       </div>
-      <div className="ag-hero-note"><SaveNote store={store} path={enabledPath} />{agent.enabled ? null : <span>已停用：自动指派和点名都不会用它。</span>}</div>
+      <div className="ag-hero-note"><SaveNote store={store} path={enabledPath} />{agent.enabled ? null : <span>已停用：「协同」和点名都不会用它。</span>}</div>
     </>
   );
 }

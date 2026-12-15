@@ -288,7 +288,7 @@ test("每天上限：0 到 1000 的整数；说明最多 2000 字（按字算）
 test("请求体", () => {
   assert.deepEqual(JSON.parse(setBody(settingPath("daily_cap"), 30)), { path: "settings.daily_cap", value: 30 });
   assert.deepEqual(JSON.parse(setBody(agentPath("laptop/codex", "notes"), "说明")), { path: "agents.laptop/codex.notes", value: "说明" });
-  assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "auto" })), { session: "s1", value: null }, "自动不存");
+  assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "auto" })), { session: "s1", value: { mode: "auto" } }, "开着自动也明确存（12-15 晚起，没设过的才跟默认）");
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "none" })), { session: "s1", value: { mode: "none" } });
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "only", agent: "codex", model: "", effort: "" })), { session: "s1", value: { mode: "only", agent: "codex" } });
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "only", agent: "codex", model: "m", effort: "high" })), { session: "s1", value: { mode: "only", agent: "codex", model: "m", effort: "high" } }, "旧 exe 存的模型、强度原样带上");
