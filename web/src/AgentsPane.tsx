@@ -1,6 +1,6 @@
 // 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管；12-15 右边减负）：左栏是总览、派活记录、托管记录和
 // 按设备分组的智能体。主区域默认是总览：一句结论、只列要你处理的事（用户 12-15 定只算三种）、正在做的、自动指派一行（ⓘ 进第二层
-// “怎么派”：规矩和每天上限）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
+// “派活规矩”：规矩和每天上限）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
@@ -12,7 +12,7 @@ import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { LogView, QueueLines } from "./AgentsLog.tsx";
 import { ChangesView } from "./AgentsManaged.tsx";
-import { LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } from "./AgentsParts.tsx";
+import { ItemRow, LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } from "./AgentsParts.tsx";
 import type { Load } from "./agentsStore.ts";
 import { deviceColorVars } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
@@ -132,14 +132,14 @@ function Rule({ icon, title, text, tone }: { icon: string; title: string; text: 
   );
 }
 
-/** 总览的第二层“怎么派”：自动指派开着时的规矩、今天按上限派了几次、每天上限。 */
+/** 总览的第二层“派活规矩”：自动指派开着时的规矩、今天按上限派了几次、每天上限。 */
 function RulesLayer({ store }: { store: Store }) {
   const data = store.agents.list.data!;
   const { settings } = data;
   const ratio = usageRatio(data.used_today, settings.daily_cap);
   return (
     <>
-      <LayerHead title="怎么派">自动指派开着时，Claude 没点名的活按下面的规矩派。你点名的、「协同」里只用某一个的照常派。</LayerHead>
+      <LayerHead title="派活规矩">自动指派开着时，Claude 没点名的活按下面的规矩派。你点名的、「协同」里只用某一个的照常派。</LayerHead>
       <section className="ag-card">
         <ul className="ag-rules">
           <Rule icon="search" title="只读调查" text={`自动派。看额度：任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
@@ -237,15 +237,15 @@ function OverviewView({ store }: { store: Store }) {
         </Section>
       ) : null}
 
-      <section className={`ag-card ag-auto${settings.auto ? " on" : ""}`}>
-        <div className="ag-auto-text">
-          <span className="ag-auto-title">
+      <section className={`ag-card ag-auto-card${settings.auto ? " on" : ""}`}>
+        <div className="ag-auto">
+          <div className="ag-auto-text">
             <b>自动指派</b>
-            <button type="button" className="ag-info" aria-label="怎么派" title="怎么派" onClick={() => a.openLayer("rules")}><Icon name="info" size={14} /></button>
-          </span>
-          <small>{settings.auto ? "开着：没点名的只读调查和讨论自动派" : "关着：只在你点名或「协同」里指定时才派"}</small>
+            <small>{settings.auto ? "开着：没点名的只读调查和讨论自动派" : "关着：只在你点名或「协同」里指定时才派"}</small>
+          </div>
+          <Switch on={settings.auto} label="自动指派" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
         </div>
-        <Switch on={settings.auto} label="自动指派" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
+        <ItemRow label="派活规矩" value={`每天上限 ${settings.daily_cap} 次`} onOpen={() => a.openLayer("rules")} />
       </section>
       <SaveNote store={store} path={autoPath} />
     </>
@@ -260,7 +260,7 @@ function Crumbs({ store, agent }: { store: Store; agent: AgentInfo | undefined }
   const sel = a.current;
   const layer = a.layer;
   const page = agent ? agentText(agent.key) : sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览";
-  const layerTitle = layer ? ((agent ? LAYER_TITLES[layer] : layer === "rules" ? "怎么派" : undefined) ?? layer) : null;
+  const layerTitle = layer ? ((agent ? LAYER_TITLES[layer] : layer === "rules" ? "派活规矩" : undefined) ?? layer) : null;
   const parts: { label: string; go?: () => void }[] = [
     { label: "设备", go: sel !== "auto" || layer ? () => a.select("auto") : undefined },
     { label: page, go: layer ? () => a.closeLayer() : undefined },

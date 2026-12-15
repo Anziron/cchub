@@ -260,7 +260,7 @@ test("第二层（右边原地打开）：开在当前选中的那一项里；�
   agents.select("auto");
   assert.equal(agents.layer, null, "换选中项就关掉");
   agents.openLayer("rules");
-  assert.equal(agents.layer, "rules", "总览也有第二层（怎么派）");
+  assert.equal(agents.layer, "rules", "总览也有第二层（派活规矩）");
   store.openAgents();
   assert.equal(agents.layer, null, "「协同」的“去设备页”打开的是总览第一层");
   agents.openLayer("rules");
@@ -281,7 +281,7 @@ test("第二层：登记表还没读到时打开的（点通知、demo 参数）
   agents.select("gone/x");
   assert.equal(agents.current, "auto");
   agents.openLayer("rules");
-  assert.equal(agents.layer, "rules", "页面上显示的是总览，点 ⓘ 开的就是总览的第二层");
+  assert.equal(agents.layer, "rules", "页面上显示的是总览，点“派活规矩”开的就是总览的第二层");
 });
 
 test("旧 hubd 时改配置、撤销：不发请求，就近说服务器版本较旧（撤销框、马上恢复不会悄悄没反应）", async () => {

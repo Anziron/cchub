@@ -1377,7 +1377,7 @@ button.proc-row:hover { background: var(--hover); }
 .ag-aside .link-btn { font-size: 12px; }
 .ag-card { border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 
-/* 设置的名字和说明（“怎么派”里的每天上限）、开关、输入框、按钮 */
+/* 设置的名字和说明（“派活规矩”里的每天上限）、开关、输入框、按钮 */
 .ag-setting-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ag-setting-text b { font-size: 13.5px; font-weight: 500; }
 .ag-setting-text small { color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -1392,7 +1392,7 @@ button.proc-row:hover { background: var(--hover); }
 .ag-input:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .btn.small { height: 28px; padding: 0 11px; font-size: 12.5px; }
 
-/* 总览（12-15 减负）：一句结论、要你处理的事（一句话 + 小字 + 一个按钮）、正在做的、自动指派一行（ⓘ 进第二层“怎么派”） */
+/* 总览（12-15 减负）：一句结论、要你处理的事（一句话 + 小字 + 一个按钮）、正在做的、自动指派卡片（开关一行 + “派活规矩 … 每天上限 >”一行进第二层） */
 .ag-head { display: flex; align-items: center; gap: 12px; margin: 6px 2px 18px; }
 .ag-head-icon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--warn-bg); color: var(--warn); }
 .ag-head.ok .ag-head-icon { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
@@ -1414,17 +1414,18 @@ button.proc-row:hover { background: var(--hover); }
 .ag-busy .ag-status { margin-top: 0; }
 .ag-busy-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ag-busy time { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ag-auto-card { overflow: hidden; }
 .ag-auto { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
+.ag-auto + .ag-item { border-top: 1px solid var(--line); }
 .ag-auto-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ag-auto-title { display: inline-flex; align-items: center; gap: 4px; }
-.ag-auto-title b { font-size: 13.5px; font-weight: 500; }
+.ag-auto-text b { font-size: 13.5px; font-weight: 500; }
 .ag-auto-text small { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.ag-auto.on .ag-auto-text small { color: var(--ok); }
+.ag-auto-card.on .ag-auto-text small { color: var(--ok); }
 .ag-info { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--faint); }
 .ag-info:hover { background: var(--hover); color: var(--text); }
 .ag-column > .ag-save { display: block; margin: 0 2px 12px; }
-.ag-auto + .ag-save { margin-top: 6px; }
-/* “怎么派”第二层：规矩卡片、每天上限和今天按上限派了几次 */
+.ag-auto-card + .ag-save { margin-top: 6px; }
+/* “派活规矩”第二层：规矩卡片、每天上限和今天按上限派了几次 */
 .ag-cap-card { margin-top: 14px; padding: 12px 16px 16px; }
 .ag-cap-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 .ag-usage-line { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; color: var(--muted); font-size: 12.5px; }

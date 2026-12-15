@@ -99,7 +99,7 @@ $shots = @(
   @("bots-narrow-list", "/?view=bots&theme=dark&pane=&click=.drawer-open", "600,900"),
   @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700"),
   # 设备 / 智能体配置页（假数据和场景在 web/src/demoAgents.ts；12-15 右边减负）：总览（一件要你处理、三种各一件、展开排队的、马上恢复、都正常、
-  # “怎么派”第二层）、智能体详情第一层（订阅带额度、按量计费且手动改过、中枢暂停、只接讨论、暂停、额度太旧、到 80%；1280×800 一屏放下）、
+  # “派活规矩”第二层）、智能体详情第一层（订阅带额度、按量计费且手动改过、中枢暂停、只接讨论、暂停、额度太旧、到 80%；1280×800 一屏放下）、
   # 第二层（默认模型、强度、版本、备注、两种记录）、派活记录、托管记录、小窗和窄屏、旧 hubd、空登记表、保存出错、登记表读不出
   @("agents-light", "/?view=agents&theme=light&pane=&frame=custom", "1200,800"),
   @("agents-dark", "/?view=agents&theme=dark&pane=&frame=custom", "1200,800"),
