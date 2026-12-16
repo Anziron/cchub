@@ -88,6 +88,10 @@ export class AgentsStore {
   changes: Load<Change[]> = empty();
   /** 待批准（全部会话的，还开着的和 7 天内的），新的在前。 */
   approvals: Load<Approval[]> = empty();
+  /** 服务器上的 cc-agents 还不认 `approvals`（12-16 之前的）：不再问，重连后再试。 */
+  private approvalsGone = false;
+  /** 上一次读回来的原文：一样就不换掉列表。 */
+  private approvalsJson: string | null = null;
   /** 旧 hubd 不认识 `agents`：不再问，重连后再试。 */
   unsupported = false;
   /** 配置页里选中的一项（只在内存里）。 */
@@ -321,11 +325,10 @@ export class AgentsStore {
 
   // ---- 待批准：群聊里的请示卡片 ----
 
-  /** 读待批准（群聊打开时、有在跑的派活时定时）；在读时又要的，回来后再读一次。 */
+  /** 读待批准（群聊打开时、有在跑的派活时定时）；在读时又要的，回来后再读一次。界面不显示在读，不用重画。 */
   readApprovals(): void {
-    if (this.unsupported) return;
+    if (this.unsupported || this.approvalsGone) return;
     this.read("approvals", true);
-    this.host.changed();
   }
 
   /** 这个会话的待批准，新的在前。 */
@@ -404,6 +407,14 @@ export class AgentsStore {
         this.finishRead("changes", json, error, parseChanges);
         break;
       case "approvals":
+        if (error?.includes("不认识的操作")) this.approvalsGone = true;
+        if (json !== null && json === this.approvalsJson && !error) {
+          // 和上一次一模一样：列表不换，卡片不用重画。
+          this.approvals = { ...this.approvals, loading: false, error: null };
+          if (this.again.delete("approvals")) this.read("approvals");
+          break;
+        }
+        if (json !== null && !error) this.approvalsJson = json;
         this.finishRead("approvals", json, error, parseApprovals);
         break;
       case "decide":
@@ -503,9 +514,10 @@ export class AgentsStore {
     return true;
   }
 
-  /** 连上了（含重连）：旧 hubd 可能升级过，再试；配置页开着就重新读。 */
+  /** 连上了（含重连）：旧 hubd、旧 cc-agents 可能升级过，再试；配置页开着就重新读。 */
   connected(): void {
     this.unsupported = false;
+    this.approvalsGone = false;
     if (this.open) this.refresh();
   }
 

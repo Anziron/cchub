@@ -133,8 +133,9 @@ test("还在跑的派活（前台，还没有输出）：这个对话里对不�
   assert.ok(call.kind === "call" && call.state.status === "running");
 });
 
-test("没有在跑的：对不上编号的请示都不显示（旧的、对话里看不到的那次）", () => {
-  const got = entries([user("u1", "派个活"), bash("run", "cc-exec run antigravity .cc/t.md", runOut)], { approvals: [approval({ run: "20261216-000000-000000" })] });
+test("没有在跑的：对不上编号、已经定了的请示不显示（旧的、对话里看不到的那次）", () => {
+  const old = approval({ run: "20261216-000000-000000", status: "expired", by: "timeout" });
+  const got = entries([user("u1", "派个活"), bash("run", "cc-exec run antigravity .cc/t.md", runOut)], { approvals: [old] });
   assert.deepEqual(shape(got), ["u1", "Claude> call run", "result server/antigravity"]);
 });
 
@@ -198,4 +199,20 @@ test("输入框上面那行：这个对话有等你点的请示时说“等你�
   assert.equal(pendingText(list.slice(0, 1), now), "等你批准：Antigravity 要在服务器的沙箱里做 curl -sS https://example.com/x");
   assert.equal(pendingText([approval({ what: "x".repeat(100) })], now), `等你批准：Antigravity 要在电脑上执行 ${"x".repeat(60)}…`);
   assert.equal(pendingText(list.slice(2), now), null);
+});
+
+// ---- 独立审查后补的（12-16） ----
+
+test("没有在跑的派活、讨论时：对不上编号、还在等你点的请示放在最后一次派活或讨论后面（不让它看不见）；已经定了的对不上的照旧不显示", () => {
+  const odd = bash("odd", "cc-exec run antigravity .cc/t.md", "Exit code 1\ncc-exec: 结论和日志没传回设备", true);
+  const pending = approval({ run: "20261216-062005-ffffff" });
+  const decided = approval({ id: "a-20261216-062200-aaaaaa", run: "20261216-062005-ffffff", status: "denied", by: "ui" });
+  assert.deepEqual(shape(entries([user("u1", "派个活"), odd], { approvals: [pending, decided] })), ["u1", "Claude> call odd", "request a-20261216-062130-0f1e2d"]);
+});
+
+test("讨论的请示按讨论编号对上（派活记录是 <讨论编号>-<轮>-<序号>），只认编号后面接“-”的", () => {
+  const ask = bash("ask", "cc-exec ask auto .cc/q.md", talkOut);
+  const mine = approval({ run: `${TALK_ID}-1-2`, status: "allowed", by: "ui" });
+  const other = approval({ id: "a-20261216-062200-aaaaaa", run: `${TALK_ID}0-1-1`, status: "allowed", by: "ui" });
+  assert.deepEqual(shape(entries([user("u1", "问问"), ask], { approvals: [mine, other] })).filter((s) => s.startsWith("request")), ["request a-20261216-062130-0f1e2d"]);
 });

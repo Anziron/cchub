@@ -9,7 +9,8 @@
  * - 派活、讨论那一步是 Claude 名下的一行（`call`）；各家的回答（`answer`）、派活的结论（`result`）跟在后面各成一条。
  *   输出认不出的把原文留在那一行（`raw`，照旧能展开看，不丢内容）；排队的那句话放 `note`。
  * - 请示（`request`，服务器上的智能体拿不准、等你点的事，`cc-agents approvals`）：按派活编号放在那一行和结论之间；
- *   对不上编号的放在最后一个还在跑的派活或讨论后面（等你点的，和它开始之后定了的）；别的不显示（旧的、看不到的那次）。
+ *   对不上编号的放在最后一个还在跑的派活或讨论后面（等你点的，和它开始之后定了的）；没有在跑的，还在等你点的放在最后
+ *   一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
  */
 import { agentName, type Approval } from "./agents.ts";
 import { execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
@@ -58,7 +59,6 @@ export interface GroupContext {
 const SYSTEM = new Set<Item["kind"]>(["turn", "notice", "interrupted", "error"]);
 /** 对不上编号、已经定了的请示，在跑的那次开始前多久以内定的也算它的（两边的时钟差一点）。 */
 const SLACK_MS = 60_000;
-const LIVE = new Set(["running", "background", "approval"]);
 
 /** 去掉讨论对象后面的 `:模型`、`@强度`，只留是谁。 */
 const who = (target: string) => target.replace(/[:@].*$/, "");
@@ -93,20 +93,28 @@ function inspect(tool: ToolItem, call: ExecCall, ctx: GroupContext): Parsed {
 const time = (iso: string) => Date.parse(iso);
 const byCreated = (a: Approval, b: Approval) => (a.created < b.created ? -1 : a.created > b.created ? 1 : a.id.localeCompare(b.id));
 
-/** 请示按派活编号（讨论是讨论编号开头的派活记录）对上哪一次；对不上的交给最后一个在跑的。 */
+/** 还在跑（定时读待批准、读后台输出也只看它，`Thread.tsx`、`GroupMessage.tsx`）。 */
+export const isLive = (state: Pick<ExecState, "status">): boolean => state.status === "running";
+
+/**
+ * 请示按派活编号对上哪一次（讨论的是 `<讨论编号>-<轮>-<序号>` 的派活记录）；对不上的交给最后一个在跑的（等你点的、它开始
+ * 之后定了的），没有在跑的就把还在等你点的交给最后一次。
+ */
 function placeRequests(calls: Parsed[], approvals: readonly Approval[]): Map<ToolItem, Approval[]> {
   const placed = new Map<ToolItem, Approval[]>();
+  const add = (tool: ToolItem, list: Approval[]) => list.length && placed.set(tool, [...(placed.get(tool) ?? []), ...list]);
   const rest: Approval[] = [];
   for (const a of approvals) {
-    const owner = calls.find((c) => (c.run?.id && a.run === c.run.id) || (c.talk?.id && a.run.startsWith(c.talk.id)));
-    if (owner) placed.set(owner.tool, [...(placed.get(owner.tool) ?? []), a]);
+    const owner = calls.find((c) => (c.run?.id && a.run === c.run.id) || (c.talk?.id && a.run.startsWith(`${c.talk.id}-`)));
+    if (owner) add(owner.tool, [a]);
     else rest.push(a);
   }
-  const live = [...calls].reverse().find((c) => LIVE.has(c.state.status));
+  const live = [...calls].reverse().find((c) => isLive(c.state));
   if (live) {
     const since = live.state.since;
-    const mine = rest.filter((a) => a.status === "pending" || (since !== undefined && time(a.created) >= since - SLACK_MS));
-    if (mine.length) placed.set(live.tool, [...(placed.get(live.tool) ?? []), ...mine]);
+    add(live.tool, rest.filter((a) => a.status === "pending" || (since !== undefined && time(a.created) >= since - SLACK_MS)));
+  } else if (calls.length) {
+    add(calls.at(-1)!.tool, rest.filter((a) => a.status === "pending"));
   }
   for (const list of placed.values()) list.sort(byCreated);
   return placed;

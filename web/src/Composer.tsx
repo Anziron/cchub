@@ -367,6 +367,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
             onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); mention.track(event.target); }}
             onSelect={(event) => mention.track(event.currentTarget)}
             onFocus={(event) => mention.track(event.currentTarget)}
+            onBlur={() => mention.track(null)}
             onKeyDown={(event) => {
               if (mention.onKeyDown(event) || commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -516,6 +517,7 @@ export function Welcome({ store }: { store: Store }) {
             onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); mention.track(event.target); }}
             onSelect={(event) => mention.track(event.currentTarget)}
             onFocus={(event) => mention.track(event.currentTarget)}
+            onBlur={() => mention.track(null)}
             onKeyDown={(event) => {
               if (mention.onKeyDown(event) || commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard.tsx";
-import { groupEntries, isGroupThread, type GroupEntry } from "./groupChat.ts";
+import { groupEntries, isGroupThread, isLive, type GroupEntry } from "./groupChat.ts";
 import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
@@ -499,7 +499,7 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
   const entries = group
     ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id) })
     : null;
-  const live = !!entries?.some((e) => e.kind === "call" && e.state.status === "running");
+  const live = !!entries?.some((e) => e.kind === "call" && isLive(e.state));
   // 请示卡片：打开群聊时读一次待批准，有在跑的派活、讨论时定时再读。
   useEffect(() => {
     if (!group) return;

@@ -35,7 +35,10 @@ function MentionMenu({ targets, selected, onChoose }: { targets: MentionTarget[]
   );
 }
 
-/** 输入框接上 @ 菜单：`track` 在输入、移动光标时记下光标位置；`onKeyDown` 先于别的按键处理（菜单开着时接走方向键和回车）。 */
+/**
+ * 输入框接上 @ 菜单：`track` 在输入、移动光标、拿到焦点时记下光标位置（失去焦点传 null，菜单收起）；`onKeyDown` 先于别的
+ * 按键处理（菜单开着时接走方向键和回车；输入法组字时不接）。
+ */
 export function useMentionMenu(store: Store, text: string, setText: (text: string) => void, ref: RefObject<HTMLTextAreaElement | null>) {
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
@@ -58,15 +61,30 @@ export function useMentionMenu(store: Store, text: string, setText: (text: strin
     setCaret(moveTo.current);
     moveTo.current = null;
   }, [text, ref]);
+  const close = () => setClosedFor(`${caret}\n${text}`);
   const choose = (target: MentionTarget) => {
     if (!query || target.disabled) return;
     const next = applyMention(text, query, target.kind);
+    if (next.text === text) {
+      // 名字已经打全、后面本来就有空格：文字不变，直接把光标挪到空格后面（菜单跟着收起）。
+      ref.current?.setSelectionRange(next.caret, next.caret);
+      setCaret(next.caret);
+      return;
+    }
     moveTo.current = next.caret;
     setText(next.text);
   };
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) =>
-    open && handleCommandMenuKey(event, choosable, selected, { select: setIndex, choose, close: () => setClosedFor(`${caret}\n${text}`) });
-  const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!open || !targets.length || event.nativeEvent.isComposing) return false;
+    // 列出来的都用不了：回车、Tab 先收起菜单（不把半截的 @ 发出去），再按一次才发。
+    if (!choosable.length && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
+      event.preventDefault();
+      close();
+      return true;
+    }
+    return handleCommandMenuKey(event, choosable, selected, { select: setIndex, choose, close });
+  };
+  const track = (el: HTMLTextAreaElement | null) => setCaret(el && el.selectionStart === el.selectionEnd ? el.selectionStart : null);
   const menu = targets.length ? <MentionMenu targets={targets} selected={choosable[selected]?.kind} onChoose={choose} /> : null;
   return { menu, onKeyDown, track };
 }

@@ -8,7 +8,7 @@ import { AgentIcon, ClaudeIcon } from "./AgentIcon.tsx";
 import { agentName, agentText, clockText, deviceName, isTime, zh, type Approval } from "./agents.ts";
 import type { ExecState, ExecStatus } from "./collabSteps.ts";
 import { Elapsed } from "./Common.tsx";
-import { resultParts, type GroupEntry } from "./groupChat.ts";
+import { isLive, resultParts, type GroupEntry } from "./groupChat.ts";
 import { Icon } from "./Icon.tsx";
 import { linkify, Markdown } from "./Markdown.tsx";
 import { formatDuration } from "./model.ts";
@@ -122,7 +122,7 @@ const sameState = (a: ExecState, b: ExecState) =>
 export const GroupCall = memo(function GroupCall({ entry, output, read }: { entry: CallEntry; output?: Output; read?: (path: string) => void }) {
   const { state } = entry;
   const path = state.output === undefined ? state.outputPath : undefined;
-  const running = state.status === "running";
+  const running = isLive(state);
   useEffect(() => {
     if (!path || !read) return;
     read(path);
@@ -189,17 +189,25 @@ export const AgentResult = memo(function AgentResult({ entry }: { entry: ResultE
   );
 }, (a, b) => a.entry.run === b.entry.run && a.entry.agent === b.entry.agent && sameState(a.entry.state, b.entry.state));
 
-/** 还剩几分钟（15 秒刷新一次）。 */
-function ExpiresIn({ expires }: { expires: string }) {
+/** 现在几点：每 15 秒刷新一次，到 `until` 那一刻再刷新一次（请示到时间的那一刻按钮就收起）。 */
+function useNow(until: number): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => { if (pageVisible()) setNow(Date.now()); }, 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  const left = Date.parse(expires) - now;
-  if (!(left > 0)) return <small className="gc-left">到时间了，按拒绝处理</small>;
+    const left = until - Date.now();
+    const end = left > 0 && left < 2 ** 31 - 1 ? setTimeout(() => setNow(Date.now()), left + 50) : undefined;
+    return () => {
+      clearInterval(timer);
+      if (end !== undefined) clearTimeout(end);
+    };
+  }, [until]);
+  return now;
+}
+
+/** 还剩几分钟。 */
+function leftText(left: number): string {
   const minutes = Math.floor(left / 60_000);
-  return <small className="gc-left">{minutes ? `还剩 ${minutes} 分钟` : "不到 1 分钟"}，没人点按拒绝</small>;
+  return `${minutes ? `还剩 ${minutes} 分钟` : "不到 1 分钟"}，没人点按拒绝`;
 }
 
 const VERB: Record<string, string> = { allowed: "批准了", denied: "拒绝了" };
@@ -216,7 +224,9 @@ export function decidedText(a: Pick<Approval, "status" | "by" | "decided_at">): 
 export function AgentRequest({ entry, store }: { entry: RequestEntry; store?: Store }) {
   const a = entry.approval;
   const save = store?.agents.decision(a.id) ?? { saving: false, error: null };
-  const open = a.status === "pending" && Date.parse(a.expires) > Date.now();
+  const expires = Date.parse(a.expires);
+  const now = useNow(expires);
+  const open = a.status === "pending" && expires > now;
   const meta = [placeOf(a.agent), "请示", isTime(a.created) ? clockText(a.created) : ""];
   return (
     <AgentMessage agent={a.agent} meta={meta} className={`gc-request${open ? " open" : ""}`}>
@@ -227,7 +237,7 @@ export function AgentRequest({ entry, store }: { entry: RequestEntry; store?: St
         <div className="actions">
           <button type="button" className="btn solid" disabled={save.saving} onClick={() => store.agents.decide(a.id, "allow")}>批准</button>
           <button type="button" className="btn quiet" disabled={save.saving} onClick={() => store.agents.decide(a.id, "deny")}>拒绝</button>
-          {save.saving ? <small className="gc-left">正在提交…</small> : <ExpiresIn expires={a.expires} />}
+          <small className="gc-left">{save.saving ? "正在提交…" : leftText(expires - now)}</small>
         </div>
       ) : (
         <p className={`gc-decided ${a.status === "allowed" ? "ok" : "warn"}`}>{a.status === "pending" ? "到时间了，按拒绝处理" : decidedText(a)}</p>

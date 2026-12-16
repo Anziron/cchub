@@ -360,3 +360,27 @@ test("点卡片时没连上、断线：就近报错；旧 hubd 不发请求、�
   assert.equal(requests(hub).length, before);
   assert.equal(agents.decision(A1).error, "服务器版本较旧，升级 hubd 后可用");
 });
+
+test("服务器上的 cc-agents 还不认 approvals（旧版）：之后不再问（免得群聊里每 3 秒白跑一次），重连后再试", async () => {
+  const { hub, agents } = await setup();
+  agents.readApprovals();
+  hub.emit(reply("approvals", null, "cc-agents: 不认识的操作：approvals"));
+  agents.readApprovals();
+  assert.deepEqual(requests(hub), ["approvals"]);
+  hub.emit({ type: "connection", state: "disconnected" }, { type: "connection", state: "connected" });
+  agents.readApprovals();
+  assert.deepEqual(requests(hub), ["approvals", "approvals"]);
+});
+
+test("待批准读回来和上一次一模一样：不换掉原来的列表（卡片不用重画）", async () => {
+  const { hub, agents } = await setup();
+  agents.readApprovals();
+  hub.emit(approvalsReply(approvalRec()));
+  const first = agents.approvals.data;
+  agents.readApprovals();
+  hub.emit(approvalsReply(approvalRec()));
+  assert.equal(agents.approvals.data, first);
+  agents.readApprovals();
+  hub.emit(approvalsReply(approvalRec({ status: "allowed", by: "bot" })));
+  assert.notEqual(agents.approvals.data, first);
+});

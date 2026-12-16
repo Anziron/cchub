@@ -623,6 +623,8 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 .turn-nav button.on::before { width: 14px; height: 2px; background: var(--text); opacity: 1; }
 .column > * { content-visibility: auto; contain-intrinsic-size: auto 40px; }
 .column > .ask { content-visibility: visible; }
+/* 请示卡片点完会变矮（按钮换成一行字）、长回答展开会变高：同审批卡片，不用占位高度，免得贴底跳 */
+.column > .gc-msg { content-visibility: visible; }
 .todo { display: flex; flex: none; align-items: center; gap: 10px; width: min(var(--column), calc(100% - 48px)); margin: 0 auto 4px; padding: 7px 12px; border-radius: var(--r-md); background: var(--hover); color: var(--text-2); font-size: 12.5px; text-align: left; }
 .todo:hover { background: var(--active); }
 .todo .bar { flex: none; width: 44px; height: 3px; overflow: hidden; border-radius: 3px; background: var(--active); }
