@@ -277,3 +277,11 @@ test("这一轮在进行时，还在跑的调用才算在做：看它自己的�
   thread.asks.set("r1", { requestId: "r1", toolUseId: "now", kind: "approval", toolName: "Bash", input: {}, questions: [], sent: false });
   assert.equal(execState(RUN, now, execContext(thread, now)).status, "approval");
 });
+
+test("后面接了管道（| tail）退出码是 0、输出却不是讨论或派活的结果（cc-exec 报错）：算失败、写第一行原因，不能写“答了”（12-16 实测）", () => {
+  const bad = "cc-exec: 读不了问题文件 /tmp/ask-test/q.md：[Errno 2] No such file or directory: '/tmp/ask-test/q.md'";
+  assert.deepEqual(execState(ASK, { result: bad }), { status: "failed", label: "失败", reason: bad, output: bad });
+  assert.deepEqual(execState(RUN, { result: `找不到任务文件 .cc/t.md（相对项目根目录）` }),
+    { status: "failed", label: "失败", reason: "找不到任务文件 .cc/t.md（相对项目根目录）", output: "找不到任务文件 .cc/t.md（相对项目根目录）" });
+  assert.equal(execState(ASK, { result: "" }).status, "done", "什么都没输出的照旧按退出码");
+});

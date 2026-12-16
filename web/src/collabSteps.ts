@@ -348,7 +348,9 @@ function refine(call: ExecCall, state: Pick<ExecState, "status" | "label">, outp
   if (!output || (state.status !== "done" && state.status !== "failed")) return state;
   const { talk, run } = parseOutput(call, output);
   if (talk) return talk.answers.length && talk.answers.every((a) => a.error !== undefined) ? { status: "failed", label: "都没答出来" } : state;
-  if (!run || state.status !== "done") return state;
+  // 退出码是 0（接了管道）、输出却既不是讨论也不是派活的结果，也没有编号（开头被截掉的结果总留着编号那一行）：是 cc-exec 报错。
+  if (!run) return state.status === "done" && output.trim() && !NUMBERED.test(output) ? { status: "failed", label: "失败" } : state;
+  if (state.status !== "done") return state;
   if (run.queued) return { status: "queued", label: "排队" };
   if (run.verdict === "problems") return { status: "problems", label: "核对有问题" };
   if (run.code === 130 || run.code === 143) return { status: "cancelled", label: "中断了" };
@@ -356,6 +358,8 @@ function refine(call: ExecCall, state: Pick<ExecState, "status" | "label">, outp
 }
 
 const firstLine = (text: string): string => text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+/** 讨论、派活的输出里总有的编号那一行（cc-exec 的结尾）。 */
+const NUMBERED = /^(?:讨论编号 t-|派活编号 )/m;
 
 /** 这一块的状态：看工具结果（前台）或后台任务（转后台的），还没结果时看审批卡片和这一轮在不在进行。 */
 export function execState(call: ExecCall, tool: Pick<ToolItem, "result" | "isError" | "blocked">, ctx: ExecContext = {}): ExecState {
