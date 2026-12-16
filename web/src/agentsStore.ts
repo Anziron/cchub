@@ -1,21 +1,24 @@
 /**
  * 设备 / 智能体配置页和输入框「协同」的状态：登记表（`list`）、派活记录（`log`）、排队的活（`queue`）、托管记录（`changes`）、
  * 改配置（`set`）、撤销托管改动（`undo`）、交回托管（`unlock`）、对话的参与者和「协同」限制（`participants` / `session-set`）、
- * 讨论原话（`talk`）。`store.ts` 持有一个实例（`store.agents`），把 `agents` 事件和旧 hubd 的报错转给它；发送由
+ * 讨论原话（`talk`）、待批准（`approvals`，群聊里的请示卡片；点卡片是 `decide`）。`store.ts` 持有一个实例（`store.agents`），把 `agents` 事件和旧 hubd 的报错转给它；发送由
  * `store.ts` 给的 `host.send` 完成（hubd 原样交给服务器上的 `cc-agents hub <op>`）。解析和校验在 `agents.ts`。
  *
  * 回复里只有 `op`、没有请求编号，所以：`list` / `log` / `queue` / `changes` 同一时间各只问一次（在读时又要最新的，
  * 回来后再读一次）；`set` / `undo` / `unlock` 排成一队一个个发（回复一定对得上正在发的那个，成功的都重读托管记录）；
- * `participants` / `session-set` 按回复里的 `session`、`talk` 按回复里的 `id` 对应，出错时回复里没有这些，这个 op
- * 所有在等的请求一起报错。
+ * `participants` / `session-set` 按回复里的 `session`、`talk` 和 `decide` 按回复里的 `id` 对应，出错时回复里没有这些，这个 op
+ * 所有在等的请求一起报错。待批准一次读全部再按会话分（按会话分开问，回复对不上是哪个会话的）。
  */
 import type { UiEvent } from "./generated/UiEvent.ts";
 import {
   COLLAB_AUTO,
+  decideBody,
   isAgentsUnsupported,
   OLD_HUBD,
   parseAgentList,
+  parseApprovals,
   parseChanges,
+  parseDecide,
   parseLog,
   parseParticipants,
   parseQueue,
@@ -30,6 +33,7 @@ import {
   validSel,
   type AgentList,
   type AgentSel,
+  type Approval,
   type Change,
   type Collab,
   type LogRecord,
@@ -73,7 +77,7 @@ const empty = <T>(): Load<T> => ({ data: null, loading: false, error: null });
 const NOT_CONNECTED = "没有连上服务器";
 const DISCONNECTED = "连接已断开";
 
-type ReadOp = "list" | "log" | "queue" | "changes";
+type ReadOp = "list" | "log" | "queue" | "changes" | "approvals";
 /** 改登记表的操作：回复都是整份登记表，排成一队一个个发。 */
 type WriteOp = "set" | "undo" | "unlock";
 
@@ -82,6 +86,8 @@ export class AgentsStore {
   log: Load<LogRecord[]> = empty();
   queue: Load<QueueItem[]> = empty();
   changes: Load<Change[]> = empty();
+  /** 待批准（全部会话的，还开着的和 7 天内的），新的在前。 */
+  approvals: Load<Approval[]> = empty();
   /** 旧 hubd 不认识 `agents`：不再问，重连后再试。 */
   unsupported = false;
   /** 配置页里选中的一项（只在内存里）。 */
@@ -96,6 +102,8 @@ export class AgentsStore {
   /** 每个对话还有几个 `session-set` 在等回复：最后一个回来才算存完。 */
   private sessionSaves = new Map<string, number>();
   private talks = new Map<string, Load<Talk>>();
+  /** 点卡片的保存状态，按待批准的编号。 */
+  private decisions = new Map<string, SaveState>();
   /** 在读的时候又要最新的：回来后再读一次（读的 op，或 `s:<会话>`）。 */
   private again = new Set<string>();
   private writes: { op: WriteOp; key: string; body: string }[] = [];
@@ -311,6 +319,51 @@ export class AgentsStore {
     this.host.changed();
   }
 
+  // ---- 待批准：群聊里的请示卡片 ----
+
+  /** 读待批准（群聊打开时、有在跑的派活时定时）；在读时又要的，回来后再读一次。 */
+  readApprovals(): void {
+    if (this.unsupported) return;
+    this.read("approvals", true);
+    this.host.changed();
+  }
+
+  /** 这个会话的待批准，新的在前。 */
+  approvalsOf(session: string): Approval[] {
+    return (this.approvals.data ?? []).filter((a) => a.session === session);
+  }
+
+  /** 点了卡片：批准 / 拒绝。先点的算数，回复里是那一条现在的样子（别处先定了的照它显示）。 */
+  decide(id: string, decision: "allow" | "deny"): void {
+    if (this.unsupported || !this.host.connected()) {
+      this.decisions.set(id, { saving: false, error: this.unsupported ? OLD_HUBD : NOT_CONNECTED });
+      this.host.changed();
+      return;
+    }
+    this.decisions.set(id, { saving: true, error: null });
+    this.transmit("decide", decideBody(id, decision), (reason) => this.decisions.set(id, { saving: false, error: reason }));
+    this.host.changed();
+  }
+
+  /** 某张卡片的保存状态。 */
+  decision(id: string): SaveState {
+    return this.decisions.get(id) ?? { saving: false, error: null };
+  }
+
+  private finishDecide(json: string | null, error: string | null): void {
+    const parsed = this.reply(json, error, parseDecide);
+    if (parsed.error === null) {
+      const rec = parsed.value.approval;
+      const data = this.approvals.data ?? [];
+      const at = data.findIndex((a) => a.id === rec.id);
+      const next = at < 0 ? [rec, ...data] : data.map((a, i) => (i === at ? rec : a));
+      this.approvals = { ...this.approvals, data: next };
+      this.decisions.set(rec.id, { saving: false, error: null });
+      return;
+    }
+    for (const [id, state] of this.decisions) if (state.saving) this.decisions.set(id, { saving: false, error: parsed.error });
+  }
+
   // ---- 讨论原话 ----
 
   talk(id: string): Load<Talk> {
@@ -349,6 +402,12 @@ export class AgentsStore {
         break;
       case "changes":
         this.finishRead("changes", json, error, parseChanges);
+        break;
+      case "approvals":
+        this.finishRead("approvals", json, error, parseApprovals);
+        break;
+      case "decide":
+        this.finishDecide(json, error);
         break;
       case "set":
       case "undo":
@@ -456,7 +515,7 @@ export class AgentsStore {
   }
 
   private failAll(reason: string): void {
-    for (const op of ["list", "log", "queue", "changes"] as const) this.failRead(op, reason);
+    for (const op of ["list", "log", "queue", "changes", "approvals"] as const) this.failRead(op, reason);
     this.again.clear();
     this.writes = [];
     for (const [key, state] of this.saves) if (state.saving) this.saves.set(key, { saving: false, error: reason });
@@ -466,5 +525,6 @@ export class AgentsStore {
       if (state.loading) this.patchSession(id, { loading: false, error: reason });
     }
     for (const [id, state] of this.talks) if (state.loading) this.talks.set(id, { ...state, loading: false, error: reason });
+    for (const [id, state] of this.decisions) if (state.saving) this.decisions.set(id, { saving: false, error: reason });
   }
 }

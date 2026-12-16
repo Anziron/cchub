@@ -20,7 +20,9 @@ const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const agent = (key: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({
   key, device: key.split("/")[0]!, exec: key.split("/")[1]!, enabled: true, model: "", effort: "", efforts: ["low", "medium", "high", "xhigh"],
   models: [], notes: "", scratch: "", online: true, login: "已登录", stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 },
-  locked: [], version: "", billing: "subscription", pause: null, observed: null, talk: true, ...extra,
+  locked: [], version: "", billing: "subscription", pause: null, observed: null, talk: true,
+  // 同 cc-agents 的默认：可改；codex 放行公司项目；设备上只有 codex 接派活，服务器上的都接。
+  tier: "write", company: key.endsWith("/codex"), works: key.startsWith("server/") || key.endsWith("/codex"), ...extra,
 });
 const withQuota = (used: number[], checkedAgo = 10): Partial<AgentInfo> => ({
   observed: {
@@ -58,9 +60,10 @@ test("悬停说明：开着自动、手动（带模型和旧 exe 存的强度）
 
 test("“自动”下面那行写 Claude 会派给谁、问谁（只算能用的，两台同种算一个）；都用不了、登记表没读到各有一句；和“新对话默认”无关", () => {
   const all = [agent("laptop/codex"), agent("desktop/codex"), agent("laptop/grok", { enabled: false }), agent("server/antigravity")];
-  assert.equal(autoHint(list(false, all)), "Claude 自己挑：派活给 ChatGPT，讨论问 ChatGPT、Antigravity", "这个对话开着就照开着说，默认关也一样");
-  assert.equal(autoHint(list(true, [agent("server/antigravity"), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
+  assert.equal(autoHint(list(false, all)), "Claude 自己挑：派活给 ChatGPT、Antigravity，讨论问 ChatGPT、Antigravity", "这个对话开着就照开着说，默认关也一样（12-16 起服务器上的也接派活）");
+  assert.equal(autoHint(list(true, [agent("server/antigravity", { works: false }), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
     "Claude 自己挑：讨论问 Antigravity", "暂停中的 ChatGPT 不算，没有能派活的就只写讨论");
+  assert.equal(autoHint(list(true, [agent("server/antigravity")])), "Claude 自己挑：派活给 Antigravity，讨论问 Antigravity", "12-16 起服务器上的也接派活（按 works）");
   assert.equal(autoHint(list(true, [agent("laptop/codex", { talk: false })])), "Claude 自己挑：派活给 ChatGPT", "不接讨论的只写派活");
   assert.equal(autoHint(list(true, [agent("laptop/grok", { login: "未登录" })])), "现在没有能用的智能体，Claude 自己做");
   assert.equal(autoHint(undefined), "Claude 自己挑派活、找谁讨论", "登记表还没读到");

@@ -141,6 +141,9 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
     [{ path: "settings.auto", old: false, new: true, by: "ui" }, "你把新对话的「协同」默认改成开"],
     [{ path: "settings.auto", old: true, new: false, by: "ui" }, "你把新对话的「协同」默认改成关"],
     [{ path: "agents.server/antigravity.model", old: "", new: "gemini-4-neon-high", by: "weird" }, "不知道谁把服务器的 Antigravity 的默认模型换成 gemini-4-neon-high"],
+    [{ path: "agents.server/antigravity.tier", old: "write", new: "read", by: "ui" }, "你把服务器的 Antigravity 的权限改成只读"],
+    [{ path: "agents.server/antigravity.company", old: false, new: true, by: "ui" }, "你给服务器的 Antigravity 放行了公司项目"],
+    [{ path: "agents.laptop/codex.company", old: true, new: false, by: "cli" }, "命令行不再给 laptop 的 ChatGPT 放行公司项目"],
   ];
   for (const [c, text] of cases) assert.equal(changeSentence(change(c)), text);
   assert.equal(changeSentence(change({ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }), false), "托管把默认模型换成 gpt-6.3-astra");

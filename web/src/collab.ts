@@ -46,18 +46,21 @@ export function collabLabel(c: Collab): string {
 export const defaultCollab = (list: Pick<AgentList, "settings"> | undefined | null): Collab =>
   list && !list.settings.auto ? { mode: "none" } : COLLAB_AUTO;
 
-const usable = (a: AgentInfo) => a.enabled && !a.pause && a.login !== "未登录" && a.login !== "未安装";
-const whyNot = (a: AgentInfo) => (!a.enabled ? "已停用" : a.pause ? "暂停中" : a.login);
+/** 能不能找它（「协同」手动选、@ 菜单）：启用、没暂停、登录了。 */
+export const usable = (a: AgentInfo) => a.enabled && !a.pause && a.login !== "未登录" && a.login !== "未安装";
+/** 用不了的一个原因（已停用、暂停中、未登录…）。 */
+export const whyNot = (a: AgentInfo) => (!a.enabled ? "已停用" : a.pause ? "暂停中" : a.login);
 
-const KIND_ORDER = ["codex", "grok", "antigravity"];
+/** 种类的先后：ChatGPT、Grok、Antigravity，别的按名字排在后面。 */
+export const KIND_ORDER = ["codex", "grok", "antigravity"];
 const rank = (kind: string) => (KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length);
-const kindsIn = (agents: AgentInfo[]) => [...new Set(agents.map((a) => a.exec))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+export const kindsIn = (agents: AgentInfo[]) => [...new Set(agents.map((a) => a.exec))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 
-/** “自动”下面那行：能用的里谁接派活（目前只有 codex）、谁接讨论。这个对话开着就照开着说（和“新对话默认”无关）。 */
+/** “自动”下面那行：能用的里谁接派活（设备上的 codex、服务器上的都接，按登记表的 `works`）、谁接讨论。这个对话开着就照开着说（和“新对话默认”无关）。 */
 export function autoHint(list: Pick<AgentList, "agents"> | undefined | null): string {
   if (!list) return "Claude 自己挑派活、找谁讨论";
   const ok = list.agents.filter(usable);
-  const runs = kindsIn(ok.filter((a) => a.exec === "codex")).map(agentName);
+  const runs = kindsIn(ok.filter((a) => a.works)).map(agentName);
   const talks = kindsIn(ok.filter((a) => a.talk)).map(agentName);
   const parts = [runs.length ? `派活给 ${runs.join("、")}` : "", talks.length ? `讨论问 ${talks.join("、")}` : ""].filter(Boolean);
   return parts.length ? `Claude 自己挑：${parts.join("，")}` : "现在没有能用的智能体，Claude 自己做";

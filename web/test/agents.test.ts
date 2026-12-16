@@ -7,6 +7,7 @@ import {
   usageRatio,
   parseAgentList, parseChanges, parseDailyCap, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
   statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, agentBrand, type AgentInfo,
+  parseApprovals, parseDecide, decideBody,
 } from "../src/agents.ts";
 
 const agent = (extra: object = {}) => ({
@@ -296,4 +297,54 @@ test("请求体", () => {
   assert.deepEqual(JSON.parse(talkBody("t-1")), { id: "t-1" });
   assert.deepEqual(JSON.parse(undoBody("c1")), { id: "c1" });
   assert.deepEqual(JSON.parse(unlockBody("laptop/codex", "model")), { agent: "laptop/codex", field: "model" });
+});
+
+// ---- 12-16「协同」放开权限（设计仓库 plans/agents-open.md 轮 2） ----
+
+test("别名认成种类：gemini、反重力、agy 是 Antigravity，chatgpt 是 ChatGPT（大小写都行），显示名和标志照种类", () => {
+  assert.deepEqual(["gemini", "反重力", "agy", "Gemini", "chatgpt", "ChatGPT"].map(agentName), ["Antigravity", "Antigravity", "Antigravity", "Antigravity", "ChatGPT", "ChatGPT"]);
+  assert.equal(agentText("server/agy"), "服务器的 Antigravity");
+  assert.deepEqual(["gemini", "chatgpt", "server/反重力"].map(agentBrand), ["antigravity", "codex", "antigravity"]);
+  assert.equal(agentName("cursor"), "cursor");
+});
+
+test("登记表的权限档、公司项目、接不接派活：照写的读；旧 cc-agents 没有时按它的默认（可改；codex 放行公司项目；设备上只有 codex 接派活、服务器上的都接）", () => {
+  const a = info({ tier: "read", company: false, works: true });
+  assert.deepEqual([a.tier, a.company, a.works], ["read", false, true]);
+  const old = info();
+  assert.deepEqual([old.tier, old.company, old.works], ["write", true, true]);
+  const one = (extra: object) => parseAgentList(list({ agents: [agent(extra)] })).value!.agents[0]!;
+  const grok = one({ key: "laptop/grok", exec: "grok" });
+  assert.deepEqual([grok.company, grok.works], [false, false]);
+  const agy = one({ key: "server/antigravity", device: "server", exec: "antigravity" });
+  assert.deepEqual([agy.company, agy.works], [false, true]);
+  assert.match(parseAgentList(list({ agents: [agent({ tier: 3 })] })).error!, /tier 不是字符串/);
+  assert.match(parseAgentList(list({ agents: [agent({ company: "yes" })] })).error!, /company 不是布尔值/);
+});
+
+const approval = (extra: object = {}) => ({
+  id: "a-20261216-061130-0f1e2d", created: "2026-12-16T06:11:30Z", expires: "2026-12-16T06:21:30Z", status: "pending",
+  agent: "server/antigravity", run: "20261216-061002-a1b2c3", session: "s1", project: "laptop:D:\\app", where: "device",
+  what: "git push origin main", why: "往外发东西，规则判不了", category: "", ...extra,
+});
+
+test("待批准（cc-agents hub approvals）：每条的字段都读出来，还没定的 by、decided_at 是空串；版本不对、缺必填的报错", () => {
+  const decided = approval({ id: "a-20261216-060000-aaaaaa", status: "denied", by: "ui", decided_at: "2026-12-16T06:01:00Z" });
+  const { value, error } = parseApprovals(JSON.stringify({ version: 1, approvals: [approval(), decided] }));
+  assert.equal(error, null);
+  assert.deepEqual(value![0], { ...approval(), by: "", decided_at: "" });
+  assert.deepEqual([value![1]!.status, value![1]!.by, value![1]!.decided_at], ["denied", "ui", "2026-12-16T06:01:00Z"]);
+  assert.equal(parseApprovals(JSON.stringify({ approvals: [] })).error, VERSION_MISMATCH);
+  assert.match(parseApprovals(JSON.stringify({ version: 1, approvals: [approval({ what: 1 })] })).error!, /what 不是字符串/);
+});
+
+test("点了卡片的回复（hub decide，不带 version）：改成了没有（先点的算数）和那一条；请求体写编号和决定", () => {
+  const ok = parseDecide(JSON.stringify({ ok: true, ...approval({ status: "allowed", by: "ui", decided_at: "2026-12-16T06:12:00Z" }) }));
+  assert.equal(ok.error, null);
+  assert.deepEqual([ok.value!.ok, ok.value!.approval.status, ok.value!.approval.id], [true, "allowed", "a-20261216-061130-0f1e2d"]);
+  const late = parseDecide(JSON.stringify({ ok: false, ...approval({ status: "expired", by: "timeout", decided_at: "2026-12-16T06:21:30Z" }) }));
+  assert.deepEqual([late.value!.ok, late.value!.approval.by], [false, "timeout"]);
+  assert.equal(parseDecide(JSON.stringify({ version: 2, ok: true, ...approval() })).error, VERSION_MISMATCH);
+  assert.match(parseDecide(JSON.stringify({ ...approval() })).error!, /ok 不是布尔值/);
+  assert.equal(decideBody("a-20261216-061130-0f1e2d", "deny"), '{"id":"a-20261216-061130-0f1e2d","decision":"deny"}');
 });

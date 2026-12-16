@@ -5,7 +5,7 @@
  * 规矩在服务器上（agent-config 的 `cc_agents_managed.py`：`quota_verdict`、暂停的种类；`cc-agents` 的 `gate`、`undo`），
  * 这里照着写成给人看的话；真正放不放行、撤不撤得了仍由服务器定，写不准只会说错，不会多派。
  */
-import { agentText, agoText, defaultChoice, isTime, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
+import { agentText, agoText, companyText, defaultChoice, isTime, tierName, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
 
 /** 自动派最多用到任一额度窗口的这么多（用户 12-12 定）；额度超过这么久没更新就当读不到。 */
 export const QUOTA_LIMIT = 80;
@@ -128,6 +128,7 @@ export function managedMark(a: Pick<AgentInfo, "locked" | "exec" | "observed" | 
 
 const FIELDS: Record<string, string> = {
   enabled: "启用", model: "默认模型", effort: "推理强度", notes: "备注", models: "可用模型", version: "版本", pause: "暂停", locked: "锁定", scratch: "临时目录",
+  tier: "权限", company: "公司项目",
 };
 const SETTINGS: Record<string, string> = { auto: "新对话默认开「协同」", daily_cap: "每天上限", tz: "时区", gate_model: "逐条审命令的模型" };
 const BY: Record<string, string> = { managed: "托管", ui: "你（cchub）", cli: "命令行", device: "设备上换的" };
@@ -194,6 +195,10 @@ function fieldSentence(who: string, c: Change, field: string, it: string, its: s
     }
     case "scratch":
       return zh(who, "把", its, "临时目录换成", text(c.new) || "（空）");
+    case "tier":
+      return zh(who, "把", its, "权限改成", tierName(text(c.new)));
+    case "company":
+      return c.new ? zh(who, "给", it, "放行了公司项目") : zh(who, "不再给", it, "放行公司项目");
     default:
       return zh(who, "改了", its, label);
   }
@@ -240,6 +245,10 @@ function previewValue(field: string, v: unknown): string {
       return ids(v).join("、") || "（空）";
     case "pause":
       return v && typeof v === "object" ? `暂停中：${text((v as Partial<Pause>).reason)}` : "不暂停";
+    case "tier":
+      return tierName(text(v));
+    case "company":
+      return companyText(v === true);
     default:
       return plain(v);
   }

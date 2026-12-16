@@ -8,10 +8,8 @@
 import type { Item, Task, Thread, ToolItem } from "./model.ts";
 
 // 和服务器上把关的钩子（agent-config 的 dispatch-gate.py）同一套：命令前面可以带路径、引号（`bash -c '…'`）、`timeout`、
-// 环境变量；heredoc 的正文是写进文件的文字，不算。设备页“等你批准的派活”（`agentsBrief.ts` 的 `dispatchText`）也用这几条。
+// 环境变量；heredoc 的正文是写进文件的文字，不算。设备页“等你批准的派活”（`agentsBrief.ts` 的 `dispatchText`）也用 `execCall`。
 const AT_COMMAND = String.raw`(?:^|[\s;&|(])["']?(?:[^\s;&|()"']*/)?`;
-export const RUN_COMMAND = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+run\s+(codex)\s+(ro|rw)\b`);   // 12-15 起只派 codex
-export const ASK_COMMAND = new RegExp(AT_COMMAND + String.raw`cc-exec["']?\s+ask\s+(?:--(?:follow|timeout)\s+\S+\s+)*["']?([^\s"';&|]+)`);
 export const CODEX_RO_COMMAND = new RegExp(AT_COMMAND + String.raw`botctl["']?\s+codex-ro\b`);
 const HEREDOC = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/;
 
@@ -33,10 +31,15 @@ export function withoutHeredocs(command: string): string {
 /** 一次派活或讨论：照命令里写的。 */
 export interface ExecCall {
   kind: "dispatch" | "talk";
-  /** 派活是执行器种类（`codex`）；讨论是写的对象（`auto`、种类、`<设备>/<种类>`，可带 `:模型`、`@强度`）。 */
+  /**
+   * 派活是写的智能体（旧写法 `codex`；12-16 的新写法是种类、别名（gemini）、`<设备>/<种类>` 或 `auto`）；讨论是写的对象
+   * （`auto`、种类、`<设备>/<种类>`，可带 `:模型`、`@强度`）。
+   */
   targets: string[];
-  /** 派活：只读调查 / 改代码。 */
+  /** 派活：只读调查 / 改代码（新写法按 `--tier`，read 是只读，别的和没写都是改代码）。 */
   mode?: "ro" | "rw";
+  /** 派活写了的权限档（`--tier`）。 */
+  tier?: string;
   /** 任务单 / 问题文件。 */
   file: string;
   /** 追问：接着哪一次讨论。 */
@@ -105,10 +108,19 @@ export function execCall(command: string): ExecCall | null {
   const args = argsOf(text.slice(match.index + match[0].length));
   if (args.some((arg) => arg === "--help" || arg === "-h")) return null;
   if (match[1] === "run") {
-    const { positional } = options(args, ["-m", "-e", "-t"]);
-    const [exec, mode, file] = positional;
-    if (exec !== "codex" || (mode !== "ro" && mode !== "rw") || !file || positional.length !== 3) return null;
-    return { kind: "dispatch", targets: [exec], mode, file };
+    const { positional, values } = options(args, ["-m", "-e", "-t", "--tier", "--type"]);
+    const tier = values.get("--tier");
+    const written = tier ? { tier } : {};
+    if (positional.length === 3) {
+      // 旧写法：设备上的 codex，`cc-exec run codex ro|rw <任务单>`。
+      const [exec, mode, file] = positional;
+      if (exec !== "codex" || (mode !== "ro" && mode !== "rw") || !file) return null;
+      return { kind: "dispatch", targets: [exec], mode, file, ...written };
+    }
+    // 新写法（12-16）：`cc-exec run <智能体|auto> <任务单>`，第二个不能是 ro / rw（那是旧写法缺了任务单）。
+    const [target, file] = positional;
+    if (positional.length !== 2 || !target || !file || target.startsWith("-") || file === "ro" || file === "rw") return null;
+    return { kind: "dispatch", targets: [target], mode: tier === "read" ? "ro" : "rw", file, ...written };
   }
   const { positional, values } = options(args, ["--follow", "--timeout"]);
   const [targets, file] = positional;
@@ -177,6 +189,9 @@ export function parseTalk(output: string): TalkOutput | null {
 export interface DispatchOutput {
   /** 派活编号，审查（`cc-exec review`）用。 */
   id?: string;
+  /** 干活的是谁（`<设备>/<种类>`）：服务器上的智能体（12-16）是 `server/<种类>`，设备上的是项目那台的。 */
+  agent?: string;
+  /** 项目在哪台电脑上。 */
   device?: string;
   exec?: string;
   /** 括号里怎么跑的：“只读，每条命令逐条把关，gpt-6.1-sol / high”。 */
@@ -194,6 +209,7 @@ export interface DispatchOutput {
 }
 
 const RUN_START = /^\[[\d:]+\] 在 (\S+) 上运行 (\S+?)（(.*)），派活编号 ([\w-]+)，日志 /m;
+const SERVER_HOW = "在服务器的沙箱里";
 const RUN_END = /^\[[\d:]+\] 结束，用时 (\d+) 秒，退出码 (-?\d+)$/m;
 const RUN_QUEUED = /^(\S+) 离线，这次没跑：已排队，派活编号 ([\w-]+)。.*$/m;
 const RUN_VERDICT = /^核对结果：(通过|有问题)/;
@@ -226,9 +242,11 @@ export function parseDispatch(output: string): DispatchOutput | null {
   const conclusion = parts.get("==== 结论 ====")?.join("\n").trim();
   const check = parts.get("==== 自动核对 ====")?.join("\n").trim();
   if (!start && conclusion === undefined && !verdict) return null;
+  // 服务器上的智能体：括号里以“在服务器的沙箱里”开头（cc-exec 的 `dispatch`）。
+  const agent = start ? `${start[3]!.startsWith(SERVER_HOW) ? "server" : start[1]!}/${start[2]!}` : undefined;
   return {
     ...(id ? { id } : {}),
-    ...(start ? { device: start[1]!, exec: start[2]!, how: start[3]! } : {}),
+    ...(start ? { agent, device: start[1]!, exec: start[2]!, how: start[3]! } : {}),
     ...(end ? { seconds: Number(end[1]), code: Number(end[2]) } : {}),
     ...(conclusion !== undefined ? { conclusion } : {}),
     ...(check !== undefined ? { check } : {}),

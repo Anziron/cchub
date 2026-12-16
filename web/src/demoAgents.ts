@@ -8,6 +8,7 @@
 // 输入框「协同」：`?collab=only|model|none|legacy` 每个对话一开始的样子（model 是手动选了 codex 和模型，legacy 是旧 exe 存的带模型、
 // 强度），`?autoassign=off` 新对话默认关（默认开，和正式登记表一样）；
 // `?people=1|2|3` 是参与者回复里带几个（3 个时 codex 在跑；选单不再显示）。
+// 群聊（`?s=group`，12-16）：待批准 `approvals` 和点卡片 `decide`（`?decide=late` 回“已经在「派活」对话里定了”）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
 import type { UiEvent } from "./generated/UiEvent.ts";
 
@@ -186,12 +187,18 @@ const PAUSED = { kind: "failures", reason: "连续 3 次派活失败，暂停 1 
 /** `?scene=agents-paused` 里点了“马上恢复”。 */
 let resumed = false;
 
+/** 权限档、公司项目、接不接派活（12-16，同 cc-agents 的 tier_of、company_of、takes_work）。 */
+const withAccess = (a: Obj): Obj => {
+  const tier = typeof a.tier === "string" ? a.tier : "write";
+  return { ...a, tier, company: typeof a.company === "boolean" ? a.company : a.exec === "codex", works: tier !== "research" && (a.device === "server" || a.exec === "codex") };
+};
+
 const listJson = (scene: string | null) =>
   JSON.stringify({
     version: 1,
     settings: scene === "agents-broken" ? { ...settings, broken: "registry.json 第 12 行不是合法的 JSON" } : settings,
     used_today: 3,
-    agents: sceneAgents(scene),
+    agents: sceneAgents(scene).map(withAccess),
     devices: scene === "agents-empty" ? [] : devices,
   });
 
@@ -214,11 +221,12 @@ function apply(path: string, value: unknown): string | null {
     settings.daily_cap = value;
     return null;
   }
-  const m = /^agents\.(.+)\.(enabled|notes|model|effort)$/.exec(path);
+  const m = /^agents\.(.+)\.(enabled|notes|model|effort|tier|company)$/.exec(path);
   const agent = m && agents.find((a) => a.key === m[1]);
   if (!m || !agent) return `cc-agents: 不能改 ${path}`;
-  if (m[2] === "enabled" && typeof value !== "boolean") return `cc-agents: ${path} 要是 true 或 false`;
-  if (m[2] !== "enabled" && typeof value !== "string") return `cc-agents: ${path} 要是字符串`;
+  if ((m[2] === "enabled" || m[2] === "company") && typeof value !== "boolean") return `cc-agents: ${path} 要是 true 或 false`;
+  if (m[2] === "tier" && !["research", "read", "write", "full"].includes(String(value))) return `cc-agents: ${path} 只能是 research / read / write / full`;
+  if (m[2] !== "enabled" && m[2] !== "company" && typeof value !== "string") return `cc-agents: ${path} 要是字符串`;
   changes.unshift({ id: `c-demo-${changes.length}`, at: iso(0), path, old: agent[m[2]], new: value, by: "ui" });
   agent[m[2]] = value;
   agent.locked = [...new Set([...(agent.locked as string[]), m[2]])];
@@ -270,6 +278,30 @@ function presetCollab(): Obj | null {
   if (c === "none") return { mode: "none" };
   return null;
 }
+
+// ---- 待批准（群聊里的请示卡片，`?s=group`） ----
+
+/** 群聊场景里 Claude 派给服务器上的 Antigravity 的那次（demo.ts 的输出里同一个编号）。 */
+export const GROUP_RUN = "20261216-062005-7d1f0b";
+const GROUP_LIVE_RUN = "20261216-064010-5e6f70";
+const approvalRec = (id: string, ago: number, extra: Obj): Obj => ({
+  id, created: iso(ago), expires: iso(ago - 10), status: "pending", agent: "server/antigravity", run: GROUP_RUN, session: "group",
+  project: "laptop:D:\\work\\demo-api", where: "device", what: "", why: "", category: "", ...extra,
+});
+const approvals: Obj[] = [
+  approvalRec("a-20261216-064130-0f1e2d", 1, {
+    run: GROUP_LIVE_RUN, what: "npm publish --access public",
+    why: "往外发东西：会把包发布到 npm 公开仓库，任务单里没说要发布，规则和模型都判不了",
+  }),
+  approvalRec("a-20261216-062130-aaaaaa", 24, {
+    what: "git push origin fix-retry", why: "往外发东西（git push），任务单只说改代码",
+    status: "denied", by: "ui", decided_at: iso(23),
+  }),
+  approvalRec("a-20261216-062200-bbbbbb", 23, {
+    where: "box", what: "curl -sS https://registry.npmjs.org/undici | head -c 2000",
+    why: "在服务器的沙箱里连外网查一个依赖的版本，规则判不了是不是往外发东西", status: "allowed", by: "bot", decided_at: iso(22),
+  }),
+];
 
 /** 这个对话实际是什么（同服务器）：设过的照设的；没设过的跟“新对话默认”。 */
 const collabOf = (session: string): Obj => (choices.has(session) ? choices.get(session) : presetCollab()) ?? (settings.auto ? { mode: "auto" } : { mode: "none" });
@@ -333,6 +365,22 @@ export function demoAgents(op: string, body: string, scene: string | null, emit:
       if (input.id === TALK) reply(talk);
       else reply(null, `cc-agents: 没有讨论 ${String(input.id)}`);
       break;
+    case "approvals":
+      reply({ version: 1, approvals });
+      break;
+    case "decide": {
+      const rec = approvals.find((a) => a.id === input.id);
+      if (!rec) {
+        reply(null, `cc-agents: 没有待批准 ${String(input.id)}（超过 7 天已清理，或编号写错了）`);
+        break;
+      }
+      // `?decide=late`：你点之前已经在「派活」对话里批准了（先点的算数）。
+      if (params().get("decide") === "late" && rec.status === "pending") Object.assign(rec, { status: "allowed", by: "bot", decided_at: iso(0) });
+      const ok = rec.status === "pending";
+      if (ok) Object.assign(rec, { status: input.decision === "allow" ? "allowed" : "denied", by: "ui", decided_at: iso(0) });
+      reply({ ok, ...rec });
+      break;
+    }
     default:
       reply(null, `cc-agents: 不认识的操作 ${op}`);
   }

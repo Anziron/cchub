@@ -744,7 +744,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 .diff .a { background: var(--add-bg); color: var(--add); }
 .diff .d { background: var(--del-bg); color: var(--del); }
 .step .diff { margin-left: 21px; }
-/* 对话里派活、讨论那一块（CollabStep.tsx）：一行是标志、谁、做什么，状态跟在后面不随标题截断；展开是各家原话 / 结论和自动核对 */
+/* 群聊里派活、讨论那一行（GroupMessage.tsx 的 GroupCall）：标志、做什么，状态跟在后面不随标题截断；原因、排队的话写在下面 */
 .exec-step > summary .exec-title { color: var(--text-2); }
 .exec-icons { display: inline-flex; flex: none; align-items: center; }
 .exec-icons > * + * { margin-left: -3px; }
@@ -754,16 +754,51 @@ a.link:hover { text-decoration-thickness: 2px; }
 .exec-status.warn { color: var(--warn); }
 .exec-status.bad { color: var(--del); }
 .exec-status.quiet { color: var(--faint); }
-/* 全局的 .body 是横排的 flex（主区域布局），这里的原因、原话、结论要竖着排满 */
+/* 全局的 .body 是横排的 flex（主区域布局），这里的原文要竖着排满 */
 .step .body.exec-body { display: block; }
-.exec-body h5 { display: flex; align-items: center; gap: 6px; margin: 10px 0 2px; color: var(--text-2); font: 600 12.5px/1.6 var(--sans); }
-.exec-body h5 small { color: var(--faint); font-weight: 400; }
-.exec-answer + .exec-answer { margin-top: 8px; padding-top: 2px; border-top: 1px solid var(--line); }
-.exec-foot { display: block; margin-top: 6px; color: var(--faint); font-size: 11.5px; }
-.exec-body .exec-bad { color: var(--del); }
-.exec-body .exec-ok { color: var(--ok); }
 .exec-check .bad { color: var(--del); }
 .exec-check .ok { color: var(--ok); }
+.gc-call { margin: 2px 0; }
+.gc-reason { margin: 0 0 6px 21px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.gc-reason.bad { color: var(--del); }
+.gc-reason.warn { color: var(--warn); }
+.gc-reason.quiet { color: var(--faint); }
+/* 群聊（groupChat.ts）：Claude 那一段、别家的每一条前面一行标志和名字；别家的话放在卡片里，长的先显示几行 */
+.gc-head { display: flex; align-items: center; gap: 7px; margin: 20px 0 4px; color: var(--text); font: 600 13px/1.5 var(--sans); }
+.gc-head > svg { flex: none; }
+.gc-head small { min-width: 0; overflow: hidden; color: var(--faint); font-weight: 400; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.gc-claude + .reply { margin-top: 6px; }
+.gc-msg { margin: 0 0 10px; }
+.gc-card { padding: 10px 14px 12px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.gc-msg.bad .gc-card { box-shadow: 0 0 0 1px var(--del-bg), inset 3px 0 0 var(--del); }
+.gc-msg.warn .gc-card { box-shadow: 0 0 0 1px var(--line), inset 3px 0 0 var(--warn); }
+.gc-card .reply { margin: 0; font-size: 15px; }
+.gc-text { position: relative; }
+.gc-text.clamped { max-height: 14em; overflow: hidden; }
+/* 渐隐用盖在上面的渐变，不用 mask（mask 会让每一条单独合成） */
+.gc-text.faded::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 3.2em; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; }
+.gc-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 2px 8px 2px 0; color: var(--muted); font-size: 12.5px; }
+.gc-more:hover { color: var(--text); }
+.gc-card .gc-check { margin-top: 8px; }
+.gc-check.ok > summary > svg:first-child { color: var(--ok); }
+.gc-check.bad > summary, .gc-check.bad > summary > svg:first-child { color: var(--del); }
+.gc-check .output { margin: 4px 0 0 21px; }
+.gc-foot { display: block; margin-top: 6px; color: var(--faint); font-size: 11.5px; }
+.gc-notes { margin: 8px 0 0; padding: 7px 0 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.7; list-style: none; }
+.gc-notes .bad { color: var(--del); }
+.gc-bad { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--del); font-size: 13px; line-height: 1.6; }
+/* 请示卡片：要做什么（等宽）、为什么问你，批准 / 拒绝和还剩几分钟；等你点的时候整张卡片描强调色 */
+.gc-request.open .gc-card { box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
+.gc-ask-what { margin: 0; color: var(--text-2); font-size: 13px; }
+.gc-request .cmd { margin: 6px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--code-bg); color: var(--text-2); font: 12.5px/1.55 var(--mono); letter-spacing: 0; overflow-x: auto; white-space: pre-wrap; word-break: break-all; max-height: 12em; overflow-y: auto; }
+.gc-why { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.gc-request .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.gc-left { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.gc-decided { margin: 10px 0 0; font-size: 12.5px; }
+.gc-decided.ok { color: var(--ok); }
+.gc-decided.warn { color: var(--warn); }
+/* 用户消息里认得出的 @（会转给那一家） */
+.user-text .mention { padding: 0 3px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .stopped { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--muted); font-size: 12.5px; }
 .stopped::before, .stopped::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .show-earlier { display: block; margin: 4px auto 14px; padding: 4px 12px; border-radius: var(--r-md); color: var(--muted); font-size: 12px; }
@@ -864,6 +899,11 @@ a.link:hover { text-decoration-thickness: 2px; }
 .commands b { overflow: hidden; color: var(--text); font: 500 12.5px var(--mono); letter-spacing: 0; white-space: nowrap; text-overflow: ellipsis; }
 .commands em { color: var(--faint); font-style: normal; font-weight: 400; }
 .commands small { overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+/* @ 菜单：沿用命令菜单，名字前面是那家的标志；用不了的变淡、不能选 */
+.mention-menu .mention-name { display: flex; align-items: center; gap: 6px; font: 500 13px var(--sans); }
+.mention-menu .mention-name > svg { flex: none; }
+.mention-menu button.off { cursor: default; opacity: .55; }
+.mention-menu button.off:hover { background: none; }
 
 /* 新会话页 */
 .welcome { display: flex; flex: 1; flex-direction: column; justify-content: center; width: min(var(--column), calc(100% - 48px)); margin: 0 auto; padding-bottom: 10vh; }

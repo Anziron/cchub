@@ -117,6 +117,12 @@ export interface AgentInfo {
   observed: Observed | null;
   /** 能不能讨论（`cc-exec ask`）。 */
   talk: boolean;
+  /** 权限档（设备页「权限」，12-16）：`research` 查资料 / `read` 只读 / `write` 可改（没设过的默认）/ `full` 完全放开。 */
+  tier: string;
+  /** 公司项目（git 远端不是你自己的 GitHub）放不放行：放行了「协同」自动派活才会挑它，点名的照常派。 */
+  company: boolean;
+  /** 接不接派活：设备上只有 codex，服务器上的都接；权限档是查资料的谁都不接（只讨论）。 */
+  works: boolean;
 }
 
 /** 托管探测到的设备上的执行器（登记了没有）。 */
@@ -275,6 +281,35 @@ export interface Talk {
   rounds: TalkRound[];
 }
 
+/**
+ * 一条待批准（12-16，`cc-agents approvals`）：服务器上的智能体干活时拿不准的事，等你在对话里（或 bot「派活」对话里）点；
+ * 10 分钟没人点算过期（按拒绝）。先点的算数。
+ */
+export interface Approval {
+  id: string;
+  created: string;
+  expires: string;
+  /** `pending` 等你点 / `allowed` / `denied` / `expired`（没人点）。 */
+  status: string;
+  /** `<设备>/<种类>`（服务器上的是 `server/<种类>`）。 */
+  agent: string;
+  /** 哪次派活（派活编号）。 */
+  run: string;
+  /** cchub 的会话；不是对话里派的是空串。 */
+  session: string;
+  project: string;
+  /** 在哪儿做：`device` 项目那台电脑上（经 pcrun），`box` 服务器的沙箱里。 */
+  where: string;
+  /** 要做什么（命令原文等）。 */
+  what: string;
+  /** 把关为什么拿不准。 */
+  why: string;
+  category: string;
+  /** 谁定的：`ui` 你在 cchub 里、`bot` 在「派活」对话里、`cli` 命令行、`timeout` 没人点；还没定是空串。 */
+  by: string;
+  decided_at: string;
+}
+
 /** 配置页里选中的一项：总览（`auto`）、派活记录、托管记录，或某个执行器的 `key`。 */
 export type AgentSel = "auto" | "log" | "changes" | (string & {});
 
@@ -326,7 +361,8 @@ function list(o: Obj, key: string, what: string): unknown[] {
 }
 
 /** 读一行 JSON 并检查版本；`run` 里抛 `Bad` 就变成错误文字。 */
-function parse<T>(text: string, what: string, run: (o: Obj) => T): Parsed<T> {
+/** `versionOptional`：回复可以不带 `version`（`hub decide` 回的就是那一条记录），带了就要对得上。 */
+function parse<T>(text: string, what: string, run: (o: Obj) => T, versionOptional = false): Parsed<T> {
   try {
     let json: unknown;
     try {
@@ -335,7 +371,7 @@ function parse<T>(text: string, what: string, run: (o: Obj) => T): Parsed<T> {
       return { value: null, error: `${what}的内容不是 JSON，服务器上的 cc-agents 可能和桌面端版本不匹配` };
     }
     const o = object(json, what);
-    if (o.version !== AGENTS_VERSION) return { value: null, error: VERSION_MISMATCH };
+    if (o.version !== AGENTS_VERSION && !(versionOptional && o.version === undefined)) return { value: null, error: VERSION_MISMATCH };
     return { value: run(o), error: null };
   } catch (error) {
     if (error instanceof Bad) return { value: null, error: error.message };
@@ -413,10 +449,14 @@ function agent(x: unknown): AgentInfo {
   if (online !== null && online !== undefined && typeof online !== "boolean") throw new Bad(`${what}的 online 不是布尔值或空`);
   const stats = o.stats === undefined ? {} : object(o.stats, `${what}的成绩`);
   const count = (name: string) => optional<number>(stats, name, `${what}的成绩`, isNum, "数字") ?? 0;
+  const device = str(o, "device", what);
+  const exec = str(o, "exec", what);
+  // 旧 cc-agents（12-16 之前）没有这三项：照它当时的规矩补（cc-agents 的 tier_of、company_of、takes_work）。
+  const tier = optional<string>(o, "tier", what, isStr, "字符串") ?? "write";
   return {
     key,
-    device: str(o, "device", what),
-    exec: str(o, "exec", what),
+    device,
+    exec,
     enabled: bool(o, "enabled", what),
     model: optionalText(o, "model", what),
     effort: optionalText(o, "effort", what),
@@ -433,6 +473,9 @@ function agent(x: unknown): AgentInfo {
     pause: pause(o.pause, `${what}的暂停`),
     observed: observed(o.observed, `${what}的探测`),
     talk: optional<boolean>(o, "talk", what, isBool, "布尔值") ?? false,
+    tier,
+    company: optional<boolean>(o, "company", what, isBool, "布尔值") ?? exec === "codex",
+    works: optional<boolean>(o, "works", what, isBool, "布尔值") ?? (tier !== "research" && (device === "server" || exec === "codex")),
   };
 }
 
@@ -642,6 +685,39 @@ export function parseChanges(text: string): Parsed<Change[]> {
   );
 }
 
+function approval(x: unknown): Approval {
+  const o = object(x, "待批准");
+  const id = str(o, "id", "待批准");
+  const what = `待批准 ${id}`;
+  const text = (key: string) => str(o, key, what);
+  return {
+    id,
+    created: text("created"),
+    expires: text("expires"),
+    status: text("status"),
+    agent: text("agent"),
+    run: text("run"),
+    session: optionalText(o, "session", what),
+    project: optionalText(o, "project", what),
+    where: text("where"),
+    what: text("what"),
+    why: optionalText(o, "why", what),
+    category: optionalText(o, "category", what),
+    by: optionalText(o, "by", what),
+    decided_at: optionalText(o, "decided_at", what),
+  };
+}
+
+/** `approvals`：待批准，新的在前（还开着的和 7 天内的）。 */
+export function parseApprovals(text: string): Parsed<Approval[]> {
+  return parse(text, "待批准", (o) => list(o, "approvals", "待批准").map(approval));
+}
+
+/** `decide` 的回复：改成了没有（`ok`：不是还在等的就没改，比如已在「派活」对话里点过、过期了）和那一条现在的样子。 */
+export function parseDecide(text: string): Parsed<{ ok: boolean; approval: Approval }> {
+  return parse(text, "批准结果", (o) => ({ ok: bool(o, "ok", "批准结果"), approval: approval(o) }), true);
+}
+
 /** 旧 hubd 不认识 `agents` 请求时回的报错（见 ws.rs 的 `serve`、model.ts 的 `serverErrorText`）。 */
 export function isAgentsUnsupported(message: string): boolean {
   return message.startsWith("无法解析消息：unknown variant `agents`");
@@ -651,13 +727,15 @@ export function isAgentsUnsupported(message: string): boolean {
 
 /** `set` 能改的路径。 */
 export const settingPath = (name: "auto" | "daily_cap") => `settings.${name}`;
-export const agentPath = (key: string, name: "enabled" | "notes" | "model" | "effort") => `agents.${key}.${name}`;
+export const agentPath = (key: string, name: "enabled" | "notes" | "model" | "effort" | "tier" | "company") => `agents.${key}.${name}`;
 
 export const setBody = (path: string, value: unknown) => JSON.stringify({ path, value });
 export const participantsBody = (session: string) => JSON.stringify({ session });
 export const talkBody = (id: string) => JSON.stringify({ id });
 export const undoBody = (id: string) => JSON.stringify({ id });
 export const unlockBody = (agent: string, field: string) => JSON.stringify({ agent, field });
+/** 点了待批准的卡片（by 由服务器记成 ui）。 */
+export const decideBody = (id: string, decision: "allow" | "deny") => JSON.stringify({ id, decision });
 
 /** 存「协同」限制：自动不存（null）；只用某一个只带非空的模型、强度（只有旧 exe 存过）。 */
 export function sessionSetBody(session: string, collab: Collab): string {
@@ -791,9 +869,16 @@ export function zh(...parts: string[]): string {
   }, "");
 }
 
-/** 智能体的显示名，大小写照官方（用户 12-15 定：codex 叫 ChatGPT）；种类本身（登记表、命令里的 `codex`）不变，别的种类原样。 */
+/**
+ * 别名 → 种类（cc-exec、钩子 `collab-context` 认的同一套：gemini、反重力、agy 是 antigravity，chatgpt 是 codex；
+ * 大小写都行）；不是别名的原样返回。
+ */
+const ALIASES: Record<string, string> = { gemini: "antigravity", 反重力: "antigravity", agy: "antigravity", chatgpt: "codex" };
+export const kindOfAlias = (name: string): string => ALIASES[name.toLowerCase()] ?? name;
+
+/** 智能体的显示名，大小写照官方（用户 12-15 定：codex 叫 ChatGPT）；种类本身（登记表、命令里的 `codex`）不变，别名照种类，别的种类原样。 */
 const AGENT_NAMES: Record<string, string> = { codex: "ChatGPT", grok: "Grok", antigravity: "Antigravity" };
-export const agentName = (kind: string): string => AGENT_NAMES[kind] ?? kind;
+export const agentName = (kind: string): string => AGENT_NAMES[kindOfAlias(kind)] ?? kind;
 
 /** `<设备>/<种类>` 写成“laptop 的 ChatGPT”（中枢自己写“服务器的 Antigravity”）；只有种类的写显示名。 */
 export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", agentName(ref.slice(ref.indexOf("/") + 1))) : agentName(ref));
@@ -804,7 +889,7 @@ const BRANDS: readonly string[] = ["codex", "grok", "antigravity"] satisfies Age
 
 /** 种类或 `<设备>/<种类>` 用哪个产品标志（用户 12-15 要真实的产品图标）；别的种类、空的是 null，画通用图标。 */
 export const agentBrand = (ref: string): AgentBrand | null => {
-  const kind = ref.slice(ref.lastIndexOf("/") + 1);
+  const kind = kindOfAlias(ref.slice(ref.lastIndexOf("/") + 1));
   return BRANDS.includes(kind) ? (kind as AgentBrand) : null;
 };
 
@@ -859,6 +944,22 @@ export function agentFlags(a: Pick<AgentInfo, "enabled" | "login" | "pause">): {
   else if (a.login === "未安装") flags.push({ text: "未安装", tone: "bad" });
   return flags;
 }
+
+/**
+ * 权限档（设备页「权限」，用户 12-16 定四档，默认可改）：显示名和说明。服务器上的智能体在沙箱里经挂载做项目，电脑上的
+ * 命令逐条把关（规则 → 模型 → 卡片）；设备上的 ChatGPT 改代码照旧每次先出卡片。
+ */
+export const TIERS: { value: string; name: string; hint: string }[] = [
+  { value: "research", name: "查资料", hint: "只上网查、回答问题，不接派活" },
+  { value: "read", name: "只读", hint: "项目只读，电脑上只能跑读的命令" },
+  { value: "write", name: "可改", hint: "能改项目里的代码、跑测试；往外发东西、改项目外的文件、用凭据连别的系统、装软件先请示" },
+  { value: "full", name: "完全放开", hint: "电脑上的命令不经把关（照记日志）；服务器上的东西照样看不到" },
+];
+export const tierName = (tier: string): string => TIERS.find((t) => t.value === tier)?.name ?? tier;
+/** 公司项目这一项的值。 */
+export const companyText = (on: boolean): string => (on ? "放行" : "不放行");
+/** 只接讨论（设备上的 grok、反重力）：不显示「权限」「公司项目」；查资料档的也不接派活，但要能改回来。 */
+export const talkOnly = (a: Pick<AgentInfo, "works" | "tier">): boolean => !a.works && a.tier !== "research";
 
 /** 设备上的默认模型 / 强度的显示名。 */
 export const defaultChoice = (value: string): string => value || "设备上的默认";

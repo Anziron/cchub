@@ -4,7 +4,7 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
-import { demoAgents } from "./demoAgents.ts";
+import { demoAgents, GROUP_RUN } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -45,6 +45,18 @@ if (params.get("models")) localStorage.setItem("cchub.usageModelView", params.ge
 // `?hover=<选择器>`：元素出现后模拟鼠标移上去，用来截图检查悬停浮层。
 // 统计数据异步到达；无头浏览器的虚拟时钟会跑在网络加载前面，不能按定时等，要看元素出现。
 if (params.get("hover")) whenPresent(params.get("hover")!, (el) => el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+// `?focus=<选择器>`：元素出现后让它拿到焦点（无头截图里触屏不自动聚焦输入框；配合 `?draft=@` 看 @ 菜单）。
+if (params.get("focus")) {
+  whenPresent(params.get("focus")!, (el) => {
+    (el as HTMLElement).focus();
+    // 光标放到最后（像刚打完字），@ 菜单才认得出光标前的 @。改光标不会让 React 的 onSelect 响（Chrome 在输入框里的
+    // selectionchange 不冒泡到 document），补一个 keyup，React 就去读光标了（真打字时 onChange、keyup 都会读）。
+    if (el instanceof HTMLTextAreaElement) {
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+    }
+  });
+}
 
 function whenPresent(selector: string, run: (el: Element) => void): void {
   const observer = new MutationObserver(() => {
@@ -325,6 +337,73 @@ const collabLines = [
   collabTool("c-move", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-store.md`, description: "派 codex 改代码" }),
   JSON.stringify({ type: "control_request", request_id: "collab-ask", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-store.md`, description: "派 codex 改代码" }, tool_use_id: "c-move" } }),
 ];
+
+/**
+ * `?s=group`：群聊（12-16「协同」放开权限）：@ 了 Antigravity 问方案（长回答先显示几行），派服务器上的 Antigravity 改代码
+ * （结论、自动核对，中途两条请示：一条你拒了、一条在「派活」对话里批了），第三轮又派一次、停在等你点的请示卡片上
+ * （demoAgents.ts 的 `approvals`；`?decide=late` 点的时候已经在别处定了）。输出照 cc-exec 的格式写。
+ */
+const GROUP_TALK = "t-20261216-061502-4c9e1a";
+const longAnswer = [
+  "按会话分文件。理由按重要性排：",
+  "",
+  "1. **清理就是删目录**：hubd 每天按保留期删会话目录，文件跟着目录走，不用另外做 VACUUM，也不会有删了一半的库。",
+  "2. **坏了只坏一个**：一个会话的文件写坏了，读到坏行截断就行；SQLite 文件坏了要整个修。",
+  "3. **并发简单**：同一时间只有一个进程写同一个会话，按文件天然不抢锁。",
+  "4. **搬目录方便**：缓存搬家就是移动一个文件夹。",
+  "",
+  "SQLite 的好处是查询方便（跨会话搜索、统计），但现在没有这个需求；以后要搜，可以另建一个只读的索引，不影响按文件存。",
+  "",
+  "要注意的两点：",
+  "",
+  "- 文件名用会话 ID，别用标题（会改名）；",
+  "- 写的时候先写临时文件再改名，断电不会留下半截。",
+].join("\n");
+const groupLines = [
+  user("@Antigravity 存会话用 SQLite 还是按会话分文件？你怎么看"),
+  assistant("g-t0", [{ type: "text", text: "好，我把原话转给 Antigravity。" }]),
+  ...writeTask("g-w1", ".cc/q-store.md", "# 存会话用 SQLite 还是按会话分文件？"),
+  collabTool("g-ask", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec ask antigravity .cc/q-store.md`, description: "问 Antigravity" }),
+  collabResult("g-ask", [
+    `讨论 ${GROUP_TALK} 第 1 轮：问 server/antigravity（按写的）`,
+    "",
+    "==== server/antigravity（gemini-4-neon-high），用时 47 秒 ====",
+    longAnswer,
+    "",
+    `讨论编号 ${GROUP_TALK}。追问：把新问题写进文件，cc-exec ask auto <文件> --follow ${GROUP_TALK}；各家原话：cc-agents talk get ${GROUP_TALK}`,
+  ].join("\n")),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 61000, num_turns: 3 }),
+  user("那就按文件。把三处重试逻辑抽成 retry()，交给它改，改完你审查。"),
+  assistant("g-t1", [{ type: "text", text: "派给服务器上的 Antigravity 改代码，它做完我审查、跑检查。" }]),
+  ...writeTask("g-w2", ".cc/task-retry.md", "# 把三处重试逻辑抽成 retry()\n\n范围：src/http.ts、src/retry.ts\n完成后运行：npm test"),
+  collabTool("g-run", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run antigravity .cc/task-retry.md --type 重构`, description: "派 Antigravity 改代码" }),
+  collabResult("g-run", [
+    "项目归属：你自己的",
+    `[06:20:05] 在 laptop 上运行 antigravity（在服务器的沙箱里，权限档可改，请示和电脑上的命令逐条把关，gemini-4-neon-high），派活编号 ${GROUP_RUN}，日志 .cc/antigravity.log`,
+    `[06:21:30] 等你批准（a-20261216-062130-aaaaaa）：server/antigravity 要在电脑上执行 git push origin fix-retry（往外发东西）。在 cchub 对话里或 bot「派活」对话里点；10 分钟没人点按拒绝`,
+    "[06:24:05] 结束，用时 240 秒，退出码 0",
+    "==== 结论 ====",
+    "抽成了 `retry()`（`src/retry.ts`），`src/http.ts` 里三处调用都换了；`npm test` 5 个都过。推送被拒，改动留在工作区。",
+    "",
+    "---",
+    "状态：完成",
+    "把关：放行 14 条、拒绝 1 条（规则 13、模型 0、你 2、超时 0、出错 0）；被拒的：git push origin fix-retry",
+    "==== 自动核对 ====",
+    "本次改动 2 个文件：src/http.ts、src/retry.ts",
+    "✓ 都在任务单的范围里",
+    "重跑任务单「完成后运行」的命令（以这里的结果为准，不只看执行器的汇报）：",
+    "$ npm test",
+    "✓ 退出码 0，用时 8 秒",
+    "核对结果：通过",
+    `派活编号 ${GROUP_RUN}：审查完运行 cc-exec review ${GROUP_RUN} pass|fail [说明]`,
+  ].join("\n")),
+  assistant("g-t2", [{ type: "text", text: "看过改动了：`retry()` 的退避和原来一致，三处调用都换对了。审查通过，我已经提交。" }]),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 312000, num_turns: 6 }),
+  user("再把会话文件的读写收进 store 模块，也交给它。"),
+  ...writeTask("g-w3", ".cc/task-store.md", "# 把会话文件的读写收进 store 模块\n\n范围：src/store/"),
+  collabTool("g-live", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run antigravity .cc/task-store.md`, description: "派 Antigravity 改代码" }),
+  JSON.stringify({ type: "system", subtype: "task_started", task_id: "glive01", tool_use_id: "g-live", description: "派 Antigravity 改代码", task_type: "local_bash", is_backgrounded: false }),
+];
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
@@ -358,6 +437,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ] }] : []),
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
   ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
+  ...(params.get("s") === "group" ? [{ id: "group", title: "重试逻辑交给 Antigravity", running: true, cwd: COLLAB_DIR, lines: groupLines }] : []),
   // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
   ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
     user("把重试逻辑抽成一个函数，改代码交给 codex。"),
@@ -409,7 +489,9 @@ export function setupDemo(store: Store): void {
   const long = Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 行：补充说明，输入框变高后滚动条和发送按钮的位置。`).join("\n");
   // 草稿要在输入框挂载前写好：无头浏览器的虚拟时钟到点就截图，之后的重画赶不上。
   const key = params.get("s") ?? NEW_DRAFT;
-  store.setDraft(key, scene === "queue" || params.get("draft") === "long" ? long : "");
+  // `?draft=long` 是一段长文字，别的照写（`?draft=%40` 是一个 @）。
+  const draft = params.get("draft");
+  store.setDraft(key, scene === "queue" || draft === "long" ? long : draft ?? "");
   // 项目内一个；项目外同设备的一个（自动挂载所在目录后可读）；盘符根目录下的一个（不挂整个盘，标黄）。
   if (scene === "queue") store.dropFiles(key, ["D:\\work\\src\\auth.py", "C:\\Users\\me\\Desktop\\需求说明.docx", "D:\\notes.txt"], "/mnt/laptop/d/work");
   // 缩小过的一张（悬停预览里标出原图尺寸）和原尺寸的一张。

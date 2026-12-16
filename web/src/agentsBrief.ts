@@ -2,8 +2,8 @@
  * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agentName, agentText, agoText, deviceName, isTime, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
-import { ASK_COMMAND, CODEX_RO_COMMAND, RUN_COMMAND, withoutHeredocs } from "./collabSteps.ts";
+import { agentName, agentText, agoText, companyText, deviceName, isTime, talkOnly, taskTitle, tierName, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { CODEX_RO_COMMAND, execCall, withoutHeredocs } from "./collabSteps.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import type { Thread } from "./model.ts";
 
@@ -96,14 +96,15 @@ function queueTodos(queue: QueueItem[], devices: DeviceInfo[], now: number): Tod
 const askTargets = (targets: string): string =>
   targets === "auto" ? "几个智能体" : targets.split(",").filter(Boolean).map((t) => agentText(t.replace(/[:@].*$/, ""))).join("、");
 
-/** Claude 要跑的这条命令是不是派活或讨论（和服务器上把关的钩子同一套，规则在 `collabSteps.ts`）：是就说成一句（“要派 codex 改代码”“要问 grok、antigravity”），不是返回 null。 */
+/** Claude 要跑的这条命令是不是派活或讨论（和服务器上把关的钩子同一套，规则在 `collabSteps.ts`）：是就说成一句（“要派 ChatGPT 改代码”“要问 Grok、Antigravity”），不是返回 null。 */
 export function dispatchText(command: string): string | null {
-  const text = withoutHeredocs(command);
-  const run = RUN_COMMAND.exec(text);
-  if (run) return zh("要派", agentText(run[1]!), run[2] === "rw" ? "改代码" : "只读调查");
-  const ask = ASK_COMMAND.exec(text);
-  if (ask) return zh("要问", askTargets(ask[1]!));
-  if (CODEX_RO_COMMAND.test(text)) return "要派 codex 只读调查";
+  const call = execCall(command);
+  if (call?.kind === "dispatch") {
+    const doing = call.mode === "rw" ? "改代码" : "只读调查";
+    return call.targets[0] === "auto" ? zh("要自动挑人派活", doing) : zh("要派", agentText(call.targets[0]!), doing);
+  }
+  if (call) return zh("要问", askTargets(call.targets.join(",")));
+  if (CODEX_RO_COMMAND.test(withoutHeredocs(command))) return "要派 codex 只读调查";
   return null;
 }
 
@@ -243,7 +244,7 @@ const NOTES_PEEK = 16;
 
 /** 详情第一层的一行：名字 … 当前值 >，点了在右边原地打开第二层。 */
 export interface DetailRow {
-  key: "model" | "effort" | "version" | "notes" | "log" | "changes";
+  key: "tier" | "company" | "model" | "effort" | "version" | "notes" | "log" | "changes";
   label: string;
   value: string;
   /** 手动改过、托管不再动它（只有托管管的默认模型、版本会有）。 */
@@ -263,8 +264,13 @@ const count = (n: number | null) => (n === null ? "正在读取" : `${n} 条`);
  * 托管着的什么都不标，只有手动改过（锁定）的标“手动”；不能调强度的、看不到版本的不列。
  */
 export function detailRows(a: AgentInfo, counts: { records: number | null; changes: number | null }): DetailRow[] {
+  // 「权限」「公司项目」（12-16）只有你改，托管不动，不标“手动”；只接讨论的没有这两项。
+  const rows: DetailRow[] = talkOnly(a) ? [] : [
+    { key: "tier", label: "权限", value: tierName(a.tier), manual: false },
+    { key: "company", label: "公司项目", value: companyText(a.company), manual: false },
+  ];
   // 可用模型在“默认模型”的第二层里，锁定了也算这一行手动改过。
-  const rows: DetailRow[] = [{ key: "model", label: "默认模型", value: a.model || "设备上的默认", manual: a.locked.includes("model") || a.locked.includes("models") }];
+  rows.push({ key: "model", label: "默认模型", value: a.model || "设备上的默认", manual: a.locked.includes("model") || a.locked.includes("models") });
   if (a.efforts.length || a.effort) rows.push({ key: "effort", label: "推理强度", value: a.effort || "默认", manual: false });
   const version = versionOf(a);
   if (version) {

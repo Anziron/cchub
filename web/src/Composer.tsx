@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type
 import { commandInput, handleCommandMenuKey } from "./commandMenu.ts";
 import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
 import { CollabMenu } from "./CollabMenu.tsx";
+import { pendingText } from "./groupChat.ts";
+import { useMentionMenu } from "./MentionMenu.tsx";
 import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.tsx";
 import { navigateHistory, threadHistory, type HistoryState } from "./history.ts";
 import { Icon } from "./Icon.tsx";
@@ -50,11 +52,15 @@ function Activity({ store, session, onTasks }: { store: Store; session: Session;
   const unresponsive = interruptAt != null && now - interruptAt >= INTERRUPT_TIMEOUT_MS;
   if (interruptAt != null) text = unresponsive ? "进程没有响应，可以结束会话" : "正在中断…";
 
+  // 群聊里有等你点的请示（别家在服务器上干活、拿不准的事）：先说它，和 Claude 的提醒一样醒目。
+  const request = interruptAt == null ? pendingText(store.agents.approvalsOf(session.id)) : null;
+  if (request) text = request;
+
   const live = busy || background > 0;
   const hasTasks = [...thread.tasks.values()].some((task) => task.backgrounded);
   if (!text && !hasTasks) return <div className="activity empty" />;
   // Claude 发了提醒、在等你动手：这一行用强调色，和卡片一样不能漏看。
-  const remind = busy && thread.reminder !== undefined && interruptAt == null;
+  const remind = !!request || (busy && thread.reminder !== undefined && interruptAt == null);
   return (
     <div className={remind ? "activity remind" : "activity"}>
       {ask || live ? <span className="pulse" style={ask ? { animation: "none" } : undefined} /> : null}
@@ -322,6 +328,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
     else store.sendText(session, full.text, full.images);
   };
   const commands = useCommandMenu(store.commandsFor(session), text, input.setTextAtEnd);
+  const mention = useMentionMenu(store, text, setText, ref);
   // 修改排队的消息：放回输入框，接在已有文字后面。
   const edit = (queued: string) => {
     setText(text.trim() ? `${text.trimEnd()}\n\n${queued}` : queued);
@@ -345,7 +352,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
   return (
     <footer className="dock">
       {newSide ? null : <Activity store={store} session={session} onTasks={onTasks ?? (() => store.togglePane("tasks"))} />}
-      <Box menu={commands.menu} onSubmit={() => send()}>
+      <Box menu={mention.menu ?? commands.menu} onSubmit={() => send()}>
         {newSide ? null : <QueueList store={store} session={session} onEdit={edit} />}
         <div className={`box${input.hover ? " drop" : ""}`}>
           <FileChips store={store} draftKey={draftKey} files={input.files} images={input.images} />
@@ -357,9 +364,11 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
             onPaste={input.onPaste}
             placeholder={newSide ? (!store.supports("fork") ? "升级服务器上的 hubd 后才能用侧边对话" : disabled ? "先在主对话发一条消息" : "在侧边对话里问一句，第一条发出时从主对话分叉") : firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
             value={text}
-            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
+            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); mention.track(event.target); }}
+            onSelect={(event) => mention.track(event.currentTarget)}
+            onFocus={(event) => mention.track(event.currentTarget)}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
+              if (mention.onKeyDown(event) || commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 send(event.ctrlKey || event.metaKey ? "insert" : "wait");
@@ -470,6 +479,7 @@ export function Welcome({ store }: { store: Store }) {
     store.newSession(full.text, store.cwd, model ?? "", effort, full.images);
   };
   const commands = useCommandMenu(store.commandsFor(), text, input.setTextAtEnd);
+  const mention = useMentionMenu(store, text, setText, input.ref);
   const { project, device } = describeCwd(store.cwd);
   const live = store.mainSessions();
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
@@ -493,7 +503,7 @@ export function Welcome({ store }: { store: Store }) {
           {device ? <small>{device}</small> : null}
         </button>
       </div>
-      <Box menu={commands.menu} onSubmit={send}>
+      <Box menu={mention.menu ?? commands.menu} onSubmit={send}>
         <div className={`box tall${input.hover ? " drop" : ""}`}>
           <FileChips store={store} draftKey={NEW_DRAFT} files={input.files} images={input.images} />
           <textarea
@@ -503,9 +513,11 @@ export function Welcome({ store }: { store: Store }) {
             onPaste={input.onPaste}
             placeholder="描述任务，它会在后台持续运行，需要你时再叫你；可以拖入文件或粘贴截图"
             value={text}
-            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); }}
+            onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); mention.track(event.target); }}
+            onSelect={(event) => mention.track(event.currentTarget)}
+            onFocus={(event) => mention.track(event.currentTarget)}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
+              if (mention.onKeyDown(event) || commands.onKeyDown(event) || input.onHistoryKeyDown(event, commands.setClosedFor)) return;
               if (!isTouch && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 send();

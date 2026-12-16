@@ -1,13 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard.tsx";
-import { ExecBlock, TranscriptExec } from "./CollabStep.tsx";
-import { execOf } from "./collabSteps.ts";
+import { groupEntries, isGroupThread, type GroupEntry } from "./groupChat.ts";
+import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
 import { baseName, logItems, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
-import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
-import { isTouch } from "./platform.ts";
+import { mentionParts } from "./mention.ts";
+import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type Thread, type ToolItem } from "./model.ts";
+import { isTouch, pageVisible } from "./platform.ts";
 import { Step } from "./Step.tsx";
 import type { Session, Store } from "./store.ts";
 
@@ -222,9 +223,14 @@ function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
       {images ? <MessageImages images={images} session={session} seq={item.seq} /> : null}
-      {text || !images ? <div className="user-text">{text}</div> : null}
+      {text || !images ? <div className="user-text">{text.includes("@") ? <Mentions text={text} /> : text}</div> : null}
     </div>
   );
+}
+
+/** 消息里认得出的 @（钩子会把它当点名，见 `mention.ts`）标成小标签，你一眼看得出这句话会转给谁。 */
+function Mentions({ text }: { text: string }) {
+  return <>{mentionParts(text).map((part, i) => (part.kind ? <span key={i} className="mention">{part.text}</span> : <Fragment key={i}>{part.text}</Fragment>))}</>;
 }
 
 function TurnLine({ item }: { item: Extract<Item, { kind: "turn" }> }) {
@@ -232,8 +238,25 @@ function TurnLine({ item }: { item: Extract<Item, { kind: "turn" }> }) {
   return <div className="turn"><i aria-hidden="true" />{parts.join(" · ")}</div>;
 }
 
-/** 只读的对话（后台子代理的记录）：没有审批、重试这些操作。 */
+/** 子任务记录里的群聊：没有后台任务、请示，只看工具结果。 */
+const NO_TASKS: Pick<Thread, "tasks" | "asks" | "phase"> = { tasks: new Map(), asks: new Map(), phase: "idle" };
+
+/** 只读的对话（后台子代理的记录）：没有审批、重试这些操作；有别家参与时同样按群聊显示。 */
 export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) {
+  if (isGroupThread(items)) {
+    const entries = groupEntries(items.map((item) => ({ kind: "item", item })), { thread: { ...NO_TASKS, items } });
+    return (
+      <>
+        {entries.map((e) => e.kind === "block" ? (
+          <Fragment key={e.key}>{e.head ? <ClaudeHead /> : null}<TranscriptItems items={e.block.kind === "item" ? [e.block.item] : e.block.tools} cwd={cwd} /></Fragment>
+        ) : <GroupRow key={e.key} entry={e} />)}
+      </>
+    );
+  }
+  return <TranscriptItems items={items} cwd={cwd} />;
+}
+
+function TranscriptItems({ items, cwd }: { items: Item[]; cwd?: string }) {
   return (
     <>
       {items.map((item) => {
@@ -248,10 +271,8 @@ export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) 
             return <ProgressNote key={item.id} text={item.text} />;
           case "remind":
             return <Reminder key={item.id} text={item.text} />;
-          case "tool": {
-            const call = execOf(item);
-            return call ? <TranscriptExec key={item.id} items={items} tool={item} call={call} /> : <Tool key={item.id} tool={item} cwd={cwd} />;
-          }
+          case "tool":
+            return <Tool key={item.id} tool={item} cwd={cwd} />;
           case "interrupted":
             return <div key={item.id} className="stopped">已中断</div>;
           case "notice":
@@ -265,6 +286,34 @@ export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) 
     </>
   );
 }
+
+/** 群聊里 Claude 以外的一行：派活、讨论那一行（前面可能标 Claude），别家的回答、结论、请示。 */
+function GroupRow({ entry, store, output, read }: { entry: Exclude<GroupEntry, { kind: "block" }>; store?: Store; output?: { text: string | null; error: string | null }; read?: (path: string) => void }) {
+  switch (entry.kind) {
+    case "call":
+      return <>{entry.head ? <ClaudeHead /> : null}<GroupCall entry={entry} output={output} read={read} /></>;
+    case "answer":
+      return <AgentAnswer entry={entry} />;
+    case "result":
+      return <AgentResult entry={entry} />;
+    case "request":
+      return <AgentRequest entry={entry} store={store} />;
+  }
+}
+
+const readers = new WeakMap<Store, (path: string) => void>();
+/** 每个 store 一个读后台输出的函数，那一行的 memo 才不会每次都当成变了。 */
+function readerOf(store: Store): (path: string) => void {
+  let read = readers.get(store);
+  if (!read) {
+    read = (path) => store.readExecOutput(path);
+    readers.set(store, read);
+  }
+  return read;
+}
+
+/** 群聊里有在跑的派活、讨论时，每隔这么久读一次待批准（请示卡片）。 */
+const APPROVALS_REFRESH = 3000;
 
 /** 左边缘按轮次导航：每条用户消息一道短横线，当前轮加粗，点击跳过去。 */
 function TurnNav({ turns, current, onJump }: { turns: { id: string; text: string }[]; current: number; onJump: (id: string) => void }) {
@@ -445,6 +494,31 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
   // 详细档：工具逐条显示，不合并。
   const blocks: RenderBlock[] = store.verbose ? items.map((item) => ({ kind: "item", item })) : groupTools(items);
   const activeIn = (tools: ToolItem[]) => (thread.phase === "tool" && thread.activeTool ? tools.find((t) => t.id === thread.activeTool) : undefined);
+  // 有别家参与（整个对话里有一次派活或讨论）就按群聊显示（`groupChat.ts`）。
+  const group = isGroupThread(thread.items);
+  const entries = group
+    ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id) })
+    : null;
+  const live = !!entries?.some((e) => e.kind === "call" && e.state.status === "running");
+  // 请示卡片：打开群聊时读一次待批准，有在跑的派活、讨论时定时再读。
+  useEffect(() => {
+    if (!group) return;
+    store.agents.readApprovals();
+    if (!live) return;
+    const timer = setInterval(() => { if (pageVisible()) store.agents.readApprovals(); }, APPROVALS_REFRESH);
+    return () => clearInterval(timer);
+  }, [group, live, store, session.id]);
+  const renderBlock = (block: RenderBlock) => block.kind === "tools" ? (
+    <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
+  ) : (
+    <ItemView
+      key={block.item.id}
+      item={block.item}
+      store={store}
+      session={session}
+      askSent={block.item.kind === "ask" ? askKey(session.thread.asks.get(block.item.requestId), session.syncing) : undefined}
+    />
+  );
   return (
     <div className="stream-wrap">
       <TurnNav turns={turns} current={current < 0 ? turns.length - 1 : current} onJump={jump} />
@@ -483,20 +557,11 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
       >
         <div className="column" ref={column}>
           {hidden ? <button type="button" className="show-earlier" onClick={showMore}>显示更早的 {hidden} 轮</button> : null}
-          {blocks.map((block) => block.kind === "tools" ? (
-            <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
-          ) : block.item.kind === "tool" && execOf(block.item) ? (
-            // 派活、讨论那一步单独一块（「协同」C）：状态跟着后台任务和审批卡片变，不走 ItemView 的 memo。
-            <ExecBlock key={block.item.id} tool={block.item} call={execOf(block.item)!} store={store} session={session} />
+          {entries ? entries.map((e) => e.kind === "block" ? (
+            <Fragment key={e.key}>{e.head ? <ClaudeHead /> : null}{renderBlock(e.block)}</Fragment>
           ) : (
-            <ItemView
-              key={block.item.id}
-              item={block.item}
-              store={store}
-              session={session}
-              askSent={block.item.kind === "ask" ? askKey(session.thread.asks.get(block.item.requestId), session.syncing) : undefined}
-            />
-          ))}
+            <GroupRow key={e.key} entry={e} store={store} output={e.kind === "call" && e.state.outputPath ? store.execOutputs.get(e.state.outputPath) : undefined} read={readerOf(store)} />
+          )) : blocks.map(renderBlock)}
         </div>
       </section>
       {away ? (

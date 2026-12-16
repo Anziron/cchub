@@ -157,6 +157,8 @@ test("近 30 天一句话：派了几次、失败几次；没失败、没派过�
 test("详情的设置行：名字和当前值，托管着的不标、手动改过的（锁定）标“手动”；不能调强度的、没有版本的不列", () => {
   const [codex] = agents({ notes: "主力执行器：只读调查和跨文件改动都可以。\n第二行", effort: "high" });
   assert.deepEqual(detailRows(codex!, { records: 9, changes: 4 }).map((r) => [r.key, r.label, r.value, r.manual]), [
+    ["tier", "权限", "可改", false],
+    ["company", "公司项目", "放行", false],
     ["model", "默认模型", "gpt-6.1-sol", false],
     ["effort", "推理强度", "high", false],
     ["version", "版本", "0.177.4 · 自动升级", false],
@@ -166,6 +168,7 @@ test("详情的设置行：名字和当前值，托管着的不标、手动改�
   ]);
   const [locked] = agents({ model: "gpt-6.1-mini", locked: ["model", "version", "enabled"], version: "0.169.1" });
   assert.deepEqual(detailRows(locked!, { records: null, changes: 0 }).map((r) => [r.key, r.value, r.manual]), [
+    ["tier", "可改", false], ["company", "放行", false],
     ["model", "gpt-6.1-mini", true], ["effort", "默认", false], ["version", "0.169.1 · 固定", true], ["notes", "没写", false], ["log", "正在读取", false], ["changes", "0 条", false],
   ]);
   const [grok] = agents({ key: "desktop/grok", exec: "grok", model: "", efforts: [], observed: { installed: true, login: "account", version: "2.0.21", install: "" } });
@@ -218,6 +221,9 @@ test("认出派活和讨论的命令（和服务器上把关的钩子 dispatch-g
   assert.equal(dispatchText("FOO=1 cc-exec run codex rw t.md -m gpt-6.1-sol"), "要派 ChatGPT 改代码");
   assert.equal(dispatchText("bash -c 'cc-exec run codex ro t.md'"), "要派 ChatGPT 只读调查");
   assert.equal(dispatchText("cc-exec run cursor ro t.md"), null, "12-15 起只派 codex（cursor 去掉了，cc-exec 和钩子都不认）");
+  assert.equal(dispatchText("cd /mnt/laptop/d/app && cc-exec run gemini .cc/t.md"), "要派 Antigravity 改代码", "12-16 的新写法，别名照种类说");
+  assert.equal(dispatchText("cc-exec run server/antigravity .cc/t.md --tier read"), "要派服务器的 Antigravity 只读调查");
+  assert.equal(dispatchText("cc-exec run auto .cc/t.md"), "要自动挑人派活改代码");
   assert.equal(dispatchText("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
   assert.equal(dispatchText("cat > q.md <<EOF\n问题\nEOF\ncc-exec ask auto q.md"), "要问几个智能体");
   assert.equal(dispatchText("cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md"), "要问 ChatGPT、laptop 的 Grok");
@@ -241,3 +247,16 @@ test("详情的设置行：备注取第一行有字的；可用模型锁定了�
   assert.equal(rows.find((r) => r.key === "model")!.manual, true);
 });
 
+
+test("智能体详情第一层：接派活的最上面是「权限」「公司项目」两行（12-16）；只接讨论的不显示；查资料档的照样显示（好改回来）", () => {
+  const [codex] = agents({});
+  assert.deepEqual(detailRows(codex!, { records: 0, changes: 0 }).slice(0, 3).map((r) => [r.key, r.label, r.value, r.manual]), [
+    ["tier", "权限", "可改", false], ["company", "公司项目", "放行", false], ["model", "默认模型", "gpt-6.1-sol", false],
+  ]);
+  const [agy] = agents({ key: "server/antigravity", device: "server", exec: "antigravity", tier: "full", company: false, works: true, locked: ["tier"] });
+  assert.deepEqual(detailRows(agy!, { records: 0, changes: 0 }).slice(0, 2).map((r) => [r.key, r.value, r.manual]), [["tier", "完全放开", false], ["company", "不放行", false]]);
+  const [research] = agents({ key: "server/antigravity", device: "server", exec: "antigravity", tier: "research", works: false });
+  assert.deepEqual(detailRows(research!, { records: 0, changes: 0 }).slice(0, 2).map((r) => [r.key, r.value]), [["tier", "查资料"], ["company", "不放行"]]);
+  const [grok] = agents({ key: "desktop/grok", exec: "grok", works: false });
+  assert.ok(!detailRows(grok!, { records: 0, changes: 0 }).some((r) => r.key === "tier" || r.key === "company"));
+});

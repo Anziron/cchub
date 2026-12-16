@@ -1,10 +1,10 @@
 // 「设备」配置页：某个智能体的详情（12-15 减负，用户定：第一层只放结论，细节点进去；只标手动改过的）。
 // 第一层：顶上一行（名字、设备、在线、账号，启用开关）→ 暂停横幅 → 额度一句话和额度条、近 30 天一句话 → 几行“名字 … 当前值 >”
-// （默认模型、推理强度、版本、给 Claude 的备注；派活记录、改动记录）。点一行，第二层在右边原地打开（`store.agents.layer`），
+// （权限、公司项目（12-16，只接讨论的没有）、默认模型、推理强度、版本、给 Claude 的备注；派活记录、改动记录）。点一行，第二层在右边原地打开（`store.agents.layer`），
 // 顶上的路径能点回来（AgentsPane.tsx 的 `Crumbs`）。
 import { useState, type ComponentType } from "react";
 import {
-  agentName, agentPath, deviceName, effortOptions, groupByDevice, modelOptions, NOTES_MAX, notesLength, notesProblem, onlineView, recordsOf,
+  agentName, agentPath, companyText, deviceName, effortOptions, groupByDevice, modelOptions, NOTES_MAX, notesLength, notesProblem, onlineView, recordsOf, talkOnly, TIERS,
   type AgentInfo, type AgentModel,
 } from "./agents.ts";
 import { autoUpgrades, detailRows, quotaBrief, statsText, versionOf, type DetailRow } from "./agentsBrief.ts";
@@ -19,7 +19,7 @@ import type { Store } from "./store.ts";
 
 /** 第二层的标题（顶上的路径也用）。 */
 export const LAYER_TITLES: Record<string, string> = {
-  model: "默认模型", effort: "推理强度", version: "版本", notes: "给 Claude 的备注", log: "派活记录", changes: "改动记录",
+  tier: "权限", company: "公司项目", model: "默认模型", effort: "推理强度", version: "版本", notes: "给 Claude 的备注", log: "派活记录", changes: "改动记录",
 };
 
 // ---- 第一层 ----
@@ -32,13 +32,13 @@ function Hero({ store, agent }: { store: Store; agent: AgentInfo }) {
   const online = onlineView(agent.online);
   const account = accountText(agent);
   const enabledPath = agentPath(agent.key, "enabled");
-  const talkOnly = agent.talk && agent.exec !== "codex";
+  const onlyTalk = agent.talk && talkOnly(agent);
   return (
     <>
       <div className="ag-hero">
         <span className="ag-hero-icon"><AgentIcon kind={agent.exec} size={26} /></span>
         <div className="ag-hero-text">
-          <h2>{agentName(agent.exec)}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{talkOnly ? <Tag>只接讨论</Tag> : null}</h2>
+          <h2>{agentName(agent.exec)}{agent.enabled ? (agent.pause ? <Tag tone="wait">暂停中</Tag> : null) : <Tag>已停用</Tag>}{onlyTalk ? <Tag>只接讨论</Tag> : null}</h2>
           <div className="ag-hero-meta">
             <span className="ag-dev" style={color}><Icon name="devices" size={12} />{deviceName(agent.device)}</span>
             <span><i className={`dot ${online.dot}`} />{online.text === "不知道" ? "在线状态不知道" : online.text}</span>
@@ -104,6 +104,46 @@ function FirstLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
 function modelHint(m: AgentModel): string {
   const text = m.notes || m.desc || (m.name && m.name !== m.id ? m.name : "");
   return [text, m.efforts.length ? `强度 ${m.efforts.join(" / ")}` : ""].filter(Boolean).join(" · ");
+}
+
+/**
+ * 权限（12-16 用户定四档，默认可改）：选一档，下一次派活就按它跑；对话里只能往下调（`cc-exec run --tier`）。只有你改，
+ * 托管不动；改动进改动记录（改回去就是再改一次）。设备上的 ChatGPT 改代码照旧每次先问你。
+ */
+function TierLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const path = agentPath(agent.key, "tier");
+  const saving = store.agents.saveState(path).saving;
+  return (
+    <>
+      <LayerHead title="权限">它干活时能做到哪一步。读哪里都行，只挡私密的东西；拿不准的会来问你。下一次派活就按新的档跑。</LayerHead>
+      <SaveNote store={store} path={path} />
+      <div className="ag-card ag-choices" role="radiogroup" aria-label="权限">
+        {TIERS.map((t) => (
+          <ChoiceRow key={t.value} checked={t.value === agent.tier} disabled={saving} label={t.value === "write" ? `${t.name}（默认）` : t.name} hint={t.hint} onPick={() => store.agents.set(path, t.value)} />
+        ))}
+      </div>
+      {agent.device === "server" ? null : (
+        <p className="ag-layer-foot ag-none">它在 {deviceName(agent.device)} 上跑：改代码照旧每次先问你，搬到服务器上以后才按这里的档逐条把关。</p>
+      )}
+    </>
+  );
+}
+
+/** 公司项目（git 远端不是你自己的 GitHub）：放行了「协同」自动派活才会挑它，你点名的照常派。 */
+function CompanyLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
+  const path = agentPath(agent.key, "company");
+  const saving = store.agents.saveState(path).saving;
+  return (
+    <>
+      <LayerHead title="公司项目">git 远端不是你自己 GitHub 的项目算公司项目。放行了，「协同」开着自动时 Claude 才会把公司项目的活派给它；你点名的照常派。</LayerHead>
+      <SaveNote store={store} path={path} />
+      <div className="ag-card ag-choices" role="radiogroup" aria-label="公司项目">
+        {[true, false].map((on) => (
+          <ChoiceRow key={String(on)} checked={agent.company === on} disabled={saving} label={companyText(on)} hint={on ? "自动派活时会挑它做公司项目" : "公司项目只在你点名时派给它"} onPick={() => store.agents.set(path, on)} />
+        ))}
+      </div>
+    </>
+  );
 }
 
 /** 默认模型：可用模型清单（说明、强度、中转有没有），选一个；托管着的写托管怎么选，手动的能交回托管。 */
@@ -231,7 +271,7 @@ function ChangesLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
 }
 
 const LAYERS: Record<string, ComponentType<{ store: Store; agent: AgentInfo }>> = {
-  model: ModelLayer, effort: EffortLayer, version: VersionLayer, notes: NotesLayer, log: LogLayer, changes: ChangesLayer,
+  tier: TierLayer, company: CompanyLayer, model: ModelLayer, effort: EffortLayer, version: VersionLayer, notes: NotesLayer, log: LogLayer, changes: ChangesLayer,
 };
 
 export function AgentView({ store, agent }: { store: Store; agent: AgentInfo }) {

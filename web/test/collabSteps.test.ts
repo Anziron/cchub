@@ -17,6 +17,16 @@ test("认出派活和讨论的命令：前面带 cd、timeout、环境变量、�
     { kind: "talk", targets: ["auto"], file: "q2.md", follow: "t-20261214-101500-9f3c2a" });
 });
 
+test("新写法的派活（12-16 起服务器上的智能体）：cc-exec run <智能体|auto> <任务单>，--tier read 是只读调查，别名照写的记", () => {
+  assert.deepEqual(execCall("cd /mnt/laptop/d/app && cc-exec run antigravity .cc/task.md 2>&1 | tail -60"), { kind: "dispatch", targets: ["antigravity"], mode: "rw", file: ".cc/task.md" });
+  assert.deepEqual(execCall("cc-exec run gemini .cc/t.md --tier read --type 审查"), { kind: "dispatch", targets: ["gemini"], mode: "ro", file: ".cc/t.md", tier: "read" });
+  assert.deepEqual(execCall('cc-exec run --tier full auto .cc/t.md -t fix --type "修 bug"'), { kind: "dispatch", targets: ["auto"], mode: "rw", file: ".cc/t.md", tier: "full" });
+  assert.deepEqual(execCall("cc-exec run server/antigravity t.md -m gemini-4-neon"), { kind: "dispatch", targets: ["server/antigravity"], mode: "rw", file: "t.md" });
+  assert.equal(execCall("cc-exec run auto"), null);
+  assert.equal(execCall("cc-exec run gemini t.md extra"), null);
+  assert.equal(execCall("cc-exec run --tier read t.md"), null);
+});
+
 test("写问题文件的 heredoc 正文不算；只查用法、一条命令里跑两次、参数不全、不是 codex 的派活都不算（照普通命令显示）", () => {
   assert.deepEqual(execCall("cat > q.md <<'EOF'\n要不要用 cc-exec run codex rw 去改？\nEOF\ncc-exec ask auto q.md"), { kind: "talk", targets: ["auto"], file: "q.md" });
   assert.equal(execCall("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
@@ -87,9 +97,34 @@ test("派活的输出：在哪台、怎么跑的、用时，执行器的结论�
     runFoot,
   ].join("\n");
   assert.deepEqual(parseDispatch(out), {
-    id: RUN_ID, device: "laptop", exec: "codex", how: "只读，每条命令逐条把关，gpt-6.1-sol / high", seconds: 449, code: 0,
+    id: RUN_ID, agent: "laptop/codex", device: "laptop", exec: "codex", how: "只读，每条命令逐条把关，gpt-6.1-sol / high", seconds: 449, code: 0,
     conclusion: "查到三处调用：\n- a.ts\n- b.ts", check: "✓ 只读任务没有改动文件", verdict: "pass",
   });
+});
+
+test("服务器上的智能体派活（12-16）：是谁写 server/<种类>，项目所在的电脑照写 device；中途的请示行不算结论，把关统计跟在结论后面", () => {
+  const out = [
+    "项目归属：你自己的",
+    `[06:10:02] 在 laptop 上运行 antigravity（在服务器的沙箱里，权限档可改，请示和电脑上的命令逐条把关，它的默认模型），派活编号 ${RUN_ID}，日志 .cc/antigravity.log`,
+    "[06:11:30] 等你批准（a-20261216-061130-0f1e2d）：server/antigravity 要在电脑上执行 git push（往外发东西）。在 cchub 对话里或 bot「派活」对话里点；10 分钟没人点按拒绝",
+    "[06:14:02] 结束，用时 240 秒，退出码 0",
+    "==== 结论 ====",
+    "改好了，测试 5 个都过。",
+    "",
+    "---",
+    "状态：完成",
+    "把关：放行 9 条、拒绝 1 条（规则 9、模型 0、你 1、超时 0、出错 0）；被拒的：git push",
+    "==== 自动核对 ====",
+    "本次改动 1 个文件：src/a.ts",
+    "核对结果：通过",
+    runFoot,
+  ].join("\n");
+  const parsed = parseDispatch(out)!;
+  assert.equal(parsed.agent, "server/antigravity");
+  assert.equal(parsed.device, "laptop");
+  assert.equal(parsed.exec, "antigravity");
+  assert.equal(parsed.conclusion, "改好了，测试 5 个都过。\n\n---\n状态：完成\n把关：放行 9 条、拒绝 1 条（规则 9、模型 0、你 1、超时 0、出错 0）；被拒的：git push");
+  assert.equal(parsed.verdict, "pass");
 });
 
 test("派活核对有问题：范围外的改动、重跑的命令失败都算进自动核对；不逐条把关时执行器的末尾输出不算结论", () => {

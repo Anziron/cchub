@@ -307,3 +307,56 @@ test("同一条改动两处同时撤销（暂停横幅的马上恢复和撤销�
   assert.deepEqual(agents.saveState("undo:c1"), { saving: false, error: "cc-agents: 这条已经撤销过了" });
 });
 
+
+// ---- 12-16 待批准（服务器上的智能体拿不准的事，plans/agents-open.md 轮 2） ----
+
+const approvalRec = (extra: object = {}) => ({
+  id: "a-20261216-061130-0f1e2d", created: "2026-12-16T06:11:30Z", expires: "2026-12-16T06:21:30Z", status: "pending", agent: "server/antigravity",
+  run: "20261216-061002-a1b2c3", session: "s1", project: "", where: "device", what: "git push", why: "拿不准", category: "", ...extra,
+});
+const approvalsReply = (...recs: object[]) => reply("approvals", JSON.stringify({ version: 1, approvals: recs }));
+const A1 = "a-20261216-061130-0f1e2d";
+const A2 = "a-20261216-061200-bbbbbb";
+
+test("待批准：一次读全部（回复里没有会话，按会话分开问对不上），在读时又要的回来后再读一次；按会话取", async () => {
+  const { hub, agents } = await setup();
+  agents.readApprovals();
+  agents.readApprovals();
+  assert.deepEqual(requests(hub), ["approvals"]);
+  hub.emit(approvalsReply(approvalRec(), approvalRec({ id: A2, session: "s2" })));
+  assert.deepEqual(requests(hub), ["approvals", "approvals"], "在读时又要的，回来后再读一次");
+  assert.deepEqual(agents.approvalsOf("s1").map((a) => a.id), [A1]);
+  assert.deepEqual(agents.approvalsOf("s3"), []);
+});
+
+test("点卡片：decide 发编号和决定、在保存；回复按 id 对上、用回复里的那一条替换（没改成的照回复显示谁定的）；出错的回复没有 id，在等的都报错", async () => {
+  const { hub, agents } = await setup();
+  agents.readApprovals();
+  hub.emit(approvalsReply(approvalRec(), approvalRec({ id: A2 })));
+  agents.decide(A1, "allow");
+  agents.decide(A2, "deny");
+  assert.deepEqual(requests(hub).slice(-2), [`decide {"id":"${A1}","decision":"allow"}`, `decide {"id":"${A2}","decision":"deny"}`]);
+  assert.ok(agents.decision(A1).saving);
+  hub.emit(reply("decide", JSON.stringify({ ok: false, ...approvalRec({ id: A2, status: "allowed", by: "bot", decided_at: "2026-12-16T06:12:30Z" }) })));
+  assert.deepEqual(agents.decision(A2), { saving: false, error: null });
+  assert.deepEqual([agents.approvalsOf("s1").find((a) => a.id === A2)!.status, agents.approvalsOf("s1").find((a) => a.id === A2)!.by], ["allowed", "bot"]);
+  assert.ok(agents.decision(A1).saving, "另一个还在等");
+  hub.emit(reply("decide", null, "cc-agents: 出错了"));
+  assert.deepEqual(agents.decision(A1), { saving: false, error: "cc-agents: 出错了" });
+  assert.equal(agents.approvalsOf("s1").find((a) => a.id === A1)!.status, "pending");
+});
+
+test("点卡片时没连上、断线：就近报错；旧 hubd 不发请求、说服务器版本较旧", async () => {
+  const { hub, agents } = await setup();
+  agents.decide(A1, "allow");
+  hub.emit({ type: "connection", state: "disconnected" });
+  assert.equal(agents.decision(A1).error, "连接已断开");
+  agents.decide(A1, "deny");
+  assert.equal(agents.decision(A1).error, "没有连上服务器");
+  hub.emit({ type: "connection", state: "connected" });
+  hub.emit({ type: "error", session: null, message: "无法解析消息：unknown variant `agents`, expected one of `start`" });
+  const before = requests(hub).length;
+  agents.decide(A1, "allow");
+  assert.equal(requests(hub).length, before);
+  assert.equal(agents.decision(A1).error, "服务器版本较旧，升级 hubd 后可用");
+});
