@@ -285,3 +285,13 @@ test("后面接了管道（| tail）退出码是 0、输出却不是讨论或派
     { status: "failed", label: "失败", reason: "找不到任务文件 .cc/t.md（相对项目根目录）", output: "找不到任务文件 .cc/t.md（相对项目根目录）" });
   assert.equal(execState(ASK, { result: "" }).status, "done", "什么都没输出的照旧按退出码");
 });
+
+test("后面接了 | head、结尾被截掉的成功输出：开头认得出（讨论第几轮那一行、派活开始那一行）就按结果认，不算失败", () => {
+  const talkHead = talkOutput.split("\n").slice(0, 5).join("\n");
+  assert.notEqual(execState(ASK, { result: talkHead }).status, "failed");
+  const runHead = [
+    "项目归属：你自己的",
+    `[06:10:02] 在 laptop 上运行 antigravity（在服务器的沙箱里，权限档可改，请示和电脑上的命令逐条把关，它的默认模型），派活编号 ${RUN_ID}，日志 .cc/antigravity.log`,
+  ].join("\n");
+  assert.notEqual(execState(RUN, { result: runHead }).status, "failed");
+});

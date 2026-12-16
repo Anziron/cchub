@@ -186,7 +186,7 @@ $shots = @(
   @("exec-dark", "/?s=collab&theme=dark&pane=", "1200,2000"),
   @("exec-narrow", "/?s=collab&theme=light&pane=", "820,700"),
   @("exec-900", "/?s=collab&theme=light&pane=&sidew=420", "900,460"),
-  @("exec-scan", "/?s=collab&theme=light&pane=&click=[data-anchor=c-fix]>summary", "1200,2000"),
+  @("exec-scan", "/?s=collab&theme=light&pane=&click=[data-anchor~=c-fix]>summary&then=[data-anchor=c-fix]>summary", "1200,2000"),
   # 群聊（12-16「协同」放开权限，?s=group）：Claude 标志、@ 的小标签、长回答先显示几行、派活结论和核对、请示卡片（等你点、拒了、
   # 在「派活」对话里批了），点批准、点的时候别处已经定了；@ 菜单（新会话页、对话里、筛名字）
   @("group-light", "/?s=group&theme=light&pane=", "1200,2600"),
@@ -195,6 +195,8 @@ $shots = @(
   @("group-narrow", "/?s=group&theme=light&pane=", "820,900"),
   @("group-phone", "/?s=group&theme=light&pane=", "520,860"),
   @("group-more", "/?s=group&theme=light&pane=&click=.gc-more", "1200,2600"),
+  @("group-open", "/?s=group&theme=light&pane=&click=.gc-process>summary", "1200,2600"),
+  @("group-open-dark", "/?s=group&theme=dark&pane=&click=.gc-process>summary", "1200,2600"),
   @("group-check", "/?s=group&theme=light&pane=&click=.gc-check>summary", "1200,2600"),
   @("group-allow", "/?s=group&theme=light&pane=&click=.gc-request.open%20.btn.solid", "1200,900"),
   @("group-late", "/?s=group&theme=light&pane=&decide=late&click=.gc-request.open%20.btn.quiet", "1200,900"),

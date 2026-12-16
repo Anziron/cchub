@@ -3,16 +3,19 @@
  * （有一次认得出的派活或讨论）时整段按群聊显示——别家每次的话单独一条（讨论各家的回答、派活的结论、请示卡片），Claude 的
  * 那一段前面标 Claude；普通对话不变。认命令、解析输出、定状态还是 `collabSteps.ts`；组件在 `GroupMessage.tsx`。
  *
- * 规矩：
- * - Claude 那一段：用户消息、别家的话之后，Claude 的第一样东西（文字、工具、卡片、派活那一行）前面标 Claude；一轮结束、
- *   提示、出错这类系统行不标，也不打断这一段。
- * - 派活、讨论那一步是 Claude 名下的一行（`call`）；各家的回答（`answer`）、派活的结论（`result`）跟在后面各成一条。
- *   输出认不出的把原文留在那一行（`raw`，照旧能展开看，不丢内容）；排队的那句话放 `note`。
+ * 规矩（12-16 用户看参考后定：像群聊、所有人一个样子；过程整轮收成一行、点开才看；几家同答上下排）：
+ * - 说话人：用户消息、别家的话之后，Claude 的第一样东西前面标 Claude（`head`）；一轮结束、提示、出错这类系统行不标，
+ *   也不打断这一段。同一家接连说的几条（同一次派活的请示和结论）只有第一条出名字行，后面的带 `cont`。
+ * - Claude 的一段（两个说话人之间）：开头的话、最后的话照常显示；中间跑的工具、派活和讨论那几行、思考、过程中的旁白
+ *   收成一行（`process`，`summary` 是摘要，`live` 是正在做的），点开是原样明细。等你批准的卡片、Claude 的提醒不收，
+ *   放在那一行后面。
+ * - 派活、讨论那一行（`call`，收在 `process` 里）；各家的回答（`answer`）、派活的结论（`result`）在 Claude 那一段后面各成
+ *   一条。输出认不出的把原文留在那一行（`raw`，照旧能展开看，不丢内容）；排队的那句话放 `note`。
  * - 请示（`request`，服务器上的智能体拿不准、等你点的事，`cc-agents approvals`）：按派活编号放在那一行和结论之间；
  *   对不上编号的放在最后一个还在跑的派活或讨论后面（等你点的，和它开始之后定了的）；没有在跑的，还在等你点的放在最后
  *   一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
  */
-import { agentName, type Approval } from "./agents.ts";
+import { agentName, agentText, type Approval } from "./agents.ts";
 import { execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
 import type { Item, RenderBlock, Thread, ToolItem } from "./model.ts";
 
@@ -21,34 +24,42 @@ export function isGroupThread(items: readonly Item[]): boolean {
   return items.some((item) => item.kind === "tool" && execOf(item) !== null);
 }
 
+/** 派活、讨论那一行（收在 `process` 里）。 */
+export interface CallEntry {
+  kind: "call";
+  key: string;
+  tool: ToolItem;
+  call: ExecCall;
+  state: ExecState;
+  title: string;
+  /** 是谁（`<设备>/<种类>` 或写的种类）：输出里有就照输出，没有照命令写的；讨论 auto 还不知道是谁时是空的。 */
+  who: string[];
+  /** 输出认不出时的原文（展开看）；认得出或没有输出是 null。 */
+  raw: string | null;
+  /** 排队的那句话（什么时候作废、怎么撤销）。 */
+  note?: string;
+}
+
+/** 收起的那一行里的一样东西：原来的块（文字、工具、思考、回答过的卡片），或派活、讨论那一行。 */
+export type ProcessPart = { kind: "block"; key: string; block: RenderBlock } | CallEntry;
+
+/** 那一行正在做的：在跑的派活、讨论，或者正在用的工具。 */
+export type ProcessLive = { kind: "call"; entry: CallEntry } | { kind: "tool"; tool: ToolItem };
+
 export type GroupEntry =
-  /** Claude 的内容和用户消息、系统行（原来的样子）；`head`：前面标 Claude。 */
+  /** 照常显示的：Claude 开头和最后的话、用户消息、系统行、等你批准的卡片、提醒；`head`：前面标 Claude。 */
   | { kind: "block"; key: string; block: RenderBlock; head: boolean }
-  /** 派活、讨论那一行。 */
-  | {
-      kind: "call";
-      key: string;
-      tool: ToolItem;
-      call: ExecCall;
-      state: ExecState;
-      title: string;
-      /** 是谁（`<设备>/<种类>` 或写的种类）：输出里有就照输出，没有照命令写的；讨论 auto 还不知道是谁时是空的。 */
-      who: string[];
-      head: boolean;
-      /** 输出认不出时的原文（展开看）；认得出或没有输出是 null。 */
-      raw: string | null;
-      /** 排队的那句话（什么时候作废、怎么撤销）。 */
-      note?: string;
-    }
-  /** 讨论里一家的回答。 */
-  | { kind: "answer"; key: string; agent: string; model: string; seconds?: number; error?: string; text: string; talk?: string }
+  /** Claude 一段里收起来的过程。 */
+  | { kind: "process"; key: string; head: boolean; parts: ProcessPart[]; summary: string; live: ProcessLive | null }
+  /** 讨论里一家的回答。`cont`（别家的三种都有）：和上一条是同一家接连说的，不再出名字行。 */
+  | { kind: "answer"; key: string; agent: string; model: string; seconds?: number; error?: string; text: string; talk?: string; cont?: boolean }
   /** 派活的结论（它的汇报、把关统计）和自动核对。 */
-  | { kind: "result"; key: string; agent: string; run: DispatchOutput; state: ExecState }
+  | { kind: "result"; key: string; agent: string; run: DispatchOutput; state: ExecState; cont?: boolean }
   /** 请示（待批准）。 */
-  | { kind: "request"; key: string; approval: Approval };
+  | { kind: "request"; key: string; approval: Approval; cont?: boolean };
 
 export interface GroupContext {
-  thread: Pick<Thread, "items" | "tasks" | "asks" | "phase">;
+  thread: Pick<Thread, "items" | "tasks" | "asks" | "phase" | "activeTool">;
   /** 转后台跑的那几次读回来的输出（按输出文件）；没读到是 undefined。 */
   output?: (path: string) => string | undefined;
   /** 这个对话的待批准。 */
@@ -62,6 +73,9 @@ const SLACK_MS = 60_000;
 
 /** 去掉讨论对象后面的 `:模型`、`@强度`，只留是谁。 */
 const who = (target: string) => target.replace(/[:@].*$/, "");
+
+/** 一句话里的名字：服务器上的只写名字（Antigravity），设备上的带设备（laptop 的 ChatGPT），别名照种类。 */
+export const whoText = (ref: string): string => (ref.startsWith("server/") ? agentName(ref.slice(ref.indexOf("/") + 1)) : agentText(ref));
 
 /** 是谁：输出里有就照它（具体到哪台），没有照命令写的（讨论的 auto 还不知道）。 */
 function people(call: ExecCall, talk: TalkOutput | null, run: DispatchOutput | null): string[] {
@@ -120,8 +134,13 @@ function placeRequests(calls: Parsed[], approvals: readonly Approval[]): Map<Too
   return placed;
 }
 
-/** 画出来的那几轮（`groupTools` 合好的块）→ 群聊的一条条。 */
-export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext): GroupEntry[] {
+type AgentEntry = Extract<GroupEntry, { kind: "answer" | "result" | "request" }>;
+/** 别家的一条是谁说的（`<设备>/<种类>`）。 */
+const speaker = (e: AgentEntry): string => (e.kind === "request" ? e.approval.agent : e.agent);
+type RawEntry = { kind: "block"; key: string; block: RenderBlock } | CallEntry | AgentEntry;
+
+/** 按顺序排出来：原来的块、派活和讨论那一行，后面跟它的请示、各家的回答、结论。 */
+function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry[] {
   const calls = new Map<RenderBlock, Parsed>();
   for (const block of blocks) {
     if (block.kind !== "item" || block.item.kind !== "tool") continue;
@@ -129,40 +148,138 @@ export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext):
     if (call) calls.set(block, inspect(block.item, call, ctx));
   }
   const requests = placeRequests([...calls.values()], ctx.approvals ?? []);
+  const out: RawEntry[] = [];
+  for (const block of blocks) {
+    const parsed = calls.get(block);
+    if (!parsed) {
+      out.push({ kind: "block", key: block.kind === "tools" ? block.id : block.item.id, block });
+      continue;
+    }
+    const { tool, call, state, text, talk, run } = parsed;
+    out.push({
+      kind: "call", key: tool.id, tool, call, state, title: execTitle(ctx.thread.items, tool, call), who: people(call, talk, run),
+      raw: text && !talk && !run ? text : null, ...(run?.queued ? { note: run.queued } : {}),
+    });
+    for (const approval of requests.get(tool) ?? []) out.push({ kind: "request", key: `${tool.id}:q:${approval.id}`, approval });
+    talk?.answers.forEach((a, i) => out.push({
+      kind: "answer", key: `${tool.id}:a${i}`, agent: a.agent, model: a.model, text: a.text,
+      ...(a.seconds !== undefined ? { seconds: a.seconds } : {}), ...(a.error !== undefined ? { error: a.error } : {}), ...(talk.id ? { talk: talk.id } : {}),
+    }));
+    if (run && run.conclusion !== undefined) out.push({ kind: "result", key: `${tool.id}:r`, agent: run.agent ?? call.targets[0]!, run, state });
+  }
+  return out;
+}
+
+/** 一样东西在 Claude 那一段里算什么：用户消息、系统行、别家的话打断这一段；文字看位置；提醒、等你批准的卡片不收；别的收进过程。 */
+function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "text" | "keep" | "part" {
+  if (e.kind === "answer" || e.kind === "result" || e.kind === "request") return "agent";
+  if (e.kind === "call" || e.block.kind === "tools") return "part";
+  const item = e.block.item;
+  if (item.kind === "user") return "user";
+  if (SYSTEM.has(item.kind)) return "system";
+  if (item.kind === "text") return "text";
+  if (item.kind === "remind") return "keep";
+  if (item.kind === "ask") {
+    const ask = ctx.thread.asks.get(item.requestId);
+    return ask && !ask.sent && !ask.expired ? "keep" : "part";
+  }
+  return "part";
+}
+
+const FAILED = new Set(["failed", "declined", "cancelled"]);
+
+/** 收起那一行的摘要：用了几个工具；问别家、派活几次（只有一家写它的名字）；被拦下、没成、排队的几次。只有思考、进展的写“进展”。 */
+function summarize(parts: ProcessPart[]): string {
+  let tools = 0;
+  const talks: CallEntry[] = [];
+  const runs: CallEntry[] = [];
+  for (const p of parts) {
+    if (p.kind === "call") (p.call.kind === "talk" ? talks : runs).push(p);
+    else if (p.block.kind === "tools") tools += p.block.tools.length;
+    else if (p.block.item.kind === "tool") tools += 1;
+  }
+  const phrase = (calls: CallEntry[], one: (name: string) => string, many: string): string => {
+    if (!calls.length) return "";
+    const names = [...new Set(calls.flatMap((c) => c.who.filter((w) => w !== "auto").map(whoText)))];
+    const base = names.length === 1 ? one(names[0]!) : many;
+    return calls.length > 1 ? `${base} ${calls.length} 次` : base;
+  };
+  const pieces = [tools ? `用了 ${tools} 个工具` : "", phrase(talks, (n) => `问 ${n}`, "问别家"), phrase(runs, (n) => `派 ${n} 干活`, "派活")].filter(Boolean);
+  if (!pieces.length) return "进展";
+  const all = [...talks, ...runs];
+  const count = (test: (c: CallEntry) => boolean) => all.filter(test).length;
+  const notes = [
+    [count((c) => c.state.status === "blocked"), "被拦下"],
+    [count((c) => FAILED.has(c.state.status)), "没成"],
+    [count((c) => c.state.status === "queued"), "排队"],
+  ].filter(([n]) => n).map(([n, what]) => `${n} 次${what}`);
+  return pieces.join("，") + (notes.length ? `（${notes.join("、")}）` : "");
+}
+
+/** 那一行正在做的：在跑的派活、讨论（最后一个）优先，没有就看正在用的工具。 */
+function liveOf(parts: ProcessPart[], ctx: GroupContext): ProcessLive | null {
+  const call = [...parts].reverse().find((p): p is CallEntry => p.kind === "call" && isLive(p.state));
+  if (call) return { kind: "call", entry: call };
+  const active = ctx.thread.phase === "tool" ? ctx.thread.activeTool : undefined;
+  if (!active) return null;
+  for (const p of parts) {
+    if (p.kind !== "block") continue;
+    const tools = p.block.kind === "tools" ? p.block.tools : p.block.item.kind === "tool" ? [p.block.item] : [];
+    const tool = tools.find((t) => t.id === active);
+    if (tool) return { kind: "tool", tool };
+  }
+  return null;
+}
+
+/**
+ * 收起那一行的 key：第一部分里最早的条目。不用块的 id：单个工具再来一个就合成 `g-<首个工具>` 一组，key 一变，展开着的
+ * 那一行会自己合上。
+ */
+const firstId = (part: ProcessPart): string =>
+  part.kind === "call" ? part.tool.id : part.block.kind === "tools" ? part.block.tools[0]!.id : part.block.item.id;
+
+/** 画出来的那几轮（`groupTools` 合好的块）→ 群聊的一条条（规矩见文件开头）。 */
+export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext): GroupEntry[] {
   const out: GroupEntry[] = [];
   // 下一样 Claude 的东西前面要不要标 Claude：开头、用户消息和别家的话之后要。
   let head = true;
-  for (const block of blocks) {
-    const parsed = calls.get(block);
-    if (parsed) {
-      const { tool, call, state, text, talk, run } = parsed;
-      out.push({
-        kind: "call", key: tool.id, tool, call, state, title: execTitle(ctx.thread.items, tool, call), who: people(call, talk, run), head,
-        raw: text && !talk && !run ? text : null, ...(run?.queued ? { note: run.queued } : {}),
-      });
+  let segment: RawEntry[] = [];
+  const show = (e: RawEntry) => {
+    if (e.kind !== "block") return;
+    out.push({ kind: "block", key: e.key, block: e.block, head });
+    head = false;
+  };
+  const flush = () => {
+    const roles = segment.map((e) => role(e, ctx));
+    const first = roles.indexOf("part");
+    const last = roles.lastIndexOf("part");
+    if (first < 0) segment.forEach(show);
+    else {
+      segment.slice(0, first).forEach(show);
+      const middle = segment.slice(first, last + 1);
+      const parts = middle.filter((_, i) => roles[first + i] === "part" || roles[first + i] === "text") as ProcessPart[];
+      out.push({ kind: "process", key: `fold:${firstId(parts[0]!)}`, head, parts, summary: summarize(parts), live: liveOf(parts, ctx) });
       head = false;
-      const others: GroupEntry[] = (requests.get(tool) ?? []).map((approval) => ({ kind: "request", key: `${tool.id}:q:${approval.id}`, approval }));
-      talk?.answers.forEach((a, i) => others.push({
-        kind: "answer", key: `${tool.id}:a${i}`, agent: a.agent, model: a.model, text: a.text,
-        ...(a.seconds !== undefined ? { seconds: a.seconds } : {}), ...(a.error !== undefined ? { error: a.error } : {}), ...(talk.id ? { talk: talk.id } : {}),
-      }));
-      if (run && run.conclusion !== undefined) others.push({ kind: "result", key: `${tool.id}:r`, agent: run.agent ?? call.targets[0]!, run, state });
-      out.push(...others);
-      if (others.length) head = true;
-      continue;
+      middle.filter((_, i) => roles[first + i] === "keep").forEach(show);
+      segment.slice(last + 1).forEach(show);
     }
-    const item = block.kind === "item" ? block.item : null;
-    const key = block.kind === "tools" ? block.id : block.item.id;
-    if (item?.kind === "user") {
-      out.push({ kind: "block", key, block, head: false });
-      head = true;
-    } else if (item && SYSTEM.has(item.kind)) {
-      out.push({ kind: "block", key, block, head: false });
-    } else {
-      out.push({ kind: "block", key, block, head });
-      head = false;
-    }
+    segment = [];
+  };
+  for (const e of rawEntries(blocks, ctx)) {
+    const r = role(e, ctx);
+    if (r === "agent" || r === "user" || r === "system") {
+      flush();
+      if (e.kind === "block") out.push({ kind: "block", key: e.key, block: e.block, head: false });
+      else {
+        const prev = out.at(-1);
+        const said = e as AgentEntry;
+        const same = prev && (prev.kind === "answer" || prev.kind === "result" || prev.kind === "request") && speaker(prev) === speaker(said);
+        out.push(same ? { ...said, cont: true } : said);
+      }
+      if (r !== "system") head = true;
+    } else segment.push(e);
   }
+  flush();
   return out;
 }
 

@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard.tsx";
-import { groupEntries, isGroupThread, isLive, type GroupEntry } from "./groupChat.ts";
-import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall } from "./GroupMessage.tsx";
+import { groupEntries, isGroupThread, isLive, type GroupEntry, type ProcessPart } from "./groupChat.ts";
+import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall, ProcessLine } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
 import { baseName, logItems, type GalleryItem } from "./logImages.ts";
@@ -249,6 +249,11 @@ export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) 
       <>
         {entries.map((e) => e.kind === "block" ? (
           <Fragment key={e.key}>{e.head ? <ClaudeHead /> : null}<TranscriptItems items={e.block.kind === "item" ? [e.block.item] : e.block.tools} cwd={cwd} /></Fragment>
+        ) : e.kind === "process" ? (
+          <Fragment key={e.key}>
+            {e.head ? <ClaudeHead /> : null}
+            <ProcessLine entry={e} cwd={cwd} renderPart={(part) => (part.kind === "call" ? <GroupCall key={part.key} entry={part} /> : <TranscriptItems key={part.key} items={part.block.kind === "item" ? [part.block.item] : part.block.tools} cwd={cwd} />)} />
+          </Fragment>
         ) : <GroupRow key={e.key} entry={e} />)}
       </>
     );
@@ -287,11 +292,16 @@ function TranscriptItems({ items, cwd }: { items: Item[]; cwd?: string }) {
   );
 }
 
-/** 群聊里 Claude 以外的一行：派活、讨论那一行（前面可能标 Claude），别家的回答、结论、请示。 */
-function GroupRow({ entry, store, output, read }: { entry: Exclude<GroupEntry, { kind: "block" }>; store?: Store; output?: { text: string | null; error: string | null }; read?: (path: string) => void }) {
+/** 收起的过程下面排着的图（读过的图片，同“用了 N 个工具”那一行收着时）。 */
+function processPeek(parts: ProcessPart[], session: string) {
+  const tools = parts.flatMap((p) => (p.kind === "call" ? [] : p.block.kind === "tools" ? p.block.tools : p.block.item.kind === "tool" ? [p.block.item] : []));
+  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session)));
+  return images.length ? <ImageStrip items={images} className="peek" /> : undefined;
+}
+
+/** 群聊里别家的一条：回答、结论、请示。 */
+function GroupRow({ entry, store }: { entry: Extract<GroupEntry, { kind: "answer" | "result" | "request" }>; store?: Store }) {
   switch (entry.kind) {
-    case "call":
-      return <>{entry.head ? <ClaudeHead /> : null}<GroupCall entry={entry} output={output} read={read} /></>;
     case "answer":
       return <AgentAnswer entry={entry} />;
     case "result":
@@ -499,7 +509,7 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
   const entries = group
     ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id) })
     : null;
-  const live = !!entries?.some((e) => e.kind === "call" && isLive(e.state));
+  const live = !!entries?.some((e) => e.kind === "process" && e.parts.some((p) => p.kind === "call" && isLive(p.state)));
   // 请示卡片：打开群聊时读一次待批准，有在跑的派活、讨论时定时再读。
   useEffect(() => {
     if (!group) return;
@@ -508,6 +518,12 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
     const timer = setInterval(() => { if (pageVisible()) store.agents.readApprovals(); }, APPROVALS_REFRESH);
     return () => clearInterval(timer);
   }, [group, live, store, session.id]);
+  // 收起的过程点开后：工具一个个列出来（同“用了 N 个工具”展开后的样子），派活、讨论那一行，别的照原样。
+  const renderPart = (part: ProcessPart) => part.kind === "call" ? (
+    <GroupCall key={part.key} entry={part} output={part.state.outputPath ? store.execOutputs.get(part.state.outputPath) : undefined} read={readerOf(store)} />
+  ) : part.block.kind === "tools" ? (
+    <Fragment key={part.key}>{part.block.tools.map((tool) => <Tool key={tool.id} tool={tool} cwd={session.cwd} session={session.id} />)}</Fragment>
+  ) : renderBlock(part.block);
   const renderBlock = (block: RenderBlock) => block.kind === "tools" ? (
     <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
   ) : (
@@ -559,8 +575,13 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
           {hidden ? <button type="button" className="show-earlier" onClick={showMore}>显示更早的 {hidden} 轮</button> : null}
           {entries ? entries.map((e) => e.kind === "block" ? (
             <Fragment key={e.key}>{e.head ? <ClaudeHead /> : null}{renderBlock(e.block)}</Fragment>
+          ) : e.kind === "process" ? (
+            <Fragment key={e.key}>
+              {e.head ? <ClaudeHead /> : null}
+              <ProcessLine entry={e} cwd={session.cwd} peek={processPeek(e.parts, session.id)} read={readerOf(store)} renderPart={renderPart} />
+            </Fragment>
           ) : (
-            <GroupRow key={e.key} entry={e} store={store} output={e.kind === "call" && e.state.outputPath ? store.execOutputs.get(e.state.outputPath) : undefined} read={readerOf(store)} />
+            <GroupRow key={e.key} entry={e} store={store} />
           )) : blocks.map(renderBlock)}
         </div>
       </section>
