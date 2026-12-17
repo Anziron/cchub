@@ -2,7 +2,7 @@
  * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agentName, agentText, agoText, companyText, deviceName, isTime, talkOnly, taskTitle, tierName, whenText, zh, type AgentInfo, type AgentStats, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { agentName, agentText, agoText, companyText, deviceName, isTime, requestText, talkOnly, taskTitle, tierName, whenText, zh, type AgentInfo, type AgentStats, type Approval, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
 import { CODEX_RO_COMMAND, execCall, withoutHeredocs } from "./collabSteps.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import type { Thread } from "./model.ts";
@@ -22,19 +22,25 @@ export interface TodoInput {
   queue: QueueItem[];
   changes: Change[];
   sessions: Iterable<SessionLike>;
+  /** 待批准（全部会话的，`cc-agents hub approvals`）。 */
+  approvals: readonly Approval[];
 }
 
-/** 点了做什么：马上恢复（撤销设下暂停的托管改动）、看看（进那个智能体）、展开排着的活、去批准（打开那个会话）。 */
+/**
+ * 点了做什么：马上恢复（撤销设下暂停的托管改动）、看看（进那个智能体）、展开排着的活、去批准（打开那个会话）、
+ * 就地批准或拒绝（不是在对话里派的请示，没有别处能点）。
+ */
 export type TodoAction =
   | { kind: "resume"; change: string; agent: string }
   | { kind: "agent"; agent: string }
   | { kind: "queue"; items: QueueItem[] }
-  | { kind: "session"; session: string };
+  | { kind: "session"; session: string }
+  | { kind: "decide"; approval: string };
 
-/** 要你处理的一件事（只有三种，用户 12-15 定；额度到 80% 不算）。 */
+/** 要你处理的一件事（用户 12-15 定三种，额度到 80% 不算；12-17 加服务器上的智能体等你批准的请示）。 */
 export interface Todo {
   key: string;
-  kind: "approval" | "agent" | "queue";
+  kind: "approval" | "request" | "agent" | "queue";
   text: string;
   /** 小字：什么时候恢复、作废；没有是空串。 */
   hint: string;
@@ -122,6 +128,29 @@ function approvalTodos(sessions: Iterable<SessionLike>): Todo[] {
     }
   }
   return todos;
+}
+
+/** 还剩几分钟（请示 10 分钟没人点按拒绝）。 */
+const leftText = (expires: string, now: number): string => {
+  const minutes = Math.floor((Date.parse(expires) - now) / 60_000);
+  return minutes >= 1 ? `还剩 ${minutes} 分钟` : "不到 1 分钟";
+};
+
+/**
+ * 服务器上的智能体等你批准的请示（12-17）：没过期、还在等的，早的在前。对话里派的写是哪个对话、点了进去批（卡片在那里，
+ * 看得到为什么问你）；会话列表里没有的（终端里派的、会话已删）就在这里批。
+ */
+function requestTodos(approvals: readonly Approval[], sessions: SessionLike[], now: number): Todo[] {
+  return approvals
+    .filter((a) => a.status === "pending" && Date.parse(a.expires) > now)
+    .sort((a, b) => Date.parse(a.created) - Date.parse(b.created))
+    .map((a) => {
+      const s = a.session ? sessions.find((x) => x.id === a.session) : undefined;
+      const hint = `等你批准 · ${leftText(a.expires, now)}`;
+      return s
+        ? { key: `request:${a.id}`, kind: "request", text: `「${s.title || "没有标题的会话"}」里 ${requestText(a)}`, hint, action: { kind: "session", session: s.id } }
+        : { key: `request:${a.id}`, kind: "request", text: requestText(a), hint: `${hint} · 不是在对话里派的`, action: { kind: "decide", approval: a.id } };
+    });
 }
 
 /** 最近一次检查（托管探测）的时间：看设备的，旧 cc-agents 没有设备列表时看智能体的；都没有是空串。 */
@@ -287,8 +316,9 @@ export function detailRows(a: AgentInfo, counts: { records: number | null; chang
   return rows;
 }
 
-/** 要你处理的事：等批准的派活、用不了的智能体、离线设备上排着的活（按这个顺序）。 */
+/** 要你处理的事：等批准的派活、智能体的请示、用不了的智能体、离线设备上排着的活（按这个顺序）。 */
 export function todoItems(input: TodoInput, now: number = Date.now()): Todo[] {
+  const sessions = [...input.sessions];
   const agents = input.agents.map((a) => agentTodo(a, input.changes, now)).filter((t): t is Todo => t !== null);
-  return [...approvalTodos(input.sessions), ...agents, ...queueTodos(input.queue, input.devices, now)];
+  return [...approvalTodos(sessions), ...requestTodos(input.approvals, sessions, now), ...agents, ...queueTodos(input.queue, input.devices, now)];
 }

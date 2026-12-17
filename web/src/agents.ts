@@ -883,6 +883,15 @@ export const agentName = (kind: string): string => AGENT_NAMES[kindOfAlias(kind)
 /** `<设备>/<种类>` 写成“laptop 的 ChatGPT”（中枢自己写“服务器的 Antigravity”）；只有种类的写显示名。 */
 export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", agentName(ref.slice(ref.indexOf("/") + 1))) : agentName(ref));
 
+/** 请示里的命令在一行里最多写这么多字。 */
+const WHAT_MAX = 60;
+
+/** 一条请示说的事：“Antigravity 要在电脑上执行 git push”（输入框上面那行、设备页“要你处理”共用；客户端通知 `client/src/approvals.rs` 照这个写）。 */
+export function requestText(a: Pick<Approval, "agent" | "where" | "what">): string {
+  const what = a.what.length > WHAT_MAX ? `${a.what.slice(0, WHAT_MAX)}…` : a.what;
+  return `${agentName(a.agent.slice(a.agent.lastIndexOf("/") + 1))} 要${a.where === "box" ? "在服务器的沙箱里做" : "在电脑上执行"} ${what}`;
+}
+
 /** 有产品标志的种类（`AgentIcon.tsx` 画）。 */
 export type AgentBrand = "codex" | "grok" | "antigravity";
 const BRANDS: readonly string[] = ["codex", "grok", "antigravity"] satisfies AgentBrand[];

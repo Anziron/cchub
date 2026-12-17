@@ -163,6 +163,8 @@ export class AgentsStore {
   refresh(): void {
     if (this.unsupported) return;
     for (const op of ["list", "log", "queue", "changes"] as const) this.read(op);
+    // 总览“要你处理”里有等你批准的请示（12-17）。
+    if (!this.approvalsGone) this.read("approvals");
     this.host.changed();
   }
 

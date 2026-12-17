@@ -3,7 +3,7 @@
 import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type DeviceInfo } from "../src/agents.ts";
+import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type Approval, type DeviceInfo } from "../src/agents.ts";
 import { busyLines, detailRows, dispatchText, overviewHead, quotaBrief, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
 import type { Ask } from "../src/model.ts";
 
@@ -24,7 +24,7 @@ function agents(...raws: object[]): AgentInfo[] {
   return parsed.value!.agents;
 }
 
-const input = (extra: Partial<TodoInput> = {}): TodoInput => ({ agents: [], devices: [], queue: [], changes: [], sessions: [], ...extra });
+const input = (extra: Partial<TodoInput> = {}): TodoInput => ({ agents: [], devices: [], queue: [], changes: [], sessions: [], approvals: [], ...extra });
 const brief = (extra: Partial<TodoInput>) => todoItems(input(extra), NOW).map((t) => [t.kind, t.text, t.hint, t.action.kind]);
 
 test("要你处理·智能体用不了了：启用着，登录失效、连续失败、找不到，或没登录、没装；你停用的、正在升级的不列", () => {
@@ -87,10 +87,30 @@ test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活�
   ]);
 });
 
-test("要你处理的顺序：等批准的派活、用不了的智能体、离线设备上排着的活", () => {
+/** 服务器上的智能体的请示（`cc-agents hub approvals` 的一条）。 */
+const request = (extra: Partial<Approval> = {}): Approval => ({
+  id: "a-1", created: ago(2), expires: new Date(NOW + 8 * 60_000).toISOString(), status: "pending", agent: "server/antigravity",
+  run: "20261214-155500-aaaaaa", session: "s1", project: "", where: "device", what: "git push origin main", why: "往外发东西", category: "", by: "", decided_at: "", ...extra,
+});
+
+test("要你处理·服务器上的智能体等你批准（12-17）：对话里派的写是哪个对话、点了进去批；不是在对话里派的（会话列表里没有）就在这里批；定了的、过期的不算", () => {
+  const approvals = [
+    request(),
+    request({ id: "a-2", created: ago(1), session: "", where: "box", what: "curl -sS https://example.com" }),
+    request({ id: "a-3", status: "allowed", by: "ui" }),
+    request({ id: "a-4", expires: ago(1) }),
+  ];
+  const todos = todoItems(input({ sessions: [session("s1", "修复重试逻辑", [])], approvals }), NOW);
+  assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action]), [
+    ["request", "「修复重试逻辑」里 Antigravity 要在电脑上执行 git push origin main", "等你批准 · 还剩 8 分钟", { kind: "session", session: "s1" }],
+    ["request", "Antigravity 要在服务器的沙箱里做 curl -sS https://example.com", "等你批准 · 还剩 8 分钟 · 不是在对话里派的", { kind: "decide", approval: "a-2" }],
+  ]);
+});
+
+test("要你处理的顺序：等批准的派活、智能体的请示、用不了的智能体、离线设备上排着的活", () => {
   const queue = parseQueue(JSON.stringify({ version: 1, items: [{ id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", online: false }] })).value!;
-  const todos = todoItems(input({ queue, agents: agents({ login: "未登录" }), sessions: [session("s1", "修复重试逻辑", [ask("cc-exec run codex ro t.md")])] }), NOW);
-  assert.deepEqual(todos.map((t) => t.kind), ["approval", "agent", "queue"]);
+  const todos = todoItems(input({ queue, agents: agents({ login: "未登录" }), sessions: [session("s1", "修复重试逻辑", [ask("cc-exec run codex ro t.md")])], approvals: [request()] }), NOW);
+  assert.deepEqual(todos.map((t) => t.kind), ["approval", "request", "agent", "queue"]);
 });
 
 test("总览的结论：没事写“都正常”，有事写几件；都带上次检查是多久以前（设备里最近的一次，没有设备看智能体的）", () => {

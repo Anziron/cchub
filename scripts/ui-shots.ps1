@@ -206,6 +206,8 @@ $shots = @(
   @("group-mention-welcome", "/?theme=light&pane=&draft=%40&focus=.box%20textarea", "1200,800"),
   # 设备页的「权限」「公司项目」（12-16）：第一层两行、第二层的选项
   @("group-agent", "/?view=agents&agent=server/antigravity&theme=light&pane=&frame=custom", "1200,900"),
+  @("group-agents-todo", "/?view=agents&s=group&theme=light&pane=&frame=custom", "1200,900"),
+  @("group-agents-todo-phone", "/?view=agents&s=group&theme=light&pane=", "520,900"),
   @("group-agent-tier", "/?view=agents&agent=server/antigravity&layer=tier&theme=light&pane=&frame=custom", "1200,900"),
   @("group-agent-company", "/?view=agents&agent=laptop/codex&layer=company&theme=dark&pane=&frame=custom", "1200,900"),
   @("collab-old", "/?s=rich&scene=agents-old&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),

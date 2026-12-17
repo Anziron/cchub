@@ -16,7 +16,7 @@
  *   是第一次看到这次派活的时间，晚打开时比请示还晚，只按它筛的话点了批准卡片就不见了）；没有在跑的，还在等你点的放在
  *   最后一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
  */
-import { agentName, agentText, type Approval } from "./agents.ts";
+import { agentName, agentText, requestText, type Approval } from "./agents.ts";
 import { execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
 import type { Item, RenderBlock, Thread, ToolItem } from "./model.ts";
 
@@ -297,17 +297,11 @@ export function resultParts(conclusion: string): { report: string; notes: string
   return { report: conclusion.slice(0, at).trimEnd(), notes: tail.split("\n").map((line) => line.trim()).filter(Boolean) };
 }
 
-/** 请示里的命令在一行里最多写这么多字。 */
-const WHAT_MAX = 60;
-
 /**
  * 输入框上面那行：这个对话里有等你点的请示（没过期的，取最早的）就说“等你批准：谁要做什么”，和 Claude 的提醒一样醒目；
  * 没有是 null。
  */
 export function pendingText(approvals: readonly Approval[], now: number = Date.now()): string | null {
   const open = approvals.filter((a) => a.status === "pending" && Date.parse(a.expires) > now).sort(byCreated)[0];
-  if (!open) return null;
-  const what = open.what.length > WHAT_MAX ? `${open.what.slice(0, WHAT_MAX)}…` : open.what;
-  const name = agentName(open.agent.slice(open.agent.lastIndexOf("/") + 1));
-  return `等你批准：${name} 要${open.where === "box" ? "在服务器的沙箱里做" : "在电脑上执行"} ${what}`;
+  return open ? `等你批准：${requestText(open)}` : null;
 }

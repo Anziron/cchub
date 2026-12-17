@@ -1477,11 +1477,14 @@ button.proc-row:hover { background: var(--hover); }
 .ag-todo + .ag-todo { border-top: 1px solid var(--line); }
 .ag-todo-line { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
 .ag-todo-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
-.ag-todo-approval .ag-todo-icon { background: var(--accent-soft); color: var(--accent); }
+.ag-todo-approval .ag-todo-icon, .ag-todo-request .ag-todo-icon { background: var(--accent-soft); color: var(--accent); }
 .ag-todo-agent .ag-todo-icon { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
 .ag-todo-text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .ag-todo-text small { color: var(--muted); font-size: 12px; }
 .ag-todo .btn { flex: none; }
+/* 不是在对话里派的请示：就地批准 / 拒绝 */
+.ag-todo-actions { display: flex; flex: none; gap: 6px; }
+.ag-todo-text small.ag-todo-bad { color: var(--del); }
 .ag-todo-more { padding: 0 14px 6px 52px; }
 .ag-busy { margin: 0; padding: 0; overflow: hidden; list-style: none; }
 .ag-busy li { display: flex; align-items: center; gap: 12px; padding: 9px 14px; font-size: 13px; }
@@ -1713,6 +1716,8 @@ button.proc-row:hover { background: var(--hover); }
   .ag-fact-label { width: auto; }
   .ag-todo-line { flex-wrap: wrap; }
   .ag-todo-line .btn { margin-left: 38px; }
+  .ag-todo-line .ag-todo-actions { margin-left: 38px; }
+  .ag-todo-line .ag-todo-actions .btn { margin-left: 0; }
   .ag-todo-more { padding-left: 14px; }
   /* 路径只留后面几段：“设备 /”挤掉 */
   .ag-crumb > :nth-child(-n+2) { display: none; }

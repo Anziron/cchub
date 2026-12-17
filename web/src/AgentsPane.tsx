@@ -161,24 +161,35 @@ function RulesLayer({ store }: { store: Store }) {
   );
 }
 
-const TODO_ICONS: Record<Todo["kind"], string> = { approval: "bell", agent: "alert", queue: "clock" };
+const TODO_ICONS: Record<Todo["kind"], string> = { approval: "bell", request: "bell", agent: "alert", queue: "clock" };
 
 /** 排着等设备上线的活（总览点开“看看”）：一行一个，标题、谁接、什么时候作废。 */
 function QueuedItems({ items }: { items: QueueItem[] }) {
   return <div className="ag-todo-more"><QueueLines items={items} /></div>;
 }
 
-/** 要你处理的一件事：一句话、小字、一个按钮（马上恢复、看看、去批准）。 */
+/**
+ * 要你处理的一件事：一句话、小字、按钮（马上恢复、看看、去批准；不是在对话里派的请示就地批准 / 拒绝，同群聊的卡片，
+ * 先点的算数）。
+ */
 function TodoRow({ store, todo }: { store: Store; todo: Todo }) {
   const [open, setOpen] = useState(false);
   const a = store.agents;
   const action = todo.action;
   const undoKey = action.kind === "resume" ? `undo:${action.change}` : "";
+  const decision = action.kind === "decide" ? a.decision(action.approval) : null;
   let button = null;
   if (action.kind === "resume") button = <button type="button" className="btn ghost small" disabled={a.saveState(undoKey).saving} onClick={() => a.undo(action.change)}>马上恢复</button>;
   else if (action.kind === "agent") button = <button type="button" className="btn ghost small" onClick={() => a.select(action.agent)}>看看</button>;
   else if (action.kind === "session") button = <button type="button" className="btn solid small" onClick={() => store.select(action.session)}>去批准</button>;
-  else button = <button type="button" className="btn ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "收起" : "看看"}</button>;
+  else if (action.kind === "decide") {
+    button = (
+      <span className="ag-todo-actions">
+        <button type="button" className="btn solid small" disabled={decision?.saving} onClick={() => a.decide(action.approval, "allow")}>批准</button>
+        <button type="button" className="btn quiet small" disabled={decision?.saving} onClick={() => a.decide(action.approval, "deny")}>拒绝</button>
+      </span>
+    );
+  } else button = <button type="button" className="btn ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "收起" : "看看"}</button>;
   return (
     <li className={`ag-todo ag-todo-${todo.kind}`}>
       <div className="ag-todo-line">
@@ -187,6 +198,7 @@ function TodoRow({ store, todo }: { store: Store; todo: Todo }) {
           <span>{todo.text}</span>
           {todo.hint ? <small>{todo.hint}</small> : null}
           {undoKey ? <SaveNote store={store} path={undoKey} /> : null}
+          {decision?.saving ? <small>正在提交…</small> : decision?.error ? <small className="ag-todo-bad">没有提交上：{decision.error}</small> : null}
         </span>
         {button}
       </div>
@@ -201,7 +213,7 @@ function OverviewView({ store }: { store: Store }) {
   const { settings } = data;
   const autoPath = settingPath("auto");
   const queue = a.queue.data ?? [];
-  const todos = todoItems({ agents: data.agents, devices: data.devices, queue, changes: a.changes.data ?? [], sessions: store.sessions.values() });
+  const todos = todoItems({ agents: data.agents, devices: data.devices, queue, changes: a.changes.data ?? [], sessions: store.sessions.values(), approvals: a.approvals.data ?? [] });
   const head = overviewHead(todos, data.devices, data.agents);
   const busy = busyLines(a.log.data ?? [], queue, data.devices);
   return (

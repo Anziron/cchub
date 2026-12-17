@@ -23,11 +23,11 @@ async function setup() {
 
 const requests = (hub: ReturnType<typeof fakeHub>) => hub.of("agents").map((m) => `${m.op} ${m.body}`.trim());
 
-test("refresh 问 list、log、queue、changes 各一次；在读的不重复问", async () => {
+test("refresh 问 list、log、queue、changes、approvals 各一次（approvals 是总览“要你处理”的请示）；在读的不重复问", async () => {
   const { hub, agents } = await setup();
   agents.refresh();
   agents.refresh();
-  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "log", "queue", "changes"]);
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "log", "queue", "changes", "approvals"]);
   assert.ok(agents.list.loading);
   hub.emit(reply("list", list()), reply("log", JSON.stringify({ version: 1, records: [{ id: "a", agent: "laptop/codex", at: "t" }] })), reply("queue", JSON.stringify({ version: 1, items: [] })));
   assert.ok(!agents.list.loading && agents.list.error === null);
@@ -197,7 +197,7 @@ test("旧 hubd：不弹全局错误，标成版本较旧，之后不再问；重
   agents.setOpen(true);
   hub.emit({ type: "connection", state: "disconnected" }, { type: "connection", state: "connected" });
   assert.ok(!agents.unsupported);
-  assert.equal(hub.of("agents").length, sent + 4, "重连后配置页开着，重新读");
+  assert.equal(hub.of("agents").length, sent + 5, "重连后配置页开着，重新读（list、log、queue、changes、approvals）");
 });
 
 test("别的 hubd 报错照旧弹出", async () => {
@@ -222,7 +222,7 @@ test("断线：在等的请求都标错误；连上后配置页开着才重新�
   assert.equal(hub.of("agents").length, sent, "配置页没开不读");
   agents.setOpen(true);
   hub.emit({ type: "connection", state: "disconnected" }, { type: "connection", state: "connected" });
-  assert.equal(hub.of("agents").length, sent + 4);
+  assert.equal(hub.of("agents").length, sent + 5, "list、log、queue、changes、approvals");
 });
 
 test("发送失败：这个请求标错误，不弹全局错误", async () => {

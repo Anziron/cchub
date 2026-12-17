@@ -289,6 +289,11 @@ const approvalRec = (id: string, ago: number, extra: Obj): Obj => ({
   project: "laptop:D:\\work\\demo-api", where: "device", what: "", why: "", category: "", ...extra,
 });
 const approvals: Obj[] = [
+  // 不是在 cchub 对话里派的（终端里的 cc 派的）：设备页“要你处理”里就地批准 / 拒绝（12-17）。
+  approvalRec("a-20261216-064200-c0ffee", 0.5, {
+    run: "20261216-064150-123abc", session: "", where: "box", what: "pip install requests",
+    why: "装软件：任务单没说要装依赖",
+  }),
   approvalRec("a-20261216-064130-0f1e2d", 1, {
     run: GROUP_LIVE_RUN, what: "npm publish --access public",
     why: "往外发东西：会把包发布到 npm 公开仓库，任务单里没说要发布，规则和模型都判不了",
