@@ -16,14 +16,25 @@ import { ItemRow, LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } 
 import type { Load } from "./agentsStore.ts";
 import { deviceColorVars } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
+import { pageVisible } from "./platform.ts";
 import type { Store } from "./store.ts";
 
-/** 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。 */
+/** 开着时多久再读一次待批准（总览“要你处理”的请示）。 */
+const APPROVALS_REFRESH = 20_000;
+
+/**
+ * 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。
+ * 待批准另外每 20 秒读一次：终端里派的请示只有这里看得到（客户端认不出它们的派活，不弹通知），别处批了也要跟上。
+ */
 function useOpen(store: Store): void {
   useEffect(() => {
     store.agents.setOpen(true);
     store.agents.refresh();
-    return () => store.agents.setOpen(false);
+    const timer = setInterval(() => { if (pageVisible()) store.agents.readApprovals(); }, APPROVALS_REFRESH);
+    return () => {
+      clearInterval(timer);
+      store.agents.setOpen(false);
+    };
   }, [store]);
 }
 

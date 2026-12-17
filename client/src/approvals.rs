@@ -1,8 +1,14 @@
 //! 服务器上的智能体等你批准时的通知（12-17「协同」放开权限轮 3，用户定：不经 bot，cchub 自己读、自己弹）。
 //!
-//! 请示（`cc-agents hub approvals` 的待批准，群聊里的请示卡片）不在会话日志里，`attention.rs` 看不到，要另外读：
-//! [`ACTIVE`] 之内在会话事件里见过派活、讨论（[`is_exec`]；缓存回放、历史、实时都算），或上一次读到还有等你点的，
-//! 就每 [`POLL`] 读一次（[`request`]）。回复照常转给界面；界面自己读回来的也在这里看，是同一份数据。
+//! 请示（`cc-agents hub approvals` 的待批准，群聊里的请示卡片）不在会话日志里，`attention.rs` 看不到，要另外读。
+//! 下面三样有一样就每 [`POLL`] 读一次（[`request`]）：
+//! - [`ACTIVE`] 之内实时见过派活、讨论（[`is_exec`]）；
+//! - [`RUNNING_FRESH`] 之内的会话列表里，派过活、讨论过的会话（历史、缓存回放里见过的也算）还在跑：跑了很久的派活、
+//!   重启时正在跑的派活靠它；会话被空闲回收、不跑了就停。只看历史不看在不在跑的话，翻开一个派过活的旧会话也会白读；
+//! - 上一次读回来还有等你点的。
+//!
+//! 手机端每 15 秒取一次列表，第二样一直跟得上；电脑上列表只在打开、切回窗口时取，主要靠第一样。终端里派的活这里
+//! 看不到（没有会话事件），只有设备页开着时读。回复照常转给界面；界面自己读回来的也在这里看，是同一份数据。
 //! 旧 cc-agents 不认 `approvals`、旧 hubd 不认 `Agents` 时，这条连接上不再读，重连再试。
 //!
 //! 每条等你点、没过期的请示弹一次：键是 `!approval:<编号>`（会话的水位是日志位置，不能混用），去重靠调用方的水位；
@@ -16,16 +22,22 @@ use serde::Deserialize;
 
 use crate::attention::{clip, Alert, AlertKind};
 
-/// 读的间隔。
-pub(crate) const POLL: Duration = Duration::from_secs(20);
+/// 读的间隔（测试里短，免得等）。
+pub(crate) const POLL: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
 /// 见过派活、讨论之后这么久没再见、也没有等你点的，就不读了（派活一般几分钟到半小时）。
 pub(crate) const ACTIVE: Duration = Duration::from_secs(90 * 60);
-/// 连接循环多久看一次该不该读。
-pub(crate) const TICK: Duration = Duration::from_secs(5);
+/// 列表说派过活的会话还在跑：这么久之内的列表才算数（手机端 15 秒取一次列表）。
+pub(crate) const RUNNING_FRESH: Duration = Duration::from_secs(120);
+/// 连接循环多久看一次该不该读（测试里短，免得等）。
+pub(crate) const TICK: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
 /// 正文里的命令最多这么多字（同界面的 `WHAT_MAX`）。
 const WHAT_MAX: usize = 60;
 /// 回复的 `op`。
 pub(crate) const OP: &str = "approvals";
+/// 提醒去重的键：`!approval:<编号>`（会话 ID 不会以 `!` 开头）。
+pub(crate) const KEY_PREFIX: &str = "!approval:";
+/// 去重记录里请示的键最多留这么多（编号按时间排，删最早的；请示 10 分钟就过期，留着只是防重复弹）。
+pub(crate) const MARKS_KEPT: usize = 200;
 
 /// 读一次待批准的请求。
 pub(crate) fn request() -> ClientMsg {
@@ -44,8 +56,10 @@ pub(crate) fn is_exec(payload: &str) -> bool {
 
 #[derive(Debug, Default)]
 pub(crate) struct Approvals {
-    /// 最近一次在会话事件里见到派活、讨论。
+    /// 最近一次实时见到派活、讨论。
     exec_seen: Option<Instant>,
+    /// 最近一次会话列表说派过活、讨论过的会话还在跑。
+    running_exec: Option<Instant>,
     /// 上一次读回来还有等你点的。
     pending: bool,
     /// 上一次自己发出读取。
@@ -60,12 +74,19 @@ impl Approvals {
         self.exec_seen = Some(now);
     }
 
+    /// 刚拿到的会话列表里，派过活、讨论过的会话有没有还在跑的。
+    pub(crate) fn running(&mut self, now: Instant, any: bool) {
+        self.running_exec = any.then_some(now);
+    }
+
     /// 该不该读一次；该的话记下这次读的时间。
     pub(crate) fn due(&mut self, now: Instant) -> bool {
+        let within = |at: Option<Instant>, span: Duration| {
+            at.is_some_and(|at| now.saturating_duration_since(at) < span)
+        };
         let active = self.pending
-            || self
-                .exec_seen
-                .is_some_and(|seen| now.saturating_duration_since(seen) < ACTIVE);
+            || within(self.exec_seen, ACTIVE)
+            || within(self.running_exec, RUNNING_FRESH);
         let waited = self
             .asked
             .is_none_or(|asked| now.saturating_duration_since(asked) >= POLL);
@@ -103,7 +124,7 @@ impl Approvals {
             .map(|a| {
                 let mut alert = Alert::new(0, AlertKind::Request, clip(body(&a)));
                 alert.open = Some(a.session);
-                (format!("!approval:{}", a.id), alert)
+                (format!("{KEY_PREFIX}{}", a.id), alert)
             })
             .collect()
     }
@@ -239,7 +260,7 @@ mod tests {
         assert!(!a.due(t0), "没见过派活、讨论不读");
         a.saw_exec(t0);
         assert!(a.due(t0));
-        assert!(!a.due(t0 + Duration::from_secs(5)), "间隔没到");
+        assert!(!a.due(t0 + POLL / 2), "间隔没到");
         assert!(a.due(t0 + POLL));
         assert!(
             !a.due(t0 + ACTIVE + Duration::from_secs(1)),
@@ -249,6 +270,25 @@ mod tests {
         assert!(
             a.due(t0 + ACTIVE + Duration::from_secs(2)),
             "又见到就接着读"
+        );
+    }
+
+    #[test]
+    fn running_sessions_that_dispatched_keep_polling_while_the_list_is_fresh() {
+        let mut a = Approvals::default();
+        let t0 = Instant::now();
+        a.running(t0, true);
+        assert!(
+            a.due(t0),
+            "派过活的会话还在跑：读（历史里的派活、跑了很久的派活靠它）"
+        );
+        assert!(a.due(t0 + POLL));
+        assert!(!a.due(t0 + RUNNING_FRESH + POLL), "列表旧了就不算");
+        a.running(t0 + ACTIVE, true);
+        a.running(t0 + ACTIVE + Duration::from_secs(1), false);
+        assert!(
+            !a.due(t0 + ACTIVE + Duration::from_secs(1)),
+            "新列表里那个会话不跑了：停"
         );
     }
 
