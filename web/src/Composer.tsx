@@ -9,7 +9,7 @@ import { navigateHistory, threadHistory, type HistoryState } from "./history.ts"
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
-import { firstAsk, isResumeCommand, matchCommands, needsYou, newThread, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
+import { firstAsk, isResumeCommand, matchCommands, newThread, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
 import { isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
@@ -484,7 +484,7 @@ export function Welcome({ store }: { store: Store }) {
   const { project, device } = describeCwd(store.cwd);
   const live = store.mainSessions();
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
-  const waiting = live.filter((s) => needsYou(s.thread)).length;
+  const waiting = live.filter((s) => store.waits(s)).length;
   const recent = store.recentWorkspaces().slice(0, 4);
   // 打开新会话页时选一次，之后重画不变。
   const [hello] = useState(() => greeting(new Date().getHours()));

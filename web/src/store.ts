@@ -3,7 +3,8 @@ import type { SessionInfo } from "./generated/SessionInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
-import { sortKey } from "./sidebar.ts";
+import { sortKey, waitHint, waitsFor } from "./sidebar.ts";
+import { pendingText } from "./groupChat.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
@@ -364,6 +365,16 @@ export class Store {
       if (!side.archived && (!latest || (side.forkedAt ?? 0) > (latest.forkedAt ?? 0))) latest = side;
     }
     return latest;
+  }
+
+  /** 侧栏的“等你”：Claude 的卡片、提醒，或这个对话里服务器上的智能体等你批准的请示（`sidebar.ts` 的 `waitsFor`）。 */
+  waits(session: Session): boolean {
+    return waitsFor(session.thread, this.agents.approvalsOf(session.id));
+  }
+
+  /** “等你”的会话多出的那行提示（`sidebar.ts` 的 `waitHint`）。 */
+  waitHint(session: Session): string {
+    return waitHint(session.thread, pendingText(this.agents.approvalsOf(session.id)));
   }
 
   /** 侧边对话：有主对话、且主对话还在列表里。主对话被保留期清理掉的，当普通会话显示。 */

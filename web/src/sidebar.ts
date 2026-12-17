@@ -1,10 +1,38 @@
 // 侧边栏的分组、排序和相对时间：纯函数，不依赖 React。时间戳都是秒。
-import { needsYou } from "./model.ts";
+import type { Approval } from "./agents.ts";
+import { pendingText } from "./groupChat.ts";
+import { firstAsk, needsYou, type Ask, type Thread } from "./model.ts";
 import type { Session } from "./store.ts";
 
-export function sidebarStatusSource(main: Session, side?: Session) {
-  // 等你（卡片没回答、Claude 发了提醒）看 `needsYou`，和会话行、过滤菜单一致。
-  if (!needsYou(main.thread) && side && needsYou(side.thread)) return { session: side, prefix: "侧边：" };
+/**
+ * 侧栏的“等你”：Claude 的卡片没回答、Claude 发了提醒（`needsYou`），或这个对话里服务器上的智能体有等你批准的请示
+ * （没过期的；12-17 用户要和 Claude 的一样在侧栏写着要你干什么）。会话行、状态图标、过滤菜单、新会话页的计数都看它
+ * （经 `store.waits`）。
+ */
+export function waitsFor(thread: Thread, approvals: readonly Approval[], now: number = Date.now()): boolean {
+  return needsYou(thread) || pendingText(approvals, now) !== null;
+}
+
+export function askHint(ask?: Ask): string {
+  if (ask?.kind === "plan") return "方案等你确认";
+  if (ask?.kind === "question") return "有个问题要问你";
+  return ask?.toolName === "Bash" ? "要运行一条命令" : "要你批准一个操作";
+}
+
+/**
+ * 侧栏“等你”的会话多出的那行提示：先说 Claude 没回答的卡片（这一轮卡在它上面），再说别家等你批准的请示
+ * （`request` 是 `pendingText` 的那句“等你批准：谁要做什么”），最后是 Claude 提醒的原话。
+ */
+export function waitHint(thread: Thread, request: string | null = null): string {
+  const ask = firstAsk(thread);
+  if (ask) return askHint(ask);
+  if (request) return request;
+  return thread.reminder === undefined ? askHint() : `提醒你：${thread.reminder}`;
+}
+
+/** 主对话这一行替谁说话：主对话自己不等你、侧边对话在等你时说侧边的。`waits` 缺省只看 Claude 的卡片和提醒。 */
+export function sidebarStatusSource(main: Session, side?: Session, waits: (s: Session) => boolean = (s) => needsYou(s.thread)) {
+  if (!waits(main) && side && waits(side)) return { session: side, prefix: "侧边：" };
   return { session: main, prefix: "" };
 }
 

@@ -317,6 +317,48 @@ test("侧边等待审批时在主会话行加前缀，主会话自己的审批�
   assert.deepEqual(sidebarStatusSource(session, side), { session, prefix: "" });
 });
 
+// ---- 12-17 侧栏“等你”也认服务器上的智能体等你批准的请示（用户：要和 Claude 的一样，侧栏写着要你干什么） ----
+
+const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+const agentRequest = (session: string, extra: object = {}) => ({
+  id: `a-20261217-062639-${session.padEnd(6, "0").slice(0, 6)}`, created: new Date().toISOString(), expires: later(600_000),
+  status: "pending", agent: "server/antigravity", run: "20261217-062541-6d8064", session, project: "", where: "device",
+  what: "node D:\\outside\\hello.js", why: "脚本内容读不到", category: "", ...extra,
+});
+const approvalsEvent = (...recs: object[]) => ({ type: "agents", op: "approvals", json: JSON.stringify({ version: 1, approvals: recs }), error: null });
+const REQUEST_HINT = "等你批准：Antigravity 要在电脑上执行 node D:\\outside\\hello.js";
+
+test("服务器上的智能体等你批准：侧栏这一行算等你，提示写谁要做什么；定了、过期了、别的对话的不算", () => {
+  const { store, hub, session } = setup();
+  assert.equal(store.waits(session), false);
+  hub.emit(approvalsEvent(agentRequest("s1")));   // 客户端后台读回来的也走这里
+  assert.equal(store.waits(session), true);
+  assert.equal(store.waitHint(session), REQUEST_HINT);
+  hub.emit(approvalsEvent(agentRequest("s1", { status: "allowed" })));
+  assert.equal(store.waits(session), false, "你点过了");
+  hub.emit(approvalsEvent(agentRequest("s1", { expires: later(-1000) })));
+  assert.equal(store.waits(session), false, "10 分钟没人点，已按拒绝处理");
+  hub.emit(approvalsEvent(agentRequest("s2")));
+  assert.equal(store.waits(session), false, "别的对话的请示");
+});
+
+test("请示和 Claude 的卡片、提醒一起：Claude 自己的卡片先说；侧边对话里的请示由主对话这一行替它提示", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("side", true, { parent: "s1" })] });
+  const side = store.sideSession("s1")!;
+  hub.emit(approvalsEvent(agentRequest("side")));
+  const waits = (s: Session) => store.waits(s);
+  const source = sidebarStatusSource(session, side, waits);
+  assert.deepEqual(source, { session: side, prefix: "侧边：" });
+  assert.equal(store.waitHint(source.session), REQUEST_HINT);
+  const ask = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
+  hub.emit(event(session.id, 1, ask));
+  hub.emit(approvalsEvent(agentRequest("s1"), agentRequest("side")));
+  assert.deepEqual(sidebarStatusSource(session, side, waits), { session, prefix: "" }, "主对话自己在等你");
+  assert.notEqual(store.waitHint(session), REQUEST_HINT, "Claude 自己的卡片先说");
+  assert.ok(store.waitHint(session));
+});
+
 test("侧边首发继承目录、模型和强度；拿到自己的 Claude ID 之前重试分叉，之后普通续聊", () => {
   const { store, hub, session } = setup(true, false);
   store.select(session.id);

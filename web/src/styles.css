@@ -758,8 +758,6 @@ a.link:hover { text-decoration-thickness: 2px; }
 .exec-status.quiet { color: var(--faint); }
 /* 全局的 .body 是横排的 flex（主区域布局），这里的原文要竖着排满 */
 .step .body.exec-body { display: block; }
-.exec-check .bad { color: var(--del); }
-.exec-check .ok { color: var(--ok); }
 .gc-call { margin: 2px 0; }
 .gc-reason { margin: 0 0 6px 21px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 .gc-reason.bad { color: var(--del); }
@@ -783,13 +781,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 .gc-text.faded::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 3.2em; background: linear-gradient(to bottom, transparent, var(--gc-fade, var(--bg))); pointer-events: none; }
 .gc-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 2px 8px 2px 0; color: var(--muted); font-size: 12.5px; }
 .gc-more:hover { color: var(--text); }
-.gc-body .gc-check { margin-top: 6px; }
-.gc-check.ok > summary > svg:first-child { color: var(--ok); }
-.gc-check.bad > summary, .gc-check.bad > summary > svg:first-child { color: var(--del); }
-.gc-check .output { margin: 4px 0 0 21px; }
 .gc-foot { display: block; margin-top: 6px; color: var(--faint); font-size: 11.5px; }
-.gc-notes { margin: 8px 0 0; padding: 0; color: var(--muted); font-size: 12.5px; line-height: 1.7; list-style: none; }
-.gc-notes .bad { color: var(--del); }
 .gc-bad { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--del); font-size: 13px; line-height: 1.6; }
 /* 请示：等你点时是卡片（对话里唯一带按钮的，描强调色）：要做什么（等宽）、为什么问你，批准 / 拒绝和还剩几分钟；定了缩成一行 */
 .gc-card { padding: 10px 14px 12px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }

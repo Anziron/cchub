@@ -197,7 +197,6 @@ $shots = @(
   @("group-more", "/?s=group&theme=light&pane=&click=.gc-more", "1200,2600"),
   @("group-open", "/?s=group&theme=light&pane=&click=.gc-process>summary", "1200,2600"),
   @("group-open-dark", "/?s=group&theme=dark&pane=&click=.gc-process>summary", "1200,2600"),
-  @("group-check", "/?s=group&theme=light&pane=&click=.gc-check>summary", "1200,2600"),
   @("group-allow", "/?s=group&theme=light&pane=&click=.gc-request.open%20.btn.solid", "1200,900"),
   @("group-late", "/?s=group&theme=light&pane=&decide=late&click=.gc-request.open%20.btn.quiet", "1200,900"),
   @("group-mention", "/?s=group&theme=light&pane=&draft=%40&focus=.box%20textarea", "1200,900"),

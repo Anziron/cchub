@@ -64,13 +64,13 @@ function Dots({ items }: { items: ReactNode[] }) {
 
 /**
  * 别家的一条：说话人那一行（标志、名字、灰色小字：在哪台、模型、用时…），下面是正文，和 Claude 的一样不套卡片。同一家接着
- * 上一条说的（`cont`）不再出名字行，小字挪到正文下面那行（`foot` 前面）。
+ * 上一条说的（`cont`）不再出名字行，小字挪到正文下面那一行。
  */
-function AgentMessage({ agent, meta, foot = [], cont, className, children }: {
-  agent: string; meta: ReactNode[]; foot?: ReactNode[]; cont?: boolean; className?: string; children: ReactNode;
+function AgentMessage({ agent, meta, cont, className, children }: {
+  agent: string; meta: ReactNode[]; cont?: boolean; className?: string; children: ReactNode;
 }) {
   const name = agentName(agent.slice(agent.lastIndexOf("/") + 1));
-  const below = (cont ? [...meta, ...foot] : foot).filter(Boolean);
+  const below = cont ? meta.filter(Boolean) : [];
   return (
     <section className={`gc-msg${cont ? " cont" : ""}${className ? ` ${className}` : ""}`} aria-label={`${name}的消息`}>
       {cont ? null : (
@@ -220,29 +220,19 @@ export const AgentAnswer = memo(function AgentAnswer({ entry }: { entry: AnswerE
   && a.entry.seconds === b.entry.seconds && a.entry.cont === b.entry.cont);
 
 /**
- * 派活的结论：它的汇报（长的先显示几行），服务器加的状态、把关统计一行一条，下面一行自动核对（点开看明细）和派活编号。
- * 名字行的状态不顺利时上色（核对有问题、失败、排队…）。
+ * 派活的结论：只放它自己的汇报（长的先显示几行），和别家说的话一个样子。服务器加在后面的状态、把关统计，自动核对，
+ * 派活编号都是给 Claude 审查用的，不摆出来（用户 12-17 定）：Claude 看完用自己的话说结论；原样输出点开 Claude 那一行
+ * 过程能看到，设备页的派活记录里也有。名字行只在不顺利时写状态并上色（核对有问题、失败、排队…），顺利做完不写。
  */
 export const AgentResult = memo(function AgentResult({ entry }: { entry: ResultEntry }) {
   const { run, state } = entry;
   const tone = TONE[state.status];
-  const label = tone === "ok" ? state.label : <span className={tone}>{state.label}</span>;
+  const label = tone === "ok" ? "" : <span className={tone}>{state.label}</span>;
   const meta = [placeOf(entry.agent), label, run.seconds !== undefined ? `用时 ${formatDuration(run.seconds * 1000)}` : ""];
-  const verdict = run.verdict === "pass" ? "自动核对：通过" : run.verdict === "problems" ? "自动核对：有问题" : "自动核对";
-  const { report, notes } = resultParts(run.conclusion ?? "");
+  const { report } = resultParts(run.conclusion ?? "");
   return (
-    <AgentMessage agent={entry.agent} meta={meta} foot={[run.id ? `派活编号 ${run.id}` : ""]} cont={entry.cont}>
+    <AgentMessage agent={entry.agent} meta={meta} cont={entry.cont}>
       <Clamp text={report}><Markdown text={report || "（它没写结论）"} /></Clamp>
-      {notes.length ? (
-        <ul className="gc-notes">{notes.map((line, i) => <li key={i} className={line.startsWith("✗") ? "bad" : undefined}>{line}</li>)}</ul>
-      ) : null}
-      {run.check !== undefined ? (
-        <Step icon={run.verdict === "problems" ? "alert" : "check"} label={verdict} className={`gc-check ${run.verdict === "problems" ? "bad" : "ok"}`}>
-          <pre className="output exec-check">
-            {run.check.split("\n").map((line, i) => <span key={i} className={/^\s*✗/.test(line) ? "bad" : /^\s*✓/.test(line) ? "ok" : undefined}>{line}{"\n"}</span>)}
-          </pre>
-        </Step>
-      ) : null}
     </AgentMessage>
   );
 }, (a, b) => a.entry.run === b.entry.run && a.entry.agent === b.entry.agent && a.entry.cont === b.entry.cont && sameState(a.entry.state, b.entry.state));

@@ -1,8 +1,7 @@
 import { Fragment, memo, useEffect, useState } from "react";
 import { pageVisible } from "./platform.ts";
-import { Dropdown, MenuItem, Meter, quotaPercent, rowState, sessionStatus, SessionMenu, STATE_ORDER, StateIcon, waitHint } from "./Common.tsx";
+import { Dropdown, MenuItem, Meter, quotaPercent, rowState, sessionStatus, SessionMenu, STATE_ORDER, StateIcon } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
-import { needsYou } from "./model.ts";
 import { deviceColorMap, deviceColorVars } from "./deviceColors.ts";
 import { DEVICE_STATE, deviceList, deviceOf, groupByDate, deviceRecent, groupDevices, orderProjects, saveOrder, SERVER_GROUP, sidebarStatusSource, type DeviceEntry } from "./sidebar.ts";
 import { describeCwd } from "./paths.ts";
@@ -38,11 +37,13 @@ function useStored<T extends string>(key: string, fallback: T, allowed: readonly
  */
 function SessionRow(props: { store: Store; session: Session; project?: string }) {
   const { store, session } = props;
-  const source = sidebarStatusSource(session, store.sideSession(session.id));
-  const state = rowState(source.session);
+  const waits = (s: Session) => store.waits(s);
+  const source = sidebarStatusSource(session, store.sideSession(session.id), waits);
+  const waiting = waits(source.session);
+  const state = rowState(source.session, waiting);
   const status = source.prefix + sessionStatus(source.session);
-  // 等你：卡片没回答，或 Claude 发了提醒（`needsYou`）；侧边对话在等你时主对话这一行替它提示。
-  const hint = needsYou(source.session.thread) ? source.prefix + waitHint(source.session.thread) : "";
+  // 等你：Claude 的卡片没回答、Claude 发了提醒，或别家等你批准的请示（`store.waits`）；侧边对话在等你时主对话这一行替它提示。
+  const hint = waiting ? source.prefix + store.waitHint(source.session) : "";
   return <SessionRowView {...props} title={session.title} state={state} status={status} hint={hint} current={store.selected === session.id} running={session.running} />;
 }
 
@@ -92,7 +93,11 @@ function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject
 }) {
   const [showAll, setShowAll] = useState(false);
   // 收起时整组藏起来，组标题右侧显示组里最要紧的状态，等你决定的不会被漏掉。
-  const stateOf = (s: Session) => rowState(sidebarStatusSource(s, store.sideSession(s.id)).session);
+  const waits = (s: Session) => store.waits(s);
+  const stateOf = (s: Session) => {
+    const source = sidebarStatusSource(s, store.sideSession(s.id), waits).session;
+    return rowState(source, waits(source));
+  };
   const shown = collapsed ? [] : sessions.filter((s, i) => showAll || i < VISIBLE_SESSIONS || s.id === store.selected || stateOf(s) === "wait");
   const hidden = collapsed ? 0 : sessions.length - shown.length;
   const state = collapsed ? STATE_ORDER.find((value) => value && sessions.some((s) => stateOf(s) === value)) : undefined;
@@ -280,7 +285,8 @@ export function SessionsPane({ store }: { store: Store }) {
     else localStorage.removeItem(DEVICE_KEY);
   };
   const all = store.mainSessions();
-  const waiting = (s: Session) => needsYou(sidebarStatusSource(s, store.sideSession(s.id)).session.thread);
+  const waits = (s: Session) => store.waits(s);
+  const waiting = (s: Session) => waits(sidebarStatusSource(s, store.sideSession(s.id), waits).session);
   const devices = deviceList(store.devices, all);
   const sessions = all.filter((s) => (filter === "all" || (filter === "wait" ? waiting(s) : s.running)) && (!device || deviceOf(s.cwd) === device));
   // 只有两层：项目 → 会话。“全部设备”时同一设备的项目排在一起，设备之间一条带设备名的彩色分隔线；选了某台设备就不画。

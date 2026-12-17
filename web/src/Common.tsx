@@ -3,29 +3,19 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMenuFit } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
-import { activityText, commandStatus, firstAsk, formatDuration, isSending, needsYou, runningTasks, type Ask, type Thread } from "./model.ts";
+import { activityText, commandStatus, firstAsk, formatDuration, isSending, needsYou, runningTasks } from "./model.ts";
 import { pageVisible } from "./platform.ts";
 import { formatAgo } from "./sidebar.ts";
 import type { Session, Store } from "./store.ts";
 
-export function askHint(ask?: Ask): string {
-  if (ask?.kind === "plan") return "方案等你确认";
-  if (ask?.kind === "question") return "有个问题要问你";
-  return ask?.toolName === "Bash" ? "要运行一条命令" : "要你批准一个操作";
-}
-
-/** 侧栏“等你”的会话多出的那行提示：先说没回答的卡片，没有卡片时是 Claude 提醒的原话。 */
-export function waitHint(thread: Thread): string {
-  const ask = firstAsk(thread);
-  if (ask || thread.reminder === undefined) return askHint(ask);
-  return `提醒你：${thread.reminder}`;
-}
-
 export type RowState = "wait" | "busy" | "open" | "";
 
-/** 等你（卡片或提醒）> 正在运行（转圈）> 没结束但空闲（绿点）> 已结束（空心圈）。 */
-export function rowState(session: Session): RowState {
-  if (needsYou(session.thread)) return "wait";
+/**
+ * 等你（Claude 的卡片、提醒，或别家等你批准的请示）> 正在运行（转圈）> 没结束但空闲（绿点）> 已结束（空心圈）。
+ * `waits` 由调用的地方用 `store.waits` 算好传进来（请示在 `store.agents` 里）；缺省只看 Claude 的卡片和提醒。
+ */
+export function rowState(session: Session, waits: boolean = needsYou(session.thread)): RowState {
+  if (waits) return "wait";
   if (!session.running) return "";
   return session.thread.phase !== "idle" || isSending(session.thread) ? "busy" : "open";
 }
