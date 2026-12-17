@@ -326,3 +326,18 @@ test("子任务记录（没经过 groupTools，工具一个个是条目）：摘
   const fold = got.find((e) => e.kind === "process");
   assert.equal(fold?.kind === "process" ? fold.summary : "", "用了 2 个工具，问 Antigravity");
 });
+
+test("还在跑的派活：这台客户端看到过在等你点的请示，定了以后照样留在它后面（开始时间是第一次看到这次派活的时间，晚打开时比请示还晚；没有任务信息时没有开始时间）", () => {
+  const running = bash("run", "cc-exec run antigravity .cc/t.md");
+  const thread = newThread();
+  thread.items.push(user("u1", "派个活"), running);
+  thread.phase = "tool";
+  // 派活 06:20 开始，你 06:30 才打开这个对话：这台客户端记的开始时间是 06:30。
+  thread.tasks.set("b1", { id: "b1", backgrounded: false, status: "running", toolUseId: "run", startedAt: Date.parse("2026-12-16T06:30:00Z") });
+  const clicked = approval({ status: "allowed", by: "ui", decided_at: "2026-12-16T06:30:20Z" });
+  const seen = (id: string) => id === clicked.id;
+  assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked], seen })), ["u1", "Claude> fold(run)", "request a-20261216-062130-0f1e2d"]);
+  assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked] })), ["u1", "Claude> fold(run)"], "没看到过在等的照旧按开始时间筛");
+  thread.tasks.clear();
+  assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked], seen })), ["u1", "Claude> fold(run)", "request a-20261216-062130-0f1e2d"], "没有开始时间也留着");
+});

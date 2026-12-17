@@ -384,3 +384,13 @@ test("待批准读回来和上一次一模一样：不换掉原来的列表（�
   hub.emit(approvalsReply(approvalRec({ status: "allowed", by: "bot" })));
   assert.notEqual(agents.approvals.data, first);
 });
+
+test("读到过还在等你点的请示记下来（seen），定了以后也算；一读到就已经定了的不算", async () => {
+  const { hub, agents } = await setup();
+  agents.readApprovals();
+  hub.emit(approvalsReply(approvalRec(), approvalRec({ id: A2, status: "allowed", by: "bot", decided_at: "2026-12-16T06:12:30Z" })));
+  assert.deepEqual([agents.seen(A1), agents.seen(A2)], [true, false]);
+  agents.readApprovals();
+  hub.emit(approvalsReply(approvalRec({ status: "denied", by: "ui", decided_at: "2026-12-16T06:13:00Z" })));
+  assert.equal(agents.seen(A1), true, "定了以后照样算看到过");
+});

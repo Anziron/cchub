@@ -507,7 +507,7 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
   // 有别家参与（整个对话里有一次派活或讨论）就按群聊显示（`groupChat.ts`）。
   const group = isGroupThread(thread.items);
   const entries = group
-    ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id) })
+    ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id), seen: store.agents.seen })
     : null;
   const live = !!entries?.some((e) => e.kind === "process" && e.parts.some((p) => p.kind === "call" && isLive(p.state)));
   // 请示卡片：打开群聊时读一次待批准，有在跑的派活、讨论时定时再读。

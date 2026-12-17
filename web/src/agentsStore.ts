@@ -88,6 +88,8 @@ export class AgentsStore {
   changes: Load<Change[]> = empty();
   /** 待批准（全部会话的，还开着的和 7 天内的），新的在前。 */
   approvals: Load<Approval[]> = empty();
+  /** 读到过还在等你点的请示（只在内存里）：定了以后群聊照样把它留在原处（`groupChat.ts` 的 `seen`）。 */
+  private pendingSeen = new Set<string>();
   /** 服务器上的 cc-agents 还不认 `approvals`（12-16 之前的）：不再问，重连后再试。 */
   private approvalsGone = false;
   /** 上一次读回来的原文：一样就不换掉列表。 */
@@ -336,6 +338,9 @@ export class AgentsStore {
     return (this.approvals.data ?? []).filter((a) => a.session === session);
   }
 
+  /** 读到过这一条还在等你点。 */
+  readonly seen = (id: string): boolean => this.pendingSeen.has(id);
+
   /** 点了卡片：批准 / 拒绝。先点的算数，回复里是那一条现在的样子（别处先定了的照它显示）。 */
   decide(id: string, decision: "allow" | "deny"): void {
     if (this.unsupported || !this.host.connected()) {
@@ -416,6 +421,7 @@ export class AgentsStore {
         }
         if (json !== null && !error) this.approvalsJson = json;
         this.finishRead("approvals", json, error, parseApprovals);
+        for (const a of this.approvals.data ?? []) if (a.status === "pending") this.pendingSeen.add(a.id);
         break;
       case "decide":
         this.finishDecide(json, error);

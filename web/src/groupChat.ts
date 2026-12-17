@@ -12,8 +12,9 @@
  * - 派活、讨论那一行（`call`，收在 `process` 里）；各家的回答（`answer`）、派活的结论（`result`）在 Claude 那一段后面各成
  *   一条。输出认不出的把原文留在那一行（`raw`，照旧能展开看，不丢内容）；排队的那句话放 `note`。
  * - 请示（`request`，服务器上的智能体拿不准、等你点的事，`cc-agents approvals`）：按派活编号放在那一行和结论之间；
- *   对不上编号的放在最后一个还在跑的派活或讨论后面（等你点的，和它开始之后定了的）；没有在跑的，还在等你点的放在最后
- *   一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
+ *   对不上编号的放在最后一个还在跑的派活或讨论后面（等你点的、这台客户端看到过在等你点的，和它开始之后定了的：开始时间
+ *   是第一次看到这次派活的时间，晚打开时比请示还晚，只按它筛的话点了批准卡片就不见了）；没有在跑的，还在等你点的放在
+ *   最后一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
  */
 import { agentName, agentText, type Approval } from "./agents.ts";
 import { execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
@@ -64,6 +65,8 @@ export interface GroupContext {
   output?: (path: string) => string | undefined;
   /** 这个对话的待批准。 */
   approvals?: readonly Approval[];
+  /** 这台客户端读到过它还在等你点（`agentsStore.ts` 的 `seen`）。 */
+  seen?: (id: string) => boolean;
 }
 
 /** 一轮结束、本地提示、中断、出错：不标 Claude，也不打断 Claude 那一段。 */
@@ -111,10 +114,10 @@ const byCreated = (a: Approval, b: Approval) => (a.created < b.created ? -1 : a.
 export const isLive = (state: Pick<ExecState, "status">): boolean => state.status === "running";
 
 /**
- * 请示按派活编号对上哪一次（讨论的是 `<讨论编号>-<轮>-<序号>` 的派活记录）；对不上的交给最后一个在跑的（等你点的、它开始
- * 之后定了的），没有在跑的就把还在等你点的交给最后一次。
+ * 请示按派活编号对上哪一次（讨论的是 `<讨论编号>-<轮>-<序号>` 的派活记录）；对不上的交给最后一个在跑的（等你点的、看到过
+ * 在等你点的、它开始之后定了的），没有在跑的就把还在等你点的交给最后一次。
  */
-function placeRequests(calls: Parsed[], approvals: readonly Approval[]): Map<ToolItem, Approval[]> {
+function placeRequests(calls: Parsed[], approvals: readonly Approval[], seen: (id: string) => boolean = () => false): Map<ToolItem, Approval[]> {
   const placed = new Map<ToolItem, Approval[]>();
   const add = (tool: ToolItem, list: Approval[]) => list.length && placed.set(tool, [...(placed.get(tool) ?? []), ...list]);
   const rest: Approval[] = [];
@@ -126,7 +129,7 @@ function placeRequests(calls: Parsed[], approvals: readonly Approval[]): Map<Too
   const live = [...calls].reverse().find((c) => isLive(c.state));
   if (live) {
     const since = live.state.since;
-    add(live.tool, rest.filter((a) => a.status === "pending" || (since !== undefined && time(a.created) >= since - SLACK_MS)));
+    add(live.tool, rest.filter((a) => a.status === "pending" || seen(a.id) || (since !== undefined && time(a.created) >= since - SLACK_MS)));
   } else if (calls.length) {
     add(calls.at(-1)!.tool, rest.filter((a) => a.status === "pending"));
   }
@@ -147,7 +150,7 @@ function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry
     const call = execOf(block.item);
     if (call) calls.set(block, inspect(block.item, call, ctx));
   }
-  const requests = placeRequests([...calls.values()], ctx.approvals ?? []);
+  const requests = placeRequests([...calls.values()], ctx.approvals ?? [], ctx.seen);
   const out: RawEntry[] = [];
   for (const block of blocks) {
     const parsed = calls.get(block);
