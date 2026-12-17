@@ -16,6 +16,7 @@ use cchub_protocol::{
     SessionInfo, UiEvent,
 };
 
+use crate::approvals::is_exec;
 use crate::attention::{Alert, Attention};
 use crate::bot_alerts::BotAlerts;
 use crate::cache::ServerCache;
@@ -27,6 +28,8 @@ pub(crate) struct Subs {
     cache: Option<ServerCache>,
     /// 通知标题：会话 ID → “会话名 · 项目”，bot 键 → bot 的显示名，来自最近一次列表。
     titles: HashMap<String, String>,
+    /// 会话事件里见到了派活、讨论（`approvals.rs` 的 `is_exec`），连接层取走后去读待批准。
+    exec_seen: bool,
 }
 
 struct Sub {
@@ -109,7 +112,21 @@ impl Subs {
             subs: HashMap::new(),
             cache,
             titles: HashMap::new(),
+            exec_seen: false,
         }
+    }
+
+    /// 取走“见到了派活、讨论”的标记。
+    pub(crate) fn take_exec(&mut self) -> bool {
+        std::mem::take(&mut self.exec_seen)
+    }
+
+    /// 会话的通知标题（会话名 · 项目）；列表里还没有时用 “CcHub”。
+    pub(crate) fn title(&self, session: &str) -> String {
+        self.titles
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| "CcHub".to_string())
     }
 
     pub(crate) fn contains(&self, session: &str) -> bool {
@@ -150,7 +167,9 @@ impl Subs {
                 }
                 sub.alerts = Alerts::from_cache(session);
                 let titles = &self.titles;
+                let mut exec = false;
                 let end = cache.replay(session, &opened, |record| {
+                    exec = exec || is_exec(record.payload);
                     let alerts =
                         sub.alerts
                             .event(record.seq, record.class, record.payload, record.next);
@@ -166,6 +185,7 @@ impl Subs {
                 });
                 sub.inbound = Inbound::new(end);
                 sub.origin = Some(opened.origin);
+                self.exec_seen |= exec && bot_name(session).is_none();
             }
         }
         let after = sub.inbound.expected();
@@ -278,6 +298,7 @@ impl Subs {
                 if let Some(cache) = &self.cache {
                     cache.push(session, seq, expected, class, &payload);
                 }
+                self.exec_seen |= bot_name(session).is_none() && is_exec(&payload);
                 let alerts = sub.alerts.event(seq, class, &payload, expected);
                 deliver(on_attention, &self.titles, session, alerts);
                 if !sub.watched {
