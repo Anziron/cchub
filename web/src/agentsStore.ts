@@ -16,6 +16,7 @@ import {
   isAgentsUnsupported,
   OLD_HUBD,
   parseAgentList,
+  setServerNames,
   parseApprovals,
   parseChanges,
   parseDecide,
@@ -403,6 +404,7 @@ export class AgentsStore {
     switch (op) {
       case "list":
         this.finishRead("list", json, error, parseAgentList);
+        if (this.list.data) setServerNames(this.list.data.names);
         break;
       case "log":
         this.finishRead("log", json, error, parseLog);
@@ -432,7 +434,10 @@ export class AgentsStore {
       case "undo":
       case "unlock": {
         const parsed = this.reply(json, error, parseAgentList);
-        if (parsed.error === null) this.list = { data: parsed.value, loading: this.list.loading, error: null };
+        if (parsed.error === null) {
+          this.list = { data: parsed.value, loading: this.list.loading, error: null };
+          setServerNames(parsed.value.names);
+        }
         this.finishWrite(op, parsed.error);
         break;
       }

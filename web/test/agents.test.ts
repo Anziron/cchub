@@ -348,3 +348,17 @@ test("点了卡片的回复（hub decide，不带 version）：改成了没有�
   assert.match(parseDecide(JSON.stringify({ ...approval() })).error!, /ok 不是布尔值/);
   assert.equal(decideBody("a-20261216-061130-0f1e2d", "deny"), '{"id":"a-20261216-061130-0f1e2d","decision":"deny"}');
 });
+
+test("登记表带的叫法和派活规矩（12-17 起服务器给，界面不再自己抄）：照写的读；旧服务器没有时是空的", () => {
+  const listed = parseAgentList(JSON.stringify({
+    version: 1, settings: { auto: false, daily_cap: 20 }, agents: [],
+    names: { codex: { shown: "ChatGPT", aliases: ["codex", "chatgpt"] } },
+    rules: [{ key: "edit", title: "改代码", text: "派给服务器上的直接派" }, { key: "never", title: "碰钱、账号、对外发消息", text: "一律不派", tone: "bad" }],
+  }));
+  assert.equal(listed.error, null);
+  assert.deepEqual(listed.value!.rules.map((r) => [r.key, r.tone]), [["edit", ""], ["never", "bad"]]);
+  assert.deepEqual(listed.value!.names, { codex: { shown: "ChatGPT", aliases: ["codex", "chatgpt"] } });
+  const old = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20 }, agents: [] }));
+  assert.deepEqual([old.value!.names, old.value!.rules], [{}, []]);
+  assert.notEqual(parseAgentList(JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20 }, agents: [], rules: [{ key: "x" }] })).error, null);
+});

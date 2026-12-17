@@ -159,6 +159,24 @@ export interface AgentList {
   agents: AgentInfo[];
   /** 旧 cc-agents 没有，是空列表。 */
   devices: DeviceInfo[];
+  /** 叫法（12-17 起服务器给，正本在服务器 lib/cc_names.py）；旧服务器没有，是空对象，界面用内置的。 */
+  names: Record<string, AgentName>;
+  /** “派活规矩”的说明（12-17 起服务器给，文字只在服务器 lib/cc_policy.py 写一份）；旧服务器没有，是空列表。 */
+  rules: RuleText[];
+}
+
+/** 一种智能体的叫法：显示名和所有叫法（小写；钩子、@ 菜单都认）。 */
+export interface AgentName {
+  shown: string;
+  aliases: string[];
+}
+
+/** “派活规矩”的一条：`key` 配图标，`tone` 是 `bad` 的标红。 */
+export interface RuleText {
+  key: string;
+  title: string;
+  text: string;
+  tone: string;
 }
 
 export interface LogRecord {
@@ -512,8 +530,26 @@ export function parseAgentList(text: string): Parsed<AgentList> {
       used_today: optional<number>(o, "used_today", "登记表", isNum, "数字") ?? 0,
       agents: list(o, "agents", "登记表").map(agent),
       devices: o.devices === undefined || o.devices === null ? [] : list(o, "devices", "登记表").map(device),
+      names: o.names === undefined || o.names === null ? {} : agentNames(o.names),
+      rules: o.rules === undefined || o.rules === null ? [] : list(o, "rules", "登记表").map(ruleText),
     };
   });
+}
+
+function agentNames(x: unknown): Record<string, AgentName> {
+  const o = object(x, "登记表的 names");
+  const out: Record<string, AgentName> = {};
+  for (const [kind, v] of Object.entries(o)) {
+    const n = object(v, `叫法 ${kind}`);
+    out[kind] = { shown: str(n, "shown", `叫法 ${kind}`), aliases: strings(n, "aliases", `叫法 ${kind}`) };
+  }
+  return out;
+}
+
+function ruleText(x: unknown): RuleText {
+  const o = object(x, "派活规矩");
+  return { key: str(o, "key", "派活规矩"), title: str(o, "title", "派活规矩"), text: str(o, "text", "派活规矩"),
+    tone: optional<string>(o, "tone", "派活规矩", isStr, "字符串") ?? "" };
 }
 
 function record(x: unknown): LogRecord {
@@ -874,11 +910,27 @@ export function zh(...parts: string[]): string {
  * 大小写都行）；不是别名的原样返回。
  */
 const ALIASES: Record<string, string> = { gemini: "antigravity", 反重力: "antigravity", agy: "antigravity", chatgpt: "codex" };
-export const kindOfAlias = (name: string): string => ALIASES[name.toLowerCase()] ?? name;
+/** 服务器给的叫法（读到登记表时由 `setServerNames` 换上）；没读到之前用这里内置的 `ALIASES`、`AGENT_NAMES`。 */
+let serverNames: Record<string, AgentName> = {};
+/** 读到登记表时调用（`agentsStore.ts`）：显示名、@ 菜单、认 @ 都改按服务器给的叫法（12-17 起叫法只在服务器写一份）。 */
+export function setServerNames(names: Record<string, AgentName>): void {
+  serverNames = names;
+}
+export const kindOfAlias = (name: string): string => {
+  const n = name.toLowerCase();
+  for (const [kind, v] of Object.entries(serverNames)) if (kind === n || v.aliases.includes(n)) return kind;
+  return ALIASES[n] ?? name;
+};
+/** @ 认哪些名字（小写）：服务器给了就是它的所有叫法和显示名，没给是内置的。 */
+export const mentionNames = (): string[] => {
+  const known = Object.entries(serverNames);
+  if (known.length === 0) return [...Object.keys(ALIASES), ...Object.keys(AGENT_NAMES)];
+  return [...new Set(known.flatMap(([kind, v]) => [kind, v.shown.toLowerCase(), ...v.aliases]))];
+};
 
 /** 智能体的显示名，大小写照官方（用户 12-15 定：codex 叫 ChatGPT）；种类本身（登记表、命令里的 `codex`）不变，别名照种类，别的种类原样。 */
 const AGENT_NAMES: Record<string, string> = { codex: "ChatGPT", grok: "Grok", antigravity: "Antigravity" };
-export const agentName = (kind: string): string => AGENT_NAMES[kindOfAlias(kind)] ?? kind;
+export const agentName = (kind: string): string => serverNames[kindOfAlias(kind)]?.shown ?? AGENT_NAMES[kindOfAlias(kind)] ?? kind;
 
 /** `<设备>/<种类>` 写成“laptop 的 ChatGPT”（中枢自己写“服务器的 Antigravity”）；只有种类的写显示名。 */
 export const agentText = (ref: string): string => (ref.includes("/") ? zh(deviceName(ref.slice(0, ref.indexOf("/"))), "的", agentName(ref.slice(ref.indexOf("/") + 1))) : agentName(ref));

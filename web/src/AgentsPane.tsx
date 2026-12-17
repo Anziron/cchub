@@ -131,6 +131,9 @@ function CapField({ store, cap }: { store: Store; cap: number }) {
   );
 }
 
+/** 派活规矩每条的图标：key 来自服务器（lib/cc_policy.py 的 RULES，12-17 起规矩说明只在那里写一份），认不出的用 pin。 */
+const RULE_ICONS: Record<string, string> = { read: "search", talk: "agents", edit: "edit", send: "bell", metered: "alert", never: "ban", named: "pin" };
+
 /** 派活规矩的一行：图标、什么活、怎么办。 */
 function Rule({ icon, title, text, tone }: { icon: string; title: string; text: string; tone?: "bad" }) {
   return (
@@ -152,13 +155,9 @@ function RulesLayer({ store }: { store: Store }) {
       <LayerHead title="派活规矩">对话的「协同」开着、自动时，Claude 没点名的活按下面的规矩派。你点名的、「协同」手动选的照常派。</LayerHead>
       <section className="ag-card">
         <ul className="ag-rules">
-          <Rule icon="search" title="只读调查" text={`自动派。看额度：任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限${settings.gate_model ? `；codex 要跑的命令由 ${settings.gate_model} 逐条审` : ""}`} />
-          <Rule icon="agents" title="讨论" text="Claude 一次最多问 3 个，算只读；对方只看得到发过去的文字，碰不到项目" />
-          <Rule icon="edit" title="改代码" text="每次出审批卡片，你批准了才派" />
-          <Rule icon="alert" title="按量计费、暂停中" text="按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派" />
-          <Rule icon="ban" title="碰钱、账号、对外发消息" text="一律不派" tone="bad" />
-          <Rule icon="pin" title="你点名或「协同」手动选的" text="照常派；「协同」关着的对话，没点名的都不派" />
+          {data.rules.map((r) => <Rule key={r.key} icon={RULE_ICONS[r.key] ?? "pin"} title={r.title} text={r.text} tone={r.tone === "bad" ? "bad" : undefined} />)}
         </ul>
+        {data.rules.length === 0 ? <p className="ag-none">服务器没给派活规矩的说明（版本较旧）。</p> : null}
       </section>
       <section className="ag-card ag-cap-card">
         <div className="ag-cap-head">

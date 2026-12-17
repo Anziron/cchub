@@ -3,7 +3,7 @@
 import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseAgentList, type AgentInfo } from "../src/agents.ts";
+import { agentName, kindOfAlias, parseAgentList, setServerNames, type AgentInfo } from "../src/agents.ts";
 import { applyMention, mentionParts, mentionQuery, mentionTargets } from "../src/mention.ts";
 
 test("光标前在打 @：@ 在开头或前面是空白、标点才算；@ 后面是还没打完的名字；邮箱、单词中间的 @、打了空格之后都不算", () => {
@@ -55,4 +55,17 @@ test("消息里认得出的 @（和钩子同一套：前面不是字母数字、
   assert.equal(shown("发给 me@grok.com"), "发给 me@grok.com");
   assert.equal(shown("@反重力帮我看看"), "@反重力帮我看看");
   assert.deepEqual(mentionParts(""), []);
+});
+
+test("服务器给了叫法就按它显示、认 @（12-17 规矩只写一处：新加一个叫法只改服务器的 lib/cc_names.py）", () => {
+  setServerNames({ antigravity: { shown: "Antigravity", aliases: ["antigravity", "gemini", "反重力", "agy", "ag2"] },
+    codex: { shown: "ChatGPT", aliases: ["codex", "chatgpt"] }, grok: { shown: "Grok", aliases: ["grok"] } });
+  try {
+    assert.equal(kindOfAlias("AG2"), "antigravity");
+    assert.equal(agentName("ag2"), "Antigravity");
+    assert.deepEqual(mentionParts("@ag2 看看").map((p) => p.kind), ["antigravity", undefined]);
+  } finally {
+    setServerNames({});
+  }
+  assert.deepEqual(mentionParts("@ag2 看看").map((p) => p.kind), [undefined]);   // 没读到登记表时用内置的，不认 ag2
 });

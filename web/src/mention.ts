@@ -5,13 +5,15 @@
  * 字母、数字、`_`、`.`、`@`（邮箱不算），后面紧跟的不是字母、数字（所以插入时带一个空格）；名字认显示名和别名，大小写都行。
  * 组件在 `MentionMenu.tsx`。
  */
-import { agentName, kindOfAlias, type AgentInfo } from "./agents.ts";
+import { agentName, kindOfAlias, mentionNames, type AgentInfo } from "./agents.ts";
 import { KIND_ORDER, kindsIn, usable, whyNot } from "./collab.ts";
 
-/** 钩子认的名字（种类、别名、显示名）。 */
-const NAMES = ["gemini", "反重力", "agy", "antigravity", "chatgpt", "codex", "grok"];
-/** 和钩子的 `MENTION` 同一个意思：Python 的 `\w` 认各国文字，这里用 Unicode 的字母、数字。 */
-const MENTION = new RegExp(String.raw`(?<![\p{L}\p{N}_.@])@(${NAMES.join("|")})(?![\p{L}\p{N}_])`, "giu");
+/** 认 @ 的写法，和服务器 lib/cc_names.py 的 `_AT` 同一个意思（Python 的 `\w` 认各国文字，这里用 Unicode 的字母、数字）；
+ * 名字是钩子认的那一份（`mentionNames`：读到登记表后是服务器给的，12-17 起叫法只在服务器写一份）。 */
+const mentionRegex = () => {
+  const names = mentionNames().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length);
+  return new RegExp(String.raw`(?<![\p{L}\p{N}_.@])@(${names.join("|")})(?![\p{L}\p{N}_])`, "giu");
+};
 /** 光标前正在打的 @：`@` 前面同上，后面是还没打完的名字。 */
 const TYPING = /(?<![\p{L}\p{N}_.@])@([\p{L}\p{N}_]{0,20})$/u;
 
@@ -39,7 +41,7 @@ export interface MentionTarget {
 }
 
 /** 一种能用哪些字筛出来：种类、显示名、别名。 */
-const namesOf = (kind: string) => [kind, agentName(kind), ...NAMES.filter((n) => kindOfAlias(n) === kind)].map((n) => n.toLowerCase());
+const namesOf = (kind: string) => [kind, agentName(kind), ...mentionNames().filter((n) => kindOfAlias(n) === kind)].map((n) => n.toLowerCase());
 
 /**
  * @ 菜单列哪几家：登记表里钩子认得的种类，每种一行，有一台能用就能选（能用的在前），都用不了的写第一台的原因、不能选；
@@ -69,7 +71,7 @@ export function applyMention(text: string, q: MentionQuery, kind: string): { tex
 export function mentionParts(text: string): { text: string; kind?: string }[] {
   const parts: { text: string; kind?: string }[] = [];
   let at = 0;
-  for (const match of text.matchAll(MENTION)) {
+  for (const match of text.matchAll(mentionRegex())) {
     if (match.index > at) parts.push({ text: text.slice(at, match.index) });
     parts.push({ text: match[0], kind: kindOfAlias(match[1]!) });
     at = match.index + match[0].length;

@@ -193,6 +193,9 @@ const withAccess = (a: Obj): Obj => {
   return { ...a, tier, company: typeof a.company === "boolean" ? a.company : a.exec === "codex", works: tier !== "research" && (a.device === "server" || a.exec === "codex") };
 };
 
+const DEMO_NAMES = {"antigravity": {"shown": "Antigravity", "aliases": ["antigravity", "gemini", "反重力", "agy"]}, "codex": {"shown": "ChatGPT", "aliases": ["codex", "chatgpt"]}, "grok": {"shown": "Grok", "aliases": ["grok"]}};
+const DEMO_RULES = [{"key": "read", "title": "只读调查", "text": "自动派。任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限"}, {"key": "talk", "title": "讨论", "text": "自动问，算只读，一次最多 3 家；对方只看得到发过去的文字，服务器上的能上网、能只读看当前项目"}, {"key": "edit", "title": "改代码", "text": "派给服务器上的直接派，干活时每条命令把关；派给设备上的每次出审批卡片，你批准了才派"}, {"key": "send", "title": "往外发、用凭据连别的系统", "text": "别家干活时要做这两类事，一律出卡片问你"}, {"key": "metered", "title": "按量计费、暂停中", "text": "按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派"}, {"key": "never", "title": "碰钱、账号、对外发消息", "text": "一律不派", "tone": "bad"}, {"key": "named", "title": "你点名或「协同」手动选的", "text": "照常派，只放行点到的那几家，“别用 X”不算点名；「协同」关着的对话，没点名的都不派"}];
+
 const listJson = (scene: string | null) =>
   JSON.stringify({
     version: 1,
@@ -200,6 +203,9 @@ const listJson = (scene: string | null) =>
     used_today: 3,
     agents: sceneAgents(scene).map(withAccess),
     devices: scene === "agents-empty" ? [] : devices,
+    // 演示用：照服务器 lib/cc_names.py、lib/cc_policy.py 12-17 的输出抄的；正式数据由服务器给
+    names: DEMO_NAMES,
+    rules: DEMO_RULES,
   });
 
 const changesJson = (scene: string | null) => {
