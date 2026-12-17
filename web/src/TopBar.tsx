@@ -8,10 +8,10 @@ import { GLOBAL_PANES, type PaneId } from "./nav.ts";
 import { describeCwd } from "./paths.ts";
 import type { Session, Store } from "./store.ts";
 
-export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", images: "图片", usage: "使用情况", server: "服务器" };
-const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", images: "image", usage: "chart", server: "server" };
+export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", images: "图片", side: "侧边对话", usage: "使用情况", server: "服务器" };
+const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", images: "image", side: "compose", usage: "chart", server: "server" };
 
-function sessionHints(session: Session): Partial<Record<PaneId, string>> {
+function sessionHints(session: Session, side?: Session, sideWaits = false): Partial<Record<PaneId, string>> {
   const thread = session.thread;
   const changes = collectChanges(thread.items);
   const added = changes.reduce((n, c) => n + c.added, 0);
@@ -26,6 +26,7 @@ function sessionHints(session: Session): Partial<Record<PaneId, string>> {
     todos: thread.todos.length ? `${done} / ${thread.todos.length}` : undefined,
     plan: latestPlan(thread) ? "有" : undefined,
     images: images ? `${images}` : undefined,
+    side: side && sideWaits ? sessionStatus(side) : undefined,
   };
 }
 
@@ -45,7 +46,8 @@ function PaneMenu({ store, session }: { store: Store; session?: Session }) {
     >
       {(close) => {
         // 摘要要遍历全部条目并拆分 Edit/Write 全文，只在菜单展开时算，不随每个事件重算。
-        const hints = session ? sessionHints(session) : {};
+        const side = session ? store.sideSession(session.id) : undefined;
+        const hints = session ? sessionHints(session, side, !!side && store.waits(side)) : {};
         return (
           <>
             {own.map((id) => item(id, hints, close))}
@@ -94,7 +96,7 @@ export function TopBar({ store, session }: { store: Store; session?: Session }) 
           align="left"
           button={
             <>
-              <StateIcon state={rowState(session)} />
+              <StateIcon state={rowState(session, store.waits(session))} />
               {project ? <><span className="proj">{project}</span><span className="sep">/</span></> : null}
               <b title={status || undefined}>{session.title}</b>
               <Icon name="down" size={11} />

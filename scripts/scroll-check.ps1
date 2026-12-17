@@ -10,7 +10,9 @@ $prof = Join-Path $env:TEMP ("cchub-scroll-" + [guid]::NewGuid())
 $e = Start-Process -PassThru -FilePath $edge -ArgumentList "--headless=new","--disable-gpu","--remote-debugging-port=9333","--user-data-dir=$prof","--window-size=$Size","http://127.0.0.1:5198/?s=long&theme=$Theme&pane="
 Start-Sleep -Seconds 4
 node scripts\scroll-check.mjs 9333 $Rounds $Theme
+$code = $LASTEXITCODE
 Stop-Process -Id $e.Id -Force -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*cchub-scroll-*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 taskkill /PID $p.Id /T /F | Out-Null
 Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
+exit $code

@@ -4,6 +4,7 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
+import { demoAgents, GROUP_RUN } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -44,6 +45,18 @@ if (params.get("models")) localStorage.setItem("cchub.usageModelView", params.ge
 // `?hover=<选择器>`：元素出现后模拟鼠标移上去，用来截图检查悬停浮层。
 // 统计数据异步到达；无头浏览器的虚拟时钟会跑在网络加载前面，不能按定时等，要看元素出现。
 if (params.get("hover")) whenPresent(params.get("hover")!, (el) => el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+// `?focus=<选择器>`：元素出现后让它拿到焦点（无头截图里触屏不自动聚焦输入框；配合 `?draft=@` 看 @ 菜单）。
+if (params.get("focus")) {
+  whenPresent(params.get("focus")!, (el) => {
+    (el as HTMLElement).focus();
+    // 光标放到最后（像刚打完字），@ 菜单才认得出光标前的 @。改光标不会让 React 的 onSelect 响（Chrome 在输入框里的
+    // selectionchange 不冒泡到 document），补一个 keyup，React 就去读光标了（真打字时 onChange、keyup 都会读）。
+    if (el instanceof HTMLTextAreaElement) {
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+    }
+  });
+}
 
 function whenPresent(selector: string, run: (el: Element) => void): void {
   const observer = new MutationObserver(() => {
@@ -259,7 +272,140 @@ const photoLines = (() => {
   return lines;
 })();
 
-const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }[] = [
+const demoInit = (id: string) => JSON.stringify({ type: "system", subtype: "init", session_id: id });
+
+/**
+ * `?s=collab`：对话里派活、讨论那几块（「协同」C）：讨论答了（一家没答出来）、派活核对有问题、设备离线排队、被钩子拦下；
+ * 第二轮里一个派活在后台跑（展开读输出）、一个停在审批卡片上。输出照 cc-exec 的格式写。
+ */
+const COLLAB_DIR = "/mnt/laptop/d/demo-api";
+const COLLAB_OUT = "/tmp/claude-0/-mnt-laptop-d-demo-api/demo-collab/tasks/bscan01.output";
+const collabTool = (id: string, name: string, input: Record<string, unknown>) => assistant(`m-${id}`, [{ type: "tool_use", id, name, input }]);
+const collabResult = (id: string, content: string, isError = false) =>
+  JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] } });
+const writeTask = (id: string, file: string, content: string) => [collabTool(id, "Write", { file_path: `${COLLAB_DIR}/${file}`, content }), collabResult(id, "ok")];
+const TALK_ID = "t-20261215-131502-4c9e1a";
+const collabLines = [
+  user("存会话用 SQLite 还是按文件？问问别家怎么看。顺手把重试逻辑抽成函数，改代码交给 codex。"),
+  ...writeTask("c-w1", ".cc/q-store.md", "# 存会话用 SQLite 还是按会话分文件？\n\n背景：会话目录每天清理一次，一个会话一个 out 文件。"),
+  collabTool("c-ask", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec ask auto .cc/q-store.md`, description: "问几家存会话的做法" }),
+  collabResult("c-ask", [
+    `讨论 ${TALK_ID} 第 1 轮：问 laptop/codex、laptop/grok、server/antigravity（自动挑的：能讨论的每种一台）`,
+    "",
+    "==== laptop/codex（gpt-6.1-sol / medium），用时 18 秒 ====",
+    "按会话分文件。\n\n- 清理就是删目录，不用担心锁；\n- 单个会话坏了不影响别的。",
+    "",
+    "==== laptop/grok（默认模型） ✗ 没登录（在设备上运行 grok login） ====",
+    "",
+    "==== server/antigravity（默认模型），用时 41 秒 ====",
+    "也选按文件。SQLite 要处理并发写和迁移，这里收益不大。",
+    "",
+    `讨论编号 ${TALK_ID}。追问：把新问题写进文件，cc-exec ask auto <文件> --follow ${TALK_ID}（auto 就是这一轮这几家）；各家原话：cc-agents talk get ${TALK_ID}`,
+  ].join("\n")),
+  assistant("c-t1", [{ type: "text", text: "两家都倾向按会话分文件。接着派 codex 抽重试逻辑。" }]),
+  ...writeTask("c-w2", ".cc/task-retry.md", "# 把三处重试逻辑抽成 retry()\n\n范围：src/http.ts、src/retry.ts\n完成后运行：npm test"),
+  collabTool("c-fix", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-retry.md`, description: "派 codex 改代码" }),
+  collabResult("c-fix", [
+    "Exit code 3",
+    "[13:20:05] 在 laptop 上运行 codex（可写，gpt-6.1-sol），派活编号 20261215-132005-7d1f0b，日志 .cc/codex.log",
+    "[13:25:17] 结束，用时 312 秒，退出码 0",
+    "==== 结论 ====",
+    "抽成了 `retry()`，三处调用都换了，测试通过。",
+    "==== 自动核对 ====",
+    "本次改动 3 个文件：src/http.ts、src/retry.ts、src/client.ts",
+    "✗ 范围外的改动（并行运行时也可能是另一个任务改的）：",
+    "  src/client.ts",
+    "重跑任务单「完成后运行」的命令（以这里的结果为准，不只看执行器的汇报）：",
+    "$ npm test",
+    "✓ 退出码 0，用时 9 秒",
+    "核对结果：有问题，见上面的 ✗",
+    "派活编号 20261215-132005-7d1f0b：审查完运行 cc-exec review 20261215-132005-7d1f0b pass|fail [说明]",
+  ].join("\n"), true),
+  ...writeTask("c-w3", ".cc/task-docs.md", "# 对一下接口文档和实现"),
+  collabTool("c-docs", "Bash", { command: "cd /mnt/office-pc/e/billing && cc-exec run codex ro .cc/task-docs.md", description: "派 codex 对文档" }),
+  collabResult("c-docs", "Exit code 4\noffice-pc 离线，这次没跑：已排队，派活编号 20261215-132611-0a9b3c。设备上线后由 botd 派给 office-pc/codex，结果写进 cchub bot 视图的“派活”对话；12-16 21:26（北京时间） 前没上线就作废。撤销：cc-agents queue drop 20261215-132611-0a9b3c", true),
+  collabTool("c-grok", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec ask laptop/grok .cc/q-store.md`, description: "单独问 grok" }),
+  collabResult("c-grok", "PreToolUse:Bash hook error: laptop 的 grok 停用了：在「设备」页打开它，或换一家问", true),
+  assistant("c-t2", [{ type: "text", text: "`src/client.ts` 是范围外的改动，我看了，是 codex 顺手改的调用，保留。" }]),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 412000, num_turns: 9 }),
+  user("再查一下现在哪些地方读写会话文件，然后把读写收到一个模块里。"),
+  ...writeTask("c-w4", ".cc/task-scan.md", "# 查一下哪些地方读写会话文件\n\n范围：src/"),
+  collabTool("c-scan", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex ro .cc/task-scan.md`, description: "派 codex 查会话读写", run_in_background: true }),
+  collabResult("c-scan", `Command running in background with ID: bscan01. Output is being written to: ${COLLAB_OUT}. You will be notified when it completes. To check interim output, use Read on that file path.`),
+  JSON.stringify({ type: "system", subtype: "task_started", task_id: "bscan01", tool_use_id: "c-scan", description: "派 codex 查会话读写", task_type: "local_bash", is_backgrounded: true }),
+  ...writeTask("c-w5", ".cc/task-store.md", "# 把会话文件的读写收进 store 模块\n\n范围：src/store/"),
+  collabTool("c-move", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-store.md`, description: "派 codex 改代码" }),
+  JSON.stringify({ type: "control_request", request_id: "collab-ask", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: `cd ${COLLAB_DIR} && cc-exec run codex rw .cc/task-store.md`, description: "派 codex 改代码" }, tool_use_id: "c-move" } }),
+];
+
+/**
+ * `?s=group`：群聊（12-16「协同」放开权限）：@ 了 Antigravity 问方案（长回答先显示几行），派服务器上的 Antigravity 改代码
+ * （结论、自动核对，中途两条请示：一条你拒了、一条在「派活」对话里批了），第三轮又派一次、停在等你点的请示卡片上
+ * （demoAgents.ts 的 `approvals`；`?decide=late` 点的时候已经在别处定了）。输出照 cc-exec 的格式写。
+ */
+const GROUP_TALK = "t-20261216-061502-4c9e1a";
+const longAnswer = [
+  "按会话分文件。理由按重要性排：",
+  "",
+  "1. **清理就是删目录**：hubd 每天按保留期删会话目录，文件跟着目录走，不用另外做 VACUUM，也不会有删了一半的库。",
+  "2. **坏了只坏一个**：一个会话的文件写坏了，读到坏行截断就行；SQLite 文件坏了要整个修。",
+  "3. **并发简单**：同一时间只有一个进程写同一个会话，按文件天然不抢锁。",
+  "4. **搬目录方便**：缓存搬家就是移动一个文件夹。",
+  "",
+  "SQLite 的好处是查询方便（跨会话搜索、统计），但现在没有这个需求；以后要搜，可以另建一个只读的索引，不影响按文件存。",
+  "",
+  "要注意的两点：",
+  "",
+  "- 文件名用会话 ID，别用标题（会改名）；",
+  "- 写的时候先写临时文件再改名，断电不会留下半截。",
+].join("\n");
+const groupLines = [
+  user("@Antigravity 存会话用 SQLite 还是按会话分文件？你怎么看"),
+  assistant("g-t0", [{ type: "text", text: "好，我把原话转给 Antigravity。" }]),
+  ...writeTask("g-w1", ".cc/q-store.md", "# 存会话用 SQLite 还是按会话分文件？"),
+  collabTool("g-ask", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec ask antigravity .cc/q-store.md`, description: "问 Antigravity" }),
+  collabResult("g-ask", [
+    `讨论 ${GROUP_TALK} 第 1 轮：问 server/antigravity（按写的）`,
+    "",
+    "==== server/antigravity（gemini-4-neon-high），用时 47 秒 ====",
+    longAnswer,
+    "",
+    `讨论编号 ${GROUP_TALK}。追问：把新问题写进文件，cc-exec ask auto <文件> --follow ${GROUP_TALK}；各家原话：cc-agents talk get ${GROUP_TALK}`,
+  ].join("\n")),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 61000, num_turns: 3 }),
+  user("那就按文件。把三处重试逻辑抽成 retry()，交给它改，改完你审查。"),
+  assistant("g-t1", [{ type: "text", text: "派给服务器上的 Antigravity 改代码，它做完我审查、跑检查。" }]),
+  ...writeTask("g-w2", ".cc/task-retry.md", "# 把三处重试逻辑抽成 retry()\n\n范围：src/http.ts、src/retry.ts\n完成后运行：npm test"),
+  collabTool("g-run", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run antigravity .cc/task-retry.md --type 重构`, description: "派 Antigravity 改代码" }),
+  collabResult("g-run", [
+    "项目归属：你自己的",
+    `[06:20:05] 在 laptop 上运行 antigravity（在服务器的沙箱里，权限档可改，请示和电脑上的命令逐条把关，gemini-4-neon-high），派活编号 ${GROUP_RUN}，日志 .cc/antigravity.log`,
+    `[06:21:30] 等你批准（a-20261216-062130-aaaaaa）：server/antigravity 要在电脑上执行 git push origin fix-retry（往外发东西）。在 cchub 对话里或 bot「派活」对话里点；10 分钟没人点按拒绝`,
+    "[06:24:05] 结束，用时 240 秒，退出码 0",
+    "==== 结论 ====",
+    "抽成了 `retry()`（`src/retry.ts`），`src/http.ts` 里三处调用都换了；`npm test` 5 个都过。推送被拒，改动留在工作区。",
+    "",
+    "---",
+    "状态：完成",
+    "把关：放行 14 条、拒绝 1 条（规则 13、模型 0、你 2、超时 0、出错 0）；被拒的：git push origin fix-retry",
+    "==== 自动核对 ====",
+    "本次改动 2 个文件：src/http.ts、src/retry.ts",
+    "✓ 都在任务单的范围里",
+    "重跑任务单「完成后运行」的命令（以这里的结果为准，不只看执行器的汇报）：",
+    "$ npm test",
+    "✓ 退出码 0，用时 8 秒",
+    "核对结果：通过",
+    `派活编号 ${GROUP_RUN}：审查完运行 cc-exec review ${GROUP_RUN} pass|fail [说明]`,
+  ].join("\n")),
+  assistant("g-t2", [{ type: "text", text: "看过改动了：`retry()` 的退避和原来一致，三处调用都换对了。审查通过，我已经提交。" }]),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 312000, num_turns: 6 }),
+  user("再把会话文件的读写收进 store 模块，也交给它。"),
+  ...writeTask("g-w3", ".cc/task-store.md", "# 把会话文件的读写收进 store 模块\n\n范围：src/store/"),
+  collabTool("g-live", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run antigravity .cc/task-store.md`, description: "派 Antigravity 改代码" }),
+  JSON.stringify({ type: "system", subtype: "task_started", task_id: "glive01", tool_use_id: "g-live", description: "派 Antigravity 改代码", task_type: "local_bash", is_backgrounded: false }),
+];
+const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
+const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
   { id: "plan", title: "拆分账单模块", running: true, lines: [user("先出方案，确认后再写 hello.txt。"), ...until(plan, '"can_use_tool"')] },
   { id: "question", title: "选择登录入口", running: true, lines: [user("问我选哪个颜色。"), ...until(question, '"can_use_tool"')] },
@@ -290,7 +436,20 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[] }
     assistant("i3", [{ type: "text", text: "大图回传时数据被省掉了，本机没有这张，显示成占位。" }]),
   ] }] : []),
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
+  ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
+  ...(params.get("s") === "group" ? [{ id: "group", title: "重试逻辑交给 Antigravity", running: true, cwd: COLLAB_DIR, lines: groupLines }] : []),
+  // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
+  ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
+    user("把重试逻辑抽成一个函数，改代码交给 codex。"),
+    assistant("d1", [{ type: "tool_use", id: "toolu_dispatch", name: "Bash", input: { command: DISPATCH_CMD, description: "派给 codex 改代码" } }]),
+    JSON.stringify({ type: "control_request", request_id: "dispatch-ask", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: DISPATCH_CMD, description: "派给 codex 改代码" }, tool_use_id: "toolu_dispatch" } }),
+  ] }] : []),
   ...["补充单元测试", "smoke test", "smoke test", "smoke test", "smoke test", "smoke test"].map((title, i) => ({ id: `old${i}`, title, running: false, lines: [user(title)] })),
+  { id: "approval-side", title: "登录提示的措辞", parent: "approval", running: false, lines: [
+    demoInit("demo-side"), user("两种登录失败用同一句提示，可以怎么写？"),
+    assistant("side-answer", [{ type: "text", text: "可以写「账号或密码错误，请重新输入」。" }]),
+    JSON.stringify({ type: "result", subtype: "success" }),
+  ] },
 ];
 
 let emit: (event: UiEvent) => void = () => {};
@@ -310,6 +469,18 @@ export function setupDemo(store: Store): void {
     if (bot) store.openBot(bot);
     else store.clickView("bots", false);
   }
+  if (params.get("pane") === "side") {
+    if (!params.has("s")) store.select("approval");
+    store.openPane("side");
+  }
+  // `?view=agents`：打开设备 / 智能体配置页（`&agent=<key>|auto|log|changes` 选中一项）；假数据和场景参数在 demoAgents.ts。
+  if (params.get("view") === "agents") {
+    store.clickView("agents", false);
+    const agent = params.get("agent");
+    if (agent) store.agents.select(agent);
+    const layer = params.get("layer");
+    if (layer) store.agents.openLayer(layer);
+  }
   // 「服务器」窗格的走势图：先放 10 分钟的记录，截图时不用真等。
   store.hostLoad.history = Array.from({ length: 119 }, (_, i) => {
     const load = demoHostLoad();
@@ -318,7 +489,9 @@ export function setupDemo(store: Store): void {
   const long = Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 行：补充说明，输入框变高后滚动条和发送按钮的位置。`).join("\n");
   // 草稿要在输入框挂载前写好：无头浏览器的虚拟时钟到点就截图，之后的重画赶不上。
   const key = params.get("s") ?? NEW_DRAFT;
-  store.setDraft(key, scene === "queue" || params.get("draft") === "long" ? long : "");
+  // `?draft=long` 是一段长文字，别的照写（`?draft=%40` 是一个 @）。
+  const draft = params.get("draft");
+  store.setDraft(key, scene === "queue" || draft === "long" ? long : draft ?? "");
   // 项目内一个；项目外同设备的一个（自动挂载所在目录后可读）；盘符根目录下的一个（不挂整个盘，标黄）。
   if (scene === "queue") store.dropFiles(key, ["D:\\work\\src\\auth.py", "C:\\Users\\me\\Desktop\\需求说明.docx", "D:\\notes.txt"], "/mnt/laptop/d/work");
   // 缩小过的一张（悬停预览里标出原图尺寸）和原尺寸的一张。
@@ -376,7 +549,9 @@ export const demoHub: Hub = {
     } else if (msg.type === "task_output") {
       const text = scene === "tasks"
         ? Array.from({ length: 400 }, (_, i) => `[${i}] ${"building module ".repeat(1 + (i % 12))}`).join("\n")
-        : "tick 1\ntick 2\n构建完成\n";
+        : msg.path === COLLAB_OUT
+          ? "[13:31:40] 在 laptop 上运行 codex（只读，每条命令逐条把关，gpt-6.1-sol / high），派活编号 20261215-133140-5e2d7f，日志 .cc/codex.log\n"
+          : "tick 1\ntick 2\n构建完成\n";
       emit({ type: "task_output", path: msg.path, text, error: null });
     } else if (msg.type === "usage") {
       // 假统计：最近 120 天，工作日多、周末少，三个模型加一个零星的。
@@ -408,6 +583,8 @@ export const demoHub: Hub = {
         };
       }).filter((d) => d.messages);
       setTimeout(() => emit({ type: "usage", stats: JSON.stringify({ version: 2, generatedAt: Math.floor(Date.now() / 1000) - 120, tzOffset: 480, days }), error: scene === "usage-error" ? "统计命令没有安装，或运行超时" : null }), 300);
+    } else if (msg.type === "agents") {
+      demoAgents(msg.op, msg.body, scene, emit);
     } else if (msg.type === "host_load") {
       // `?scene=load-old`：旧 hubd 不认识这个请求（会话栏照旧只显示可用内存，窗格提示升级）。
       if (scene === "load-old") emit({ type: "error", session: null, message: "无法解析消息：unknown variant `host_load`, expected one of `start`, `list`" });
@@ -424,6 +601,23 @@ export const demoHub: Hub = {
       emit({ type: "mounted", device: msg.device, path: msg.path, cwd: `/mnt/${msg.device}/${msg.path[0].toLowerCase()}/${msg.path.slice(3).replaceAll("\\", "/")}`, error: null });
     } else if (msg.type === "input" && msg.session.startsWith("@")) {
       demoBotInput(msg.session, msg.id, msg.line, emit);
+    } else if (msg.type === "start") {
+      const existing = SESSIONS.find((s) => s.id === msg.session);
+      if (existing) {
+        existing.running = true;
+        existing.archived = false;
+      } else {
+        SESSIONS.push({ id: msg.session, title: msg.title ?? "未命名会话", cwd: msg.cwd ?? undefined, parent: msg.parent ?? undefined, running: true, lines: [demoInit(crypto.randomUUID())] });
+      }
+    } else if (msg.type === "rename") {
+      const session = SESSIONS.find((s) => s.id === msg.session);
+      if (session) session.title = msg.title;
+    } else if (msg.type === "archive") {
+      const session = SESSIONS.find((s) => s.id === msg.session);
+      if (session) {
+        session.archived = msg.archived;
+        if (msg.archived) session.running = false;
+      }
     } else if (msg.type === "input") {
       const request = JSON.parse(msg.line);
       // 和 hubd 一样对每条 input 回执，不然界面一直“发送中”。
@@ -459,8 +653,10 @@ export const demoHub: Hub = {
         type: "sessions",
         mem_available_mb: 412,
         // ?scene=devices：会话分到几台设备和服务器上，看侧栏的设备分段
-        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, cwd: scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api", running: s.running, updated: now - i * 60, active: now - i * 60, archived: false })),
+        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - i * 60, active: now - i * 60, archived: s.archived ?? false })),
         bots: demoBots(scene),
+        // `?scene=side-old`：旧 hubd 不说支持分叉，侧边对话提示升级、发不出去。
+        features: scene === "side-old" ? undefined : ["fork"],
       });
     } else if (msg.type === "attach" && msg.session.startsWith("@")) {
       demoBotAttach(msg.session, scene, emit);
@@ -476,7 +672,12 @@ export const demoHub: Hub = {
           if (from + 15 < lines.length) setTimeout(() => batch(from + 15), 16);
         };
         batch(0);
-      } else session?.lines.forEach((payload, i) => emit({ type: "event", session: msg.session, class: "durable", seq: i, payload }));
+      } else {
+        // `?perm=bypassPermissions`：会话开头多一条带这个权限模式的 init（看输入框里“跳过权限”的提醒）。
+        const perm = params.get("perm");
+        const lines = perm && session ? [JSON.stringify({ type: "system", subtype: "init", session_id: session.id, permissionMode: perm }), ...session.lines] : session?.lines ?? [];
+        lines.forEach((payload, i) => emit({ type: "event", session: msg.session, class: "durable", seq: i, payload }));
+      }
       const event = (o: unknown) => emit({ type: "event", session: msg.session, class: "durable", seq: 0, payload: JSON.stringify(o) });
       const hours = Math.floor(Date.now() / 1000) + 7200;
       event({ type: "rate_limit_event", rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.34, resetsAt: hours }, seven_day: { utilization: 0.86, resetsAt: hours + 400000 }, seven_day_overage_included: { utilization: 0.12, resetsAt: hours + 300000 } } } });
@@ -497,6 +698,7 @@ export const demoHub: Hub = {
         many.slice(0, 15).forEach((task) => event({ type: "system", subtype: "task_notification", task_id: task.task_id, status: "completed", summary: "完成", output_file: `/tmp/claude-0/x/tasks/${task.task_id}.output` }));
       }
       if (scene === "offline") emit({ type: "device", session: msg.session, online: false });
+      if (session?.parent && scene !== "syncing") emit({ type: "synced", session: msg.session });
     }
   },
 };

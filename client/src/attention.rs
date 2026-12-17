@@ -23,6 +23,8 @@ pub enum AlertKind {
     Done,
     /// bot 对话里标了要弹的一行（等你批准的卡片、你在等的结果、提醒），见 `bot_alerts.rs`。
     Bot,
+    /// 服务器上的智能体等你批准（群聊里的请示卡片），见 `approvals.rs`。
+    Request,
 }
 
 /// 超过这么久的一轮结束时通知（用户 12-11 定：3 分钟）。
@@ -38,6 +40,8 @@ pub struct Alert {
     pub kind: AlertKind,
     pub title: String,
     pub body: String,
+    /// 点开进哪个会话；`None` 是提醒所属的那个（回调的第一个参数）。请示的提醒另有去重的键，要写明会话。
+    pub open: Option<String>,
 }
 
 impl Alert {
@@ -47,6 +51,7 @@ impl Alert {
             kind,
             title: String::new(),
             body,
+            open: None,
         }
     }
 }

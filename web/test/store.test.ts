@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { recallImage, rememberImage } from "../src/imageCache.ts";
 import { ackReason, firstAsk, userState } from "../src/model.ts";
+import { sidebarStatusSource } from "../src/sidebar.ts";
 import { Store, type Session } from "../src/store.ts";
 
 const recording = (name: string) => readFileSync(new URL(`../../testdata/recordings/${name}/stream.jsonl`, import.meta.url), "utf8").trim().split("\n");
@@ -21,7 +22,8 @@ afterEach(() => mock.timers.reset());
 function setup(running = true, init = true) {
   const hub = fakeHub();
   const store = new Store(hub.hub);
-  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", running)], mem_available_mb: null });
+  // 现在的 hubd 在会话列表里说它支持分叉（侧边对话）。
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", running)], mem_available_mb: null, features: ["fork"] });
   if (init) hub.emit(event("s1", 0, INIT));
   const session = store.sessions.get("s1")!;
   return { store, hub, session };
@@ -282,6 +284,158 @@ test("打开会话时重放的历史额度不盖掉实时额度；之后的实�
 });
 
 // ---- 新会话 ----
+
+test("会话栏、最近和归档筛掉侧边对话；窗格只取本主对话最新的未归档分叉", () => {
+  const { store, hub } = setup();
+  const sessions = [
+    sessionInfo("s2", false, { archived: true }),
+    sessionInfo("new", false, { parent: "s1", active: 200 }),
+    sessionInfo("old", true, { parent: "s1", active: 100 }),
+    sessionInfo("closed", false, { parent: "s1", active: 300, archived: true }),
+    sessionInfo("other", false, { parent: "s2", active: 400 }),
+  ];
+  hub.emit({ type: "sessions", sessions });
+  assert.deepEqual(store.mainSessions().map((s) => s.id), ["s1"]);
+  assert.deepEqual(store.archivedSessions().map((s) => s.id), ["s2"]);
+  assert.equal(store.sideSession("s1")?.id, "new");
+  assert.equal(store.sideSession("s2")?.id, "other");
+  assert.equal(store.sideSession("missing"), undefined);
+  hub.emit({ type: "sessions", sessions: [sessionInfo("old", true, { parent: "s1", active: 500 })] });
+  assert.equal(store.sideSession("s1")?.id, "new", "旧分叉续聊不会改变创建时间");
+});
+
+test("侧边等待审批时在主会话行加前缀，主会话自己的审批优先", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("side", true, { parent: "s1" })] });
+  const side = store.sideSession("s1")!;
+  const request = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
+  hub.emit(event(side.id, 1, request));
+  const source = sidebarStatusSource(session, side);
+  assert.equal(source.prefix, "侧边：");
+  assert.equal(firstAsk(source.session.thread)?.kind, "approval");
+  hub.emit(event(session.id, 1, request));
+  assert.deepEqual(sidebarStatusSource(session, side), { session, prefix: "" });
+});
+
+// ---- 12-17 侧栏“等你”也认服务器上的智能体等你批准的请示（用户：要和 Claude 的一样，侧栏写着要你干什么） ----
+
+const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+const agentRequest = (session: string, extra: object = {}) => ({
+  id: `a-20261217-062639-${session.padEnd(6, "0").slice(0, 6)}`, created: new Date().toISOString(), expires: later(600_000),
+  status: "pending", agent: "server/antigravity", run: "20261217-062541-6d8064", session, project: "", where: "device",
+  what: "node D:\\outside\\hello.js", why: "脚本内容读不到", category: "", ...extra,
+});
+const approvalsEvent = (...recs: object[]) => ({ type: "agents", op: "approvals", json: JSON.stringify({ version: 1, approvals: recs }), error: null });
+const REQUEST_HINT = "等你批准：Antigravity 要在电脑上执行 node D:\\outside\\hello.js";
+
+test("服务器上的智能体等你批准：侧栏这一行算等你，提示写谁要做什么；定了、过期了、别的对话的不算", () => {
+  const { store, hub, session } = setup();
+  assert.equal(store.waits(session), false);
+  hub.emit(approvalsEvent(agentRequest("s1")));   // 客户端后台读回来的也走这里
+  assert.equal(store.waits(session), true);
+  assert.equal(store.waitHint(session), REQUEST_HINT);
+  hub.emit(approvalsEvent(agentRequest("s1", { status: "allowed" })));
+  assert.equal(store.waits(session), false, "你点过了");
+  hub.emit(approvalsEvent(agentRequest("s1", { expires: later(-1000) })));
+  assert.equal(store.waits(session), false, "10 分钟没人点，已按拒绝处理");
+  hub.emit(approvalsEvent(agentRequest("s2")));
+  assert.equal(store.waits(session), false, "别的对话的请示");
+});
+
+test("请示和 Claude 的卡片、提醒一起：Claude 自己的卡片先说；侧边对话里的请示由主对话这一行替它提示", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("side", true, { parent: "s1" })] });
+  const side = store.sideSession("s1")!;
+  hub.emit(approvalsEvent(agentRequest("side")));
+  const waits = (s: Session) => store.waits(s);
+  const source = sidebarStatusSource(session, side, waits);
+  assert.deepEqual(source, { session: side, prefix: "侧边：" });
+  assert.equal(store.waitHint(source.session), REQUEST_HINT);
+  const ask = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
+  hub.emit(event(session.id, 1, ask));
+  hub.emit(approvalsEvent(agentRequest("s1"), agentRequest("side")));
+  assert.deepEqual(sidebarStatusSource(session, side, waits), { session, prefix: "" }, "主对话自己在等你");
+  assert.notEqual(store.waitHint(session), REQUEST_HINT, "Claude 自己的卡片先说");
+  assert.ok(store.waitHint(session));
+});
+
+test("侧边首发继承目录、模型和强度；拿到自己的 Claude ID 之前重试分叉，之后普通续聊", () => {
+  const { store, hub, session } = setup(true, false);
+  store.select(session.id);
+  store.forkSession(session, "还不能分叉");
+  assert.equal(hub.of("start").length, 0);
+  hub.emit(event(session.id, 0, INIT));
+  session.thread.model = "sonnet";
+  session.thread.effort = "high";
+  store.forkSession(session, "侧边问题");
+  const side = store.sideSession(session.id)!;
+  assert.notEqual(side.id, session.id);
+  assert.equal(store.selected, session.id);
+  const fork = { type: "start", session: side.id, cwd: "/work", parent: session.id, fork: true, resume: session.thread.claudeSessionId, model: "sonnet" };
+  assert.deepEqual(hub.of("start"), [{ ...fork, title: "侧边问题", prompt: "侧边问题" }]);
+  assert.equal(hub.users()[0].session, side.id);
+  assert.equal(hub.controls("apply_flag_settings")[0].body.request.settings.effortLevel, "high");
+  hub.ack(hub.users()[0], "not_running");
+  assert.deepEqual(hub.of("start")[1], fork);
+  hub.emit({ type: "status", session: side.id, running: false });
+  store.sendText(side, "再问一次");
+  assert.deepEqual(hub.of("start")[2], fork);
+  hub.emit(event(side.id, 1, JSON.stringify({ type: "system", subtype: "init", session_id: "own-claude" })));
+  hub.emit({ type: "status", session: side.id, running: false });
+  store.sendText(side, "接着聊");
+  assert.deepEqual(hub.of("start")[3], { type: "start", session: side.id, resume: "own-claude", model: undefined });
+});
+
+test("hubd 没说支持分叉（旧版会把侧边对话写进主对话的记录）：不发分叉，提示升级", () => {
+  const hub = fakeHub();
+  const store = new Store(hub.hub);
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true)], mem_available_mb: null });
+  hub.emit(event("s1", 0, INIT));
+  const session = store.sessions.get("s1")!;
+  store.forkSession(session, "侧边问题");
+  assert.equal(hub.of("start").length, 0);
+  assert.equal(store.sideSession("s1"), undefined);
+  assert.match(store.error ?? "", /hubd 版本较旧/);
+  // 还没拿到自己 Claude ID 的侧边对话，恢复时也要分叉：一样不发。
+  hub.emit({ type: "sessions", sessions: [sessionInfo("side", false, { parent: "s1" })] });
+  const side = store.sessions.get("side")!;
+  store.sendText(side, "接着问");
+  assert.equal(hub.of("start").length, 0);
+  assert.equal(store.draft("side"), "接着问", "没发出去的话放回输入框");
+  store.setDraft("side", "");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true)], mem_available_mb: null, features: ["fork"] });
+  store.forkSession(session, "现在可以了");
+  assert.equal(hub.of("start").length, 1);
+  assert.equal(hub.of("start")[0].fork, true);
+});
+
+test("主对话被清理（不在列表里）：侧边对话当普通会话显示，打开的就是它自己", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("lost", false, { parent: "gone" }), sessionInfo("kept", false, { parent: "s1" })] });
+  assert.deepEqual(store.mainSessions().map((s) => s.id).sort(), ["lost", "s1"]);
+  store.select("lost");
+  assert.equal(store.selected, "lost");
+  assert.notEqual(store.pane, "side");
+  store.select("kept");
+  assert.equal(store.selected, "s1", "主对话还在的侧边对话照旧打开主对话和侧边窗格");
+  assert.equal(store.pane, "side");
+});
+
+test("归档主会话同时关闭其所有未归档侧边，恢复时只恢复主会话", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [
+    sessionInfo("a", true, { parent: session.id }), sessionInfo("b", false, { parent: session.id }),
+    sessionInfo("c", false, { parent: session.id, archived: true }), sessionInfo("d", true, { parent: "other" }),
+  ] });
+  store.archive(session);
+  assert.deepEqual(hub.of("archive").map((m) => [m.session, m.archived]), [["s1", true], ["a", true], ["b", true]]);
+  assert.equal(store.sessions.get("a")!.running, false);
+  assert.equal(store.sideSession("s1"), undefined);
+  assert.equal(store.sideSession("other")?.id, "d");
+  store.unarchive(session);
+  assert.deepEqual(hub.of("archive").slice(3), [{ type: "archive", session: "s1", archived: false }]);
+  assert.equal(store.sideSession("s1"), undefined);
+});
 
 test("新会话：启动、订阅、问模型、设强度、发第一条消息，几秒后刷新列表拿标题", () => {
   const hub = fakeHub();
@@ -704,4 +858,46 @@ test("截图压不进一条消息（文字已经把一条消息占满）：这�
   assert.equal(hub.users().length, 0);
   const item = session.thread.items.find((i) => i.kind === "user");
   assert.equal(item?.kind === "user" && item.state, "failed");
+});
+
+test("重命名：去掉首尾空白后发给 hubd 并立即改本地标题，没变或为空时不发", () => {
+  const { store, hub, session } = setup(false, false);
+  store.askRename(session);
+  assert.equal(store.renaming, session);
+  store.rename(session, "  新标题  ");
+  assert.equal(store.renaming, null);
+  assert.equal(session.title, "新标题");
+  assert.deepEqual(hub.of("rename"), [{ type: "rename", session: "s1", title: "新标题" }]);
+  store.rename(session, "新标题");
+  store.rename(session, "   ");
+  assert.equal(hub.of("rename").length, 1);
+});
+
+// ---- 对话里派活、讨论那一块的后台输出（「协同」C） ----
+
+test("派活那一块展开时按路径读后台输出：回来的存进按路径的缓存，不动后台任务窗格正在看的那份；没人要的路径不存", () => {
+  const { store, hub } = setup();
+  const exec = "/tmp/claude-0/-w/s/tasks/bexec.output";
+  const pane = "/tmp/claude-0/-w/s/tasks/bpane.output";
+  store.readTaskOutput(pane);
+  store.readExecOutput(exec);
+  assert.deepEqual(hub.of("task_output").map((m) => m.path), [pane, exec]);
+  assert.deepEqual(store.execOutputs.get(exec), { text: null, error: null }, "读的时候先是“正在读取”");
+  hub.emit({ type: "task_output", path: exec, text: "讨论 …", error: null });
+  assert.deepEqual(store.execOutputs.get(exec), { text: "讨论 …", error: null });
+  assert.deepEqual(store.taskOutput, { path: pane, text: null, error: null });
+  hub.emit({ type: "task_output", path: pane, text: "窗格的输出", error: null });
+  assert.deepEqual(store.taskOutput, { path: pane, text: "窗格的输出", error: null });
+  assert.equal(store.execOutputs.has(pane), false);
+  hub.emit({ type: "task_output", path: "/tmp/claude-0/-w/s/tasks/other.output", text: "x", error: null });
+  assert.equal(store.execOutputs.size, 1);
+});
+
+test("后台输出的缓存最多留 16 份，先读的先丢；读不到时记下原因", () => {
+  const { store, hub } = setup();
+  for (let i = 0; i < 17; i++) store.readExecOutput(`/tmp/claude-0/-w/s/tasks/b${i}.output`);
+  assert.equal(store.execOutputs.size, 16);
+  assert.equal(store.execOutputs.has("/tmp/claude-0/-w/s/tasks/b0.output"), false);
+  hub.emit({ type: "task_output", path: "/tmp/claude-0/-w/s/tasks/b16.output", text: null, error: "输出文件读取失败，可能已被清理" });
+  assert.deepEqual(store.execOutputs.get("/tmp/claude-0/-w/s/tasks/b16.output"), { text: null, error: "输出文件读取失败，可能已被清理" });
 });

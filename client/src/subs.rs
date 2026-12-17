@@ -16,6 +16,7 @@ use cchub_protocol::{
     SessionInfo, UiEvent,
 };
 
+use crate::approvals::is_exec;
 use crate::attention::{Alert, Attention};
 use crate::bot_alerts::BotAlerts;
 use crate::cache::ServerCache;
@@ -27,6 +28,14 @@ pub(crate) struct Subs {
     cache: Option<ServerCache>,
     /// 通知标题：会话 ID → “会话名 · 项目”，bot 键 → bot 的显示名，来自最近一次列表。
     titles: HashMap<String, String>,
+    /// 见过派活、讨论（`approvals.rs` 的 `is_exec`；历史、缓存回放里的也算）的会话。
+    exec_sessions: HashSet<String>,
+    /// 最近一次列表里在跑的会话。
+    running: HashSet<String>,
+    /// 实时见到了派活、讨论，连接层取走后去读待批准。
+    exec_live: bool,
+    /// 在跑的会话（按最近一次列表）里见到了派活、讨论，连接层取走。
+    exec_running: bool,
 }
 
 struct Sub {
@@ -109,7 +118,34 @@ impl Subs {
             subs: HashMap::new(),
             cache,
             titles: HashMap::new(),
+            exec_sessions: HashSet::new(),
+            running: HashSet::new(),
+            exec_live: false,
+            exec_running: false,
         }
+    }
+
+    /// 取走“见到了派活、讨论”的两个标记：实时见到的、在跑的会话里见到的。
+    pub(crate) fn take_exec(&mut self) -> (bool, bool) {
+        (
+            std::mem::take(&mut self.exec_live),
+            std::mem::take(&mut self.exec_running),
+        )
+    }
+
+    /// 最近一次列表里，派过活、讨论过的会话有没有还在跑的。
+    pub(crate) fn running_exec(&self) -> bool {
+        self.running
+            .iter()
+            .any(|id| self.exec_sessions.contains(id))
+    }
+
+    /// 会话的通知标题（会话名 · 项目）；列表里还没有时用 “CcHub”。
+    pub(crate) fn title(&self, session: &str) -> String {
+        self.titles
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| "CcHub".to_string())
     }
 
     pub(crate) fn contains(&self, session: &str) -> bool {
@@ -150,7 +186,9 @@ impl Subs {
                 }
                 sub.alerts = Alerts::from_cache(session);
                 let titles = &self.titles;
+                let mut exec = false;
                 let end = cache.replay(session, &opened, |record| {
+                    exec = exec || is_exec(record.payload);
                     let alerts =
                         sub.alerts
                             .event(record.seq, record.class, record.payload, record.next);
@@ -166,6 +204,10 @@ impl Subs {
                 });
                 sub.inbound = Inbound::new(end);
                 sub.origin = Some(opened.origin);
+                if exec && bot_name(session).is_none() {
+                    self.exec_sessions.insert(session.to_string());
+                    self.exec_running |= self.running.contains(session);
+                }
             }
         }
         let after = sub.inbound.expected();
@@ -278,6 +320,11 @@ impl Subs {
                 if let Some(cache) = &self.cache {
                     cache.push(session, seq, expected, class, &payload);
                 }
+                if bot_name(session).is_none() && is_exec(&payload) {
+                    self.exec_sessions.insert(session.to_string());
+                    self.exec_running |= self.running.contains(session);
+                    self.exec_live |= !sub.live.is_some_and(|live| seq < live);
+                }
                 let alerts = sub.alerts.event(seq, class, &payload, expected);
                 deliver(on_attention, &self.titles, session, alerts);
                 if !sub.watched {
@@ -323,6 +370,11 @@ impl Subs {
         for info in sessions {
             self.titles.insert(info.id.clone(), title_of(info));
         }
+        self.running = sessions
+            .iter()
+            .filter(|s| s.running)
+            .map(|s| s.id.clone())
+            .collect();
         for bot in bots.unwrap_or_default() {
             self.titles.insert(bot.id.clone(), bot.title.clone());
         }
@@ -492,6 +544,7 @@ mod tests {
             updated: None,
             archived: false,
             active: None,
+            parent: None,
         }
     }
 

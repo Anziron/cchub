@@ -412,6 +412,8 @@ async fn bot_key_rejects_session_ops_and_oversize() {
         title: None,
         prompt: None,
         model: None,
+        fork: false,
+        parent: None,
     };
     let stop = ClientMsg::Stop {
         session: BOT.into(),

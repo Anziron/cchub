@@ -223,8 +223,9 @@ fn hub_connect(app: AppHandle, hub: State<'_, Hub>, url: String) -> ConnectionSt
             if notifications.observe(session, alert.seq) {
                 #[cfg(desktop)]
                 desktop::notify(&handle, alert);
+                // 请示的提醒去重的键不是会话（`!approval:<编号>`），点开要进的会话写在 `open` 里。
                 #[cfg(mobile)]
-                mobile::notify(session, alert);
+                mobile::notify(alert.open.as_deref().unwrap_or(session), alert);
             }
         }
     };

@@ -733,6 +733,19 @@ test("连续两个以上的工具合并，单个工具和卡片不合并", () =>
   assert.deepEqual(blocks.map((b) => (b.kind === "tools" ? `tools:${b.tools.length}` : b.item.kind)), ["tools:2", "text", "tool"]);
 });
 
+test("派活、讨论（cc-exec run / ask）那一步单独一块，不并进“用了 N 个工具”，前后的工具照常合并", () => {
+  const thread = newThread();
+  for (const line of [
+    toolUse("t1", "Read", { file_path: "/w/a" }), toolResult("t1", "ok"),
+    toolUse("t2", "Write", { file_path: "/w/.cc/q.md", content: "存会话用 SQLite 还是按文件？" }), toolResult("t2", "ok"),
+    toolUse("t3", "Bash", { command: "cc-exec ask auto .cc/q.md" }), toolResult("t3", "讨论 …"),
+    toolUse("t4", "Read", { file_path: "/w/b" }), toolResult("t4", "ok"),
+    toolUse("t5", "Bash", { command: "cc-exec ask --help" }), toolResult("t5", "用法：…"),
+  ]) apply(thread, line);
+  const blocks = groupTools(thread.items);
+  assert.deepEqual(blocks.map((b) => (b.kind === "tools" ? b.tools.map((t) => t.id).join("+") : b.item.id)), ["t1+t2", "t3", "t4+t5"]);
+});
+
 test("审批卡片打断工具合并", () => {
   const approval = readFileSync(new URL("../../testdata/recordings/approval/stream.jsonl", import.meta.url), "utf8");
   const thread = newThread();

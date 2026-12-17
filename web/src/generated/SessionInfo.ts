@@ -12,4 +12,4 @@ archived: boolean,
 /**
  * 最后一次用户发言时间，Unix 秒；用于侧边栏排序。
  */
-active: number | null, };
+active: number | null, parent?: string | null, };

@@ -1,11 +1,15 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard.tsx";
+import { groupEntries, isGroupThread, isLive, type GroupEntry, type ProcessPart } from "./groupChat.ts";
+import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall, ProcessLine } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
 import { baseName, logItems, type GalleryItem } from "./logImages.ts";
 import { linkify, Markdown, WebLink } from "./Markdown.tsx";
-import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type ToolItem } from "./model.ts";
-import { isTouch } from "./platform.ts";
+import { mentionParts } from "./mention.ts";
+import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type Thread, type ToolItem } from "./model.ts";
+import { isTouch, pageVisible } from "./platform.ts";
+import { Step } from "./Step.tsx";
 import type { Session, Store } from "./store.ts";
 
 function lineCount(text: unknown): number {
@@ -20,34 +24,6 @@ export function Diff({ oldText, newText }: { oldText: string; newText: string })
       {removed.map((line, i) => <div className="d" key={`d${i}`}>- {line}</div>)}
       {added.map((line, i) => <div className="a" key={`a${i}`}>+ {line}</div>)}
     </div>
-  );
-}
-
-/**
- * 可展开的一步。展开时才渲染内容，大结果不占 DOM；没有内容的点不开。`peek` 是收起时显示在这一行下面的内容
- * （目前是这一组读过的图），展开后由内容自己显示；带 peek 的展开不做高度动画，一步到位：peek 一拿掉就开始长高的话，
- * 下面的内容先往上缩再被撑回去，看起来跳一下。`anchor` 记下这一步包含的工具调用 ID（空格分隔），「图片」窗格按它定位。
- */
-function Step({ icon, label, children, className, peek, anchor }: { icon: string; label: ReactNode; children?: ReactNode; className?: string; peek?: ReactNode; anchor?: string }) {
-  const [open, setOpen] = useState(false);
-  const classes = ["step", className, peek ? "has-peek" : "", children ? "" : "static"].filter(Boolean).join(" ");
-  // 开关由这里定，不等浏览器自己切换后异步发的 toggle：否则收起时 details 先合上、peek 下一帧才出现，中间空一帧。
-  // onToggle 只用来跟上浏览器自己打开的情况（如页内查找）。
-  return (
-    <>
-      <details open={open} className={classes} data-anchor={anchor} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary onClick={(event) => {
-          event.preventDefault();
-          if (children) setOpen(!open);
-        }}>
-          <Icon name={icon} size={14} />
-          <span className="label">{label}</span>
-          {children ? <Icon name="chev" size={12} className="chev" /> : null}
-        </summary>
-        {open ? children : null}
-      </details>
-      {open ? null : peek}
-    </>
   );
 }
 
@@ -243,12 +219,18 @@ function Reminder({ text }: { text: string }) {
 /** 用户的消息：文字气泡；带截图时图片在上、气泡在下。`turn` 时标出这一轮（侧边的轮次导航按它定位）。 */
 function UserBubble({ item, turn, session }: { item: Extract<Item, { kind: "user" }>; turn?: boolean; session?: string }) {
   const images = item.images?.length ? item.images : null;
+  const text = item.text;
   return (
     <div className={images ? "user with-images" : "user"} data-turn={turn ? item.id : undefined}>
       {images ? <MessageImages images={images} session={session} seq={item.seq} /> : null}
-      {item.text || !images ? <div className="user-text">{item.text}</div> : null}
+      {text || !images ? <div className="user-text">{text.includes("@") ? <Mentions text={text} /> : text}</div> : null}
     </div>
   );
+}
+
+/** 消息里认得出的 @（钩子会把它当点名，见 `mention.ts`）标成小标签，你一眼看得出这句话会转给谁。 */
+function Mentions({ text }: { text: string }) {
+  return <>{mentionParts(text).map((part, i) => (part.kind ? <span key={i} className="mention">{part.text}</span> : <Fragment key={i}>{part.text}</Fragment>))}</>;
 }
 
 function TurnLine({ item }: { item: Extract<Item, { kind: "turn" }> }) {
@@ -256,8 +238,30 @@ function TurnLine({ item }: { item: Extract<Item, { kind: "turn" }> }) {
   return <div className="turn"><i aria-hidden="true" />{parts.join(" · ")}</div>;
 }
 
-/** 只读的对话（后台子代理的记录）：没有审批、重试这些操作。 */
+/** 子任务记录里的群聊：没有后台任务、请示，只看工具结果。 */
+const NO_TASKS: Pick<Thread, "tasks" | "asks" | "phase"> = { tasks: new Map(), asks: new Map(), phase: "idle" };
+
+/** 只读的对话（后台子代理的记录）：没有审批、重试这些操作；有别家参与时同样按群聊显示。 */
 export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) {
+  if (isGroupThread(items)) {
+    const entries = groupEntries(items.map((item) => ({ kind: "item", item })), { thread: { ...NO_TASKS, items } });
+    return (
+      <>
+        {entries.map((e) => e.kind === "block" ? (
+          <Fragment key={e.key}>{e.head ? <ClaudeHead /> : null}<TranscriptItems items={e.block.kind === "item" ? [e.block.item] : e.block.tools} cwd={cwd} /></Fragment>
+        ) : e.kind === "process" ? (
+          <Fragment key={e.key}>
+            {e.head ? <ClaudeHead /> : null}
+            <ProcessLine entry={e} cwd={cwd} renderPart={(part) => (part.kind === "call" ? <GroupCall key={part.key} entry={part} /> : <TranscriptItems key={part.key} items={part.block.kind === "item" ? [part.block.item] : part.block.tools} cwd={cwd} />)} />
+          </Fragment>
+        ) : <GroupRow key={e.key} entry={e} />)}
+      </>
+    );
+  }
+  return <TranscriptItems items={items} cwd={cwd} />;
+}
+
+function TranscriptItems({ items, cwd }: { items: Item[]; cwd?: string }) {
   return (
     <>
       {items.map((item) => {
@@ -287,6 +291,39 @@ export function TranscriptView({ items, cwd }: { items: Item[]; cwd?: string }) 
     </>
   );
 }
+
+/** 收起的过程下面排着的图（读过的图片，同“用了 N 个工具”那一行收着时）。 */
+function processPeek(parts: ProcessPart[], session: string) {
+  const tools = parts.flatMap((p) => (p.kind === "call" ? [] : p.block.kind === "tools" ? p.block.tools : p.block.item.kind === "tool" ? [p.block.item] : []));
+  const images = tools.flatMap((tool) => (tool.blocked ? [] : toolItems(tool, session)));
+  return images.length ? <ImageStrip items={images} className="peek" /> : undefined;
+}
+
+/** 群聊里别家的一条：回答、结论、请示。 */
+function GroupRow({ entry, store }: { entry: Extract<GroupEntry, { kind: "answer" | "result" | "request" }>; store?: Store }) {
+  switch (entry.kind) {
+    case "answer":
+      return <AgentAnswer entry={entry} />;
+    case "result":
+      return <AgentResult entry={entry} />;
+    case "request":
+      return <AgentRequest entry={entry} store={store} />;
+  }
+}
+
+const readers = new WeakMap<Store, (path: string) => void>();
+/** 每个 store 一个读后台输出的函数，那一行的 memo 才不会每次都当成变了。 */
+function readerOf(store: Store): (path: string) => void {
+  let read = readers.get(store);
+  if (!read) {
+    read = (path) => store.readExecOutput(path);
+    readers.set(store, read);
+  }
+  return read;
+}
+
+/** 群聊里有在跑的派活、讨论时，每隔这么久读一次待批准（请示卡片）。 */
+const APPROVALS_REFRESH = 3000;
 
 /** 左边缘按轮次导航：每条用户消息一道短横线，当前轮加粗，点击跳过去。 */
 function TurnNav({ turns, current, onJump }: { turns: { id: string; text: string }[]; current: number; onJump: (id: string) => void }) {
@@ -467,6 +504,37 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
   // 详细档：工具逐条显示，不合并。
   const blocks: RenderBlock[] = store.verbose ? items.map((item) => ({ kind: "item", item })) : groupTools(items);
   const activeIn = (tools: ToolItem[]) => (thread.phase === "tool" && thread.activeTool ? tools.find((t) => t.id === thread.activeTool) : undefined);
+  // 有别家参与（整个对话里有一次派活或讨论）就按群聊显示（`groupChat.ts`）。
+  const group = isGroupThread(thread.items);
+  const entries = group
+    ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id), seen: store.agents.seen })
+    : null;
+  const live = !!entries?.some((e) => e.kind === "process" && e.parts.some((p) => p.kind === "call" && isLive(p.state)));
+  // 请示卡片：打开群聊时读一次待批准，有在跑的派活、讨论时定时再读。
+  useEffect(() => {
+    if (!group) return;
+    store.agents.readApprovals();
+    if (!live) return;
+    const timer = setInterval(() => { if (pageVisible()) store.agents.readApprovals(); }, APPROVALS_REFRESH);
+    return () => clearInterval(timer);
+  }, [group, live, store, session.id]);
+  // 收起的过程点开后：工具一个个列出来（同“用了 N 个工具”展开后的样子），派活、讨论那一行，别的照原样。
+  const renderPart = (part: ProcessPart) => part.kind === "call" ? (
+    <GroupCall key={part.key} entry={part} output={part.state.outputPath ? store.execOutputs.get(part.state.outputPath) : undefined} read={readerOf(store)} />
+  ) : part.block.kind === "tools" ? (
+    <Fragment key={part.key}>{part.block.tools.map((tool) => <Tool key={tool.id} tool={tool} cwd={session.cwd} session={session.id} />)}</Fragment>
+  ) : renderBlock(part.block);
+  const renderBlock = (block: RenderBlock) => block.kind === "tools" ? (
+    <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
+  ) : (
+    <ItemView
+      key={block.item.id}
+      item={block.item}
+      store={store}
+      session={session}
+      askSent={block.item.kind === "ask" ? askKey(session.thread.asks.get(block.item.requestId), session.syncing) : undefined}
+    />
+  );
   return (
     <div className="stream-wrap">
       <TurnNav turns={turns} current={current < 0 ? turns.length - 1 : current} onJump={jump} />
@@ -505,17 +573,16 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
       >
         <div className="column" ref={column}>
           {hidden ? <button type="button" className="show-earlier" onClick={showMore}>显示更早的 {hidden} 轮</button> : null}
-          {blocks.map((block) => block.kind === "tools" ? (
-            <ToolGroup key={block.id} tools={block.tools} cwd={session.cwd} active={activeIn(block.tools)} session={session.id} />
+          {entries ? entries.map((e) => e.kind === "block" ? (
+            <Fragment key={e.key}>{e.head ? <ClaudeHead /> : null}{renderBlock(e.block)}</Fragment>
+          ) : e.kind === "process" ? (
+            <Fragment key={e.key}>
+              {e.head ? <ClaudeHead /> : null}
+              <ProcessLine entry={e} cwd={session.cwd} peek={processPeek(e.parts, session.id)} read={readerOf(store)} renderPart={renderPart} />
+            </Fragment>
           ) : (
-            <ItemView
-              key={block.item.id}
-              item={block.item}
-              store={store}
-              session={session}
-              askSent={block.item.kind === "ask" ? askKey(session.thread.asks.get(block.item.requestId), session.syncing) : undefined}
-            />
-          ))}
+            <GroupRow key={e.key} entry={e} store={store} />
+          )) : blocks.map(renderBlock)}
         </div>
       </section>
       {away ? (

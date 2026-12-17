@@ -12,12 +12,13 @@ use axum::http::{header::ORIGIN, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cchub_protocol::{
     bot_name, client_version, is_user_message, line_images, wants_deflate, ClientMsg, DeviceInfo,
-    Frame, FrameEncoder, ServerMsg, PROTOCOL_VERSION,
+    Frame, FrameEncoder, ServerMsg, FEATURE_FORK, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio::task::{spawn_blocking, JoinHandle};
 
+use crate::agents;
 use crate::auth;
 use crate::bots::{Bots, Via};
 use crate::device::{self, Probes};
@@ -53,6 +54,9 @@ pub struct App {
     /// 用量统计命令，协议见 `usage.rs`；为空时关闭。
     pub usage_cmd: String,
     pub usage_lock: tokio::sync::Mutex<()>,
+    /// 登记表命令，协议见 `agents.rs`；为空时关闭。
+    pub agents_cmd: String,
+    pub agents_lock: tokio::sync::Mutex<()>,
     /// 服务器负载：留着上一次采样，CPU 使用率靠两次相减。
     pub load: load::Sampler,
     /// 设备探测按项目目录共享，所有连接订阅同一个结果。
@@ -224,6 +228,15 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
                 tokio::spawn(usage_stats(app.clone(), *tz_offset, tx.clone()));
                 continue;
             }
+            ClientMsg::Agents { op, body } => {
+                tokio::spawn(agents_request(
+                    app.clone(),
+                    op.clone(),
+                    body.clone(),
+                    tx.clone(),
+                ));
+                continue;
+            }
             ClientMsg::Devices => {
                 tokio::spawn(devices(app.clone(), tx.clone()));
                 continue;
@@ -240,6 +253,7 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             | ClientMsg::Attach { session, .. }
             | ClientMsg::Input { session, .. }
             | ClientMsg::Archive { session, .. }
+            | ClientMsg::Rename { session, .. }
             | ClientMsg::Stop { session } => session.clone(),
         };
         // bot 对话（`@` 加 bot 名）只能订阅和发消息；没配 bot 目录时没有 bot。
@@ -260,17 +274,19 @@ async fn serve(app: Arc<App>, socket: WebSocket, deflate: bool, version: Option<
             continue;
         }
         // 建目录和写标题只碰本机磁盘，先做完，紧接着的列表请求才能看到这个会话。
-        if let ClientMsg::Start { title, prompt, .. } = &msg {
+        if let ClientMsg::Start {
+            title,
+            prompt,
+            parent,
+            ..
+        } = &msg
+        {
             let (id, title) = (session.clone(), title.clone());
-            let prompt = prompt.clone();
+            let (prompt, parent) = (prompt.clone(), parent.clone());
+            // 从 `/resume` 回来或在别处继续：重新启动就不再算关闭（见 `prepare_start`）。
             let prepared = blocking(&app, move |app| {
-                app.sessions.prepare(&id)?;
-                // 从 `/resume` 回来或在别处继续：重新启动就不再算关闭。
-                app.sessions.set_archived(&id, false)?;
-                match &title {
-                    Some(title) => app.sessions.set_title(&id, title),
-                    None => Ok(()),
-                }
+                app.sessions
+                    .prepare_start(&id, title.as_deref(), parent.as_deref())
             })
             .await;
             if let Err(message) = prepared {
@@ -355,7 +371,11 @@ async fn handle(
     let id = session.to_string();
     match msg {
         ClientMsg::Start {
-            resume, cwd, model, ..
+            resume,
+            cwd,
+            model,
+            fork,
+            ..
         } => {
             let cwd = cwd.map(PathBuf::from);
             if cwd.as_ref().is_some_and(|cwd| !cwd.is_absolute()) {
@@ -400,6 +420,7 @@ async fn handle(
                 };
                 let launch = Launch {
                     resume: resume.as_deref(),
+                    fork,
                     model: model.as_deref(),
                 };
                 let input = app.sessions.hold(&id)?;
@@ -474,11 +495,16 @@ async fn handle(
             })
             .await?;
         }
+        ClientMsg::Rename { title, .. } => {
+            let title = valid_title(&title)?;
+            blocking(app, move |app| app.sessions.rename(&id, &title)).await?;
+        }
         ClientMsg::List
         | ClientMsg::Browse { .. }
         | ClientMsg::Mount { .. }
         | ClientMsg::TaskOutput { .. }
         | ClientMsg::Usage { .. }
+        | ClientMsg::Agents { .. }
         | ClientMsg::Devices
         | ClientMsg::HostLoad
         | ClientMsg::Images { .. } => {}
@@ -648,6 +674,24 @@ async fn usage_stats(app: Arc<App>, tz_offset: i32, tx: mpsc::Sender<Frame>) {
     let _ = tx.send(Frame { session: None, msg }).await;
 }
 
+async fn agents_request(app: Arc<App>, op: String, body: String, tx: mpsc::Sender<Frame>) {
+    // 同一时间只跑一个：登记表命令是唯一写入者，自己也会串行。
+    let _running = app.agents_lock.lock().await;
+    let from = app.clone();
+    let op_for_run = op.clone();
+    let result = spawn_blocking(move || {
+        agents::run(&from.agents_cmd, &op_for_run, &body, from.title_memory_mb)
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()));
+    let (json, error) = match result {
+        Ok(json) => (Some(json), None),
+        Err(error) => (None, Some(error)),
+    };
+    let msg = ServerMsg::Agents { op, json, error };
+    let _ = tx.send(Frame { session: None, msg }).await;
+}
+
 /// 只读 `/proc` 和 cgroup，不起子进程。第一次（或隔了很久再问）要两次采样，约 0.3 秒。
 async fn host_load(app: Arc<App>, tx: mpsc::Sender<Frame>) {
     let result = spawn_blocking(move || {
@@ -724,6 +768,8 @@ async fn list(app: Arc<App>, tx: mpsc::Sender<Frame>) {
             sessions,
             mem_available_mb: mem_available_mb(),
             bots,
+            // 旧版会悄悄忽略的功能（见 `FEATURE_FORK`）：界面看到才用。
+            features: Some(vec![FEATURE_FORK.to_string()]),
         },
     };
     let _ = tx.send(frame).await;
@@ -742,9 +788,22 @@ fn summarize_title(app: &App, session: &str, prompt: &str) {
         prompt,
         TITLE_TIMEOUT,
     );
-    if let Some(summary) = summary {
+    // 概括要几秒，期间用户可能已经手动改了名字。
+    if let Some(summary) = summary.filter(|_| !app.sessions.renamed(session)) {
         let _ = app.sessions.set_title(session, &summary);
     }
+}
+
+/// 手动起的标题：去掉首尾空白，不能为空、不能换行，最多 100 个字。
+fn valid_title(title: &str) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("标题不能为空".to_string());
+    }
+    if title.contains(['\n', '\r']) || title.chars().count() > 100 {
+        return Err("标题只能是一行，最多 100 个字".to_string());
+    }
+    Ok(title.to_string())
 }
 
 fn mem_available_mb() -> Option<u64> {
@@ -772,8 +831,17 @@ async fn blocking(
 
 #[cfg(test)]
 mod tests {
-    use super::{has_room, version_mismatch};
+    use super::{has_room, valid_title, version_mismatch};
     use cchub_protocol::PROTOCOL_VERSION;
+
+    #[test]
+    fn manual_titles_are_one_trimmed_line() {
+        assert_eq!(valid_title("  修登录  ").unwrap(), "修登录");
+        assert_eq!(valid_title(" ").unwrap_err(), "标题不能为空");
+        assert!(valid_title("两\n行").is_err());
+        assert!(valid_title(&"字".repeat(100)).is_ok());
+        assert!(valid_title(&"字".repeat(101)).is_err());
+    }
 
     #[test]
     fn only_the_current_protocol_is_served() {

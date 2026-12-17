@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod approvals;
 mod attention;
 mod bot_alerts;
 mod cache;
@@ -217,6 +218,8 @@ where
             return Ended::Lost;
         }
     }
+    state.approvals.reconnected();
+    state.note_exec();
     // 上一条连接上发出、没收到回执的输入：按原 id 补发，`hubd` 去重，写过的只回执。
     let unacked: Vec<ClientMsg> = state.outbox.unacked().cloned().collect();
     for msg in &unacked {
@@ -237,6 +240,9 @@ where
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         ticker
     });
+    // 服务器上的智能体等你批准：见过派活、讨论时定时读（`approvals.rs`）。
+    let mut approvals_tick = tokio::time::interval(approvals::TICK);
+    approvals_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // 按截止时间算，不能每轮重新计时：定时发送的消息会让断线一直检测不出来。
     let mut deadline = Instant::now() + IDLE_TIMEOUT;
     // 压缩上下文跟着连接走，重连后必须换新的。
@@ -249,9 +255,18 @@ where
                     return Ended::Lost;
                 }
             }
+            _ = approvals_tick.tick() => {
+                if state.approvals.due(std::time::Instant::now())
+                    && send(&mut socket, &approvals::request()).await.is_err()
+                {
+                    return Ended::Lost;
+                }
+            }
             msg = rx.recv() => {
                 let Some(msg) = msg else { return Ended::Closed };
-                let Some(msg) = state.accept(msg, on_event, on_attention) else { continue };
+                let accepted = state.accept(msg, on_event, on_attention);
+                state.note_exec();
+                let Some(msg) = accepted else { continue };
                 if state.deliver(&mut socket, msg.clone()).await.is_err() {
                     state.hold_back(msg);
                     return Ended::Lost;
@@ -282,6 +297,7 @@ where
                 }
                 // 这一批里要缓存的事件一起落盘。
                 state.subs.flush();
+                state.note_exec();
             }
         }
     }
@@ -300,9 +316,23 @@ struct State {
     held: Vec<ClientMsg>,
     /// 取会话列表的间隔，`None` 表示订阅全由界面决定。
     watch: Option<Duration>,
+    /// 服务器上的智能体等你批准：什么时候读、弹哪些（`approvals.rs`）。
+    approvals: approvals::Approvals,
 }
 
 impl State {
+    /// 会话事件里见到了派活、讨论：从现在起去读待批准（`approvals.rs`）。
+    fn note_exec(&mut self) {
+        let (live, running) = self.subs.take_exec();
+        let now = std::time::Instant::now();
+        if live {
+            self.approvals.saw_exec(now);
+        }
+        if running {
+            self.approvals.running(now, true);
+        }
+    }
+
     /// 界面发来的消息先经过这里：订阅（窗口重建、刷新后界面从头要）在这里建好，有缓存就先交给界面，
     /// 换成从缓存末尾续订的消息；要的图本机缓存里有就直接回界面，不用发（返回 `None`）。
     /// 重连和缺口补齐不经过这里，用的是已收到的位置。
@@ -408,13 +438,17 @@ impl State {
                 sessions,
                 mem_available_mb,
                 bots,
+                features,
             } => {
                 self.subs.listed(&sessions, bots.as_deref());
+                self.approvals
+                    .running(std::time::Instant::now(), self.subs.running_exec());
                 let attach = self.watch_listed(&sessions, bots.as_deref(), on_event, on_attention);
                 on_event(UiEvent::Sessions {
                     sessions,
                     mem_available_mb,
                     bots,
+                    features,
                 });
                 attach
             }
@@ -456,6 +490,22 @@ impl State {
                 on_event(UiEvent::Usage { stats, error });
                 Vec::new()
             }
+            ServerMsg::Agents { op, json, error } => {
+                // 待批准不管是自己读的还是界面读的，都看一遍有没有要弹的。
+                if op == approvals::OP {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_secs());
+                    for (key, mut alert) in
+                        self.approvals.reply(json.as_deref(), error.as_deref(), now)
+                    {
+                        alert.title = self.subs.title(alert.open.as_deref().unwrap_or_default());
+                        on_attention(&key, &alert);
+                    }
+                }
+                on_event(UiEvent::Agents { op, json, error });
+                Vec::new()
+            }
             ServerMsg::Devices { devices, error } => {
                 on_event(UiEvent::Devices { devices, error });
                 Vec::new()
@@ -480,6 +530,10 @@ impl State {
                 Vec::new()
             }
             ServerMsg::Error { message } => {
+                // 旧 hubd 不认 `Agents`（自己读待批准时会碰到）：这条连接上不再读。
+                if session.is_none() && message.contains("unknown variant `agents`") {
+                    self.approvals.unsupported();
+                }
                 if session
                     .as_deref()
                     .is_some_and(|id| self.subs.swallow_error(id))
@@ -547,12 +601,33 @@ pub struct Notifier {
 
 impl Notifier {
     /// 会话 `session` 偏移 `seq` 处的提醒该不该弹。水位变了就要由调用方保存。
+    /// 请示的提醒键是 `!approval:<编号>`（`approvals.rs`），一条一个，只留最近的 [`approvals::MARKS_KEPT`] 条。
     pub fn observe(&mut self, session: &str, seq: u64) -> bool {
         if self.marks.get(session).is_some_and(|mark| seq < *mark) {
             return false;
         }
         self.marks.insert(session.to_string(), seq + 1);
+        if session.starts_with(approvals::KEY_PREFIX) {
+            self.prune_requests();
+        }
         true
+    }
+
+    /// 请示的记录多了就删最早的（编号按时间排）；会话的水位不动。
+    fn prune_requests(&mut self) {
+        let mut keys: Vec<String> = self
+            .marks
+            .keys()
+            .filter(|key| key.starts_with(approvals::KEY_PREFIX))
+            .cloned()
+            .collect();
+        if keys.len() <= approvals::MARKS_KEPT {
+            return;
+        }
+        keys.sort();
+        for key in &keys[..keys.len() - approvals::MARKS_KEPT] {
+            self.marks.remove(key);
+        }
     }
 }
 
@@ -815,6 +890,230 @@ mod tests {
     }
 
     /// 第一次打开一个会话：历史里已经回答过的审批不提醒，之后实时来的照常提醒。
+    fn session_list(running: bool) -> String {
+        let info = SessionInfo {
+            id: "s1".into(),
+            title: Some("重试逻辑".into()),
+            cwd: Some("/mnt/laptop/d/demo-api".into()),
+            running,
+            updated: None,
+            archived: false,
+            active: None,
+            parent: None,
+        };
+        serde_json::to_string(&Frame {
+            session: None,
+            msg: ServerMsg::Sessions {
+                sessions: vec![info],
+                mem_available_mb: None,
+                bots: None,
+                features: None,
+            },
+        })
+        .unwrap()
+    }
+
+    const DISPATCH: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cc-exec run antigravity .cc/t.md"}}]}}"#;
+
+    /// 连上假的 hubd、订阅 s1，返回句柄（留着，丢了连接就断）和服务器那头。
+    async fn attached_client() -> (
+        HubClient,
+        tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (client, task) =
+            HubClient::new(url, Duration::from_millis(10), None, |_| {}, |_, _| {});
+        tokio::spawn(task);
+        client
+            .send(ClientMsg::Attach {
+                session: "s1".into(),
+                after: 0,
+            })
+            .unwrap();
+        let mut server = accept_hub(&listener).await;
+        next_client_msg(&mut server).await;
+        (client, server)
+    }
+
+    /// 历史里派过活：那个会话还在跑才去读（翻开派过活的旧会话不白读）；列表说它在跑了就读。
+    #[tokio::test]
+    async fn history_dispatch_reads_approvals_only_while_that_session_runs() {
+        let (_client, mut server) = attached_client().await;
+        for message in [
+            session_list(false),
+            frame(ServerMsg::Attached {
+                live: 10,
+                origin: None,
+            }),
+            event(0, 10, DISPATCH),
+        ] {
+            server.send(Message::Text(message.into())).await.unwrap();
+        }
+        let early = tokio::time::timeout(approvals::POLL * 2, next_client_msg(&mut server));
+        assert!(early.await.is_err(), "会话不在跑：不读");
+        server
+            .send(Message::Text(session_list(true).into()))
+            .await
+            .unwrap();
+        let asked = tokio::time::timeout(Duration::from_secs(5), next_client_msg(&mut server));
+        assert_eq!(
+            asked.await.unwrap(),
+            approvals::request(),
+            "列表说它在跑：读"
+        );
+    }
+
+    /// 旧 hubd 不认 `Agents`：回一次“unknown variant `agents`”之后这条连接上不再读。
+    #[tokio::test]
+    async fn old_hubd_without_agents_stops_the_reads() {
+        let (_client, mut server) = attached_client().await;
+        for message in [
+            frame(ServerMsg::Attached {
+                live: 0,
+                origin: None,
+            }),
+            event(0, 10, DISPATCH),
+        ] {
+            server.send(Message::Text(message.into())).await.unwrap();
+        }
+        let asked = tokio::time::timeout(Duration::from_secs(5), next_client_msg(&mut server));
+        assert_eq!(asked.await.unwrap(), approvals::request());
+        let old = Frame {
+            session: None,
+            msg: ServerMsg::Error {
+                message: "无法解析消息：unknown variant `agents`, expected one of `start`, `list`"
+                    .into(),
+            },
+        };
+        server
+            .send(Message::Text(serde_json::to_string(&old).unwrap().into()))
+            .await
+            .unwrap();
+        let again = tokio::time::timeout(approvals::POLL * 3, next_client_msg(&mut server));
+        assert!(again.await.is_err(), "不再读");
+    }
+
+    #[test]
+    fn notifier_keeps_only_the_latest_request_marks() {
+        let mut notifier = Notifier::default();
+        assert!(notifier.observe("!approval:a-20261217-010000-000000", 0));
+        assert!(
+            !notifier.observe("!approval:a-20261217-010000-000000", 0),
+            "同一条只弹一次"
+        );
+        assert!(notifier.observe("s1", 5));
+        for i in 0..250 {
+            assert!(notifier.observe(&format!("!approval:a-20261217-02{i:04}-000000"), 0));
+        }
+        let kept = notifier
+            .marks
+            .keys()
+            .filter(|k| k.starts_with("!approval:"))
+            .count();
+        assert_eq!(kept, approvals::MARKS_KEPT, "请示的记录只留最近的");
+        assert!(
+            !notifier
+                .marks
+                .contains_key("!approval:a-20261217-010000-000000"),
+            "最早的删掉"
+        );
+        assert!(notifier
+            .marks
+            .contains_key("!approval:a-20261217-020249-000000"));
+        assert_eq!(notifier.marks.get("s1"), Some(&6), "会话的水位不动");
+    }
+
+    /// 会话里派了活：过一会儿自己去读待批准；读回来等你点的按会话名弹，点开进那个会话（12-17「协同」轮 3）。
+    #[tokio::test]
+    async fn reads_approvals_after_a_dispatch_and_alerts_open_ones() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (alerts_tx, mut alerts) = mpsc::unbounded_channel();
+        let (client, task) = HubClient::new(
+            url,
+            Duration::from_millis(10),
+            None,
+            |_| {},
+            move |key: &str, alert: &Alert| {
+                let _ = alerts_tx.send((key.to_string(), alert.clone()));
+            },
+        );
+        tokio::spawn(task);
+        client
+            .send(ClientMsg::Attach {
+                session: "s1".into(),
+                after: 0,
+            })
+            .unwrap();
+        let mut server = accept_hub(&listener).await;
+        next_client_msg(&mut server).await;
+
+        let list = Frame {
+            session: None,
+            msg: ServerMsg::Sessions {
+                sessions: vec![SessionInfo {
+                    id: "s1".into(),
+                    title: Some("重试逻辑".into()),
+                    cwd: Some("/mnt/laptop/d/demo-api".into()),
+                    running: true,
+                    updated: None,
+                    archived: false,
+                    active: None,
+                    parent: None,
+                }],
+                mem_available_mb: None,
+                bots: None,
+                features: None,
+            },
+        };
+        let dispatch = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cc-exec run antigravity .cc/t.md"}}]}}"#;
+        for message in [
+            serde_json::to_string(&list).unwrap(),
+            frame(ServerMsg::Attached {
+                live: 0,
+                origin: None,
+            }),
+            event(0, 10, dispatch),
+        ] {
+            server.send(Message::Text(message.into())).await.unwrap();
+        }
+        let asked = tokio::time::timeout(Duration::from_secs(10), next_client_msg(&mut server));
+        assert_eq!(
+            asked.await.unwrap(),
+            approvals::request(),
+            "见到派活后去读待批准"
+        );
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let json = serde_json::json!({ "version": 1, "approvals": [{
+            "id": "a-1", "created": cchub_protocol::format_utc(now), "expires": cchub_protocol::format_utc(now + 600),
+            "status": "pending", "agent": "server/antigravity", "session": "s1", "where": "device", "what": "git push",
+        }] });
+        let reply = Frame {
+            session: None,
+            msg: ServerMsg::Agents {
+                op: "approvals".into(),
+                json: Some(json.to_string()),
+                error: None,
+            },
+        };
+        server
+            .send(Message::Text(serde_json::to_string(&reply).unwrap().into()))
+            .await
+            .unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(5), alerts.recv());
+        let (key, alert) = received.await.unwrap().unwrap();
+        assert_eq!(key, "!approval:a-1");
+        assert_eq!(alert.kind, AlertKind::Request);
+        assert_eq!(alert.title, "重试逻辑 · demo-api");
+        assert_eq!(alert.body, "等你批准：Antigravity 要在电脑上执行 git push");
+        assert_eq!(alert.open.as_deref(), Some("s1"));
+    }
+
     #[tokio::test]
     async fn alerts_only_for_open_or_live_approvals() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -954,6 +1253,7 @@ mod tests {
             updated: None,
             archived: false,
             active: None,
+            parent: None,
         };
         let list = Frame {
             session: None,
@@ -961,6 +1261,7 @@ mod tests {
                 sessions: vec![info("s1", true), info("ended", false)],
                 mem_available_mb: None,
                 bots: None,
+                features: None,
             },
         };
         let list = Message::Text(serde_json::to_string(&list).unwrap().into());
@@ -1035,6 +1336,7 @@ mod tests {
                 sessions: Vec::new(),
                 mem_available_mb: None,
                 bots: Some(vec![bot("@demo-bot"), bot("@demo-other")]),
+                features: None,
             },
         };
         let list = Message::Text(serde_json::to_string(&list).unwrap().into());
@@ -1259,6 +1561,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next_payload().await, "second");
+    }
+
+    /// 会话列表里 `hubd` 说支持的功能原样转给界面（旧版不带就是没有）。
+    #[test]
+    fn forwards_server_features_with_the_session_list() {
+        for features in [Some(vec!["fork".to_string()]), None] {
+            let frame = Frame {
+                session: None,
+                msg: ServerMsg::Sessions {
+                    sessions: Vec::new(),
+                    mem_available_mb: None,
+                    bots: None,
+                    features: features.clone(),
+                },
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let capture = |event| tx.send(event).unwrap();
+            State::default().on_frame(frame, &capture, &|_, _| {});
+            let Ok(UiEvent::Sessions { features: got, .. }) = rx.try_recv() else {
+                panic!("没有转给界面");
+            };
+            assert_eq!(got, features);
+        }
     }
 
     /// 旧版 `hubd` 不发 `Hello`，先到的是心跳：报版本不符，不报已连接。

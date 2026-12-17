@@ -1,5 +1,7 @@
 // 把 claude 的 stream-json 还原成界面模型。纯函数，不碰界面和网络，用录制数据测试。
 
+import { execOf } from "./collabSteps.ts";
+
 export type AskKind = "approval" | "question" | "plan";
 
 export interface Question {
@@ -1434,7 +1436,7 @@ export type RenderBlock = { kind: "item"; item: Item } | { kind: "tools"; id: st
 
 /**
  * 连续两个以上的工具调用合并成一块（“用了 N 个工具”）。中间夹着的空思考块不显示，不打断合并；
- * 审批、提问、方案卡片不是工具条目，永远单独显示。
+ * 审批、提问、方案卡片不是工具条目，永远单独显示；派活、讨论（`cc-exec run / ask`）那一步也单独一块（`collabSteps.ts`）。
  */
 export function groupTools(items: Item[]): RenderBlock[] {
   const blocks: RenderBlock[] = [];
@@ -1445,7 +1447,7 @@ export function groupTools(items: Item[]): RenderBlock[] {
     run = [];
   };
   for (const item of items) {
-    if (item.kind === "tool") run.push(item);
+    if (item.kind === "tool" && !execOf(item)) run.push(item);
     else if (item.kind === "thinking" && !item.text.trim()) continue;
     else {
       flush();

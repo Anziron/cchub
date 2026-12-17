@@ -4,7 +4,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -15,6 +15,8 @@ use std::time::Duration;
 pub enum Outcome {
     Exited {
         success: bool,
+        /// 退出码；被信号结束时没有。
+        code: Option<i32>,
         stdout: Vec<u8>,
         stderr: Vec<u8>,
     },
@@ -48,14 +50,38 @@ fn read_stderr(file: Option<File>) -> Vec<u8> {
 
 /// 子进程放进自己的进程组，超时连同它起的孙进程（如挂载脚本里的 ssh、sshfs）一起结束，
 /// 不会留在后台过一会儿才完成。已经 `setsid` 脱离的守护进程（挂载成功后的 sshfs）不受影响。
-pub fn run_detailed(mut command: Command, timeout: Duration) -> Outcome {
+pub fn run_detailed(command: Command, timeout: Duration) -> Outcome {
+    run_with_stdin(command, timeout, &[])
+}
+
+/// 标准输入的内容先写进匿名内存文件再交给子进程：不用管道，输入再大也不会因为子进程不读而写满卡住。
+fn stdin_file(input: &[u8]) -> Option<File> {
+    // SAFETY: 名字是以 NUL 结尾的常量；返回的 fd 由 File 接管。
+    let fd = unsafe { libc::memfd_create(c"hubd-stdin".as_ptr(), libc::MFD_CLOEXEC) };
+    // SAFETY: fd 刚创建、有效，且只交给这一个 File。
+    let mut file = (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })?;
+    file.write_all(input).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    Some(file)
+}
+
+/// 同 `run_detailed`，另把 `input` 作为子进程的标准输入（空则是 /dev/null）。
+pub fn run_with_stdin(mut command: Command, timeout: Duration, input: &[u8]) -> Outcome {
+    let stdin = if input.is_empty() {
+        Stdio::null()
+    } else {
+        match stdin_file(input) {
+            Some(file) => Stdio::from(file),
+            None => return Outcome::Failed,
+        }
+    };
     let stderr = stderr_file();
     let stderr_stdio = match stderr.as_ref().map(File::try_clone) {
         Some(Ok(file)) => Stdio::from(file),
         _ => Stdio::null(),
     };
     let Ok(child) = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(stderr_stdio)
         .process_group(0)
@@ -72,6 +98,7 @@ pub fn run_detailed(mut command: Command, timeout: Duration) -> Outcome {
     match rx.recv_timeout(timeout) {
         Ok(Ok(output)) => Outcome::Exited {
             success: output.status.success(),
+            code: output.status.code(),
             stdout: output.stdout,
             stderr: read_stderr(stderr),
         },
@@ -109,6 +136,21 @@ mod tests {
     }
 
     #[test]
+    fn feeds_stdin_from_memory() {
+        let input = "中文 \"x\"\n".repeat(100_000);
+        let command = Command::new("cat");
+        match run_with_stdin(command, Duration::from_secs(5), input.as_bytes()) {
+            Outcome::Exited {
+                success, stdout, ..
+            } => {
+                assert!(success);
+                assert_eq!(stdout, input.as_bytes());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn keeps_stderr() {
         let mut command = Command::new("sh");
         command.args(["-c", "echo out; echo 挂载失败 >&2; exit 1"]);
@@ -117,6 +159,7 @@ mod tests {
                 success,
                 stdout,
                 stderr,
+                ..
             } => {
                 assert!(!success);
                 assert_eq!(stdout, b"out\n");

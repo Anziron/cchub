@@ -12,6 +12,13 @@ use crate::envelope::EventClass;
 /// 所有输入带 `id` 并有回执。版本不一致时双方都不再收发会话消息，界面提示升级。
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// 会话列表 `Sessions.features` 里的功能名。只登记旧版 `hubd` 会**悄悄忽略**、界面要先确认支持才能用的功能；
+/// 新增消息类型不用登记（旧版会回“无法解析消息”，界面照常提示升级）。放在列表里而不是 `Hello`：界面每次打开
+/// （含窗口重建、连接还在）都会要列表，`Hello` 只在建连时有一次。
+/// `fork`：`Start` 的 `fork` / `parent`（侧边对话）。旧版丢掉这两个字段，只拼出 `--resume <主对话>`，
+/// 侧边对话就会写进主对话的记录。
+pub const FEATURE_FORK: &str = "fork";
+
 /// 客户端连接地址里表示协议版本的查询参数名。
 pub const VERSION_QUERY: &str = "v";
 
@@ -43,6 +50,10 @@ pub enum ClientMsg {
         /// 启动时用的模型，拼成 `--model`。进程已在运行时忽略（要用 `set_model`）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fork: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     /// 列出服务器上的会话。
     List,
@@ -63,6 +74,8 @@ pub enum ClientMsg {
     Stop { session: String },
     /// 关闭会话：从侧边栏移走，进程在运行就一起结束；`archived: false` 时恢复。再次 `Start` 也会恢复。
     Archive { session: String, archived: bool },
+    /// 重命名会话。之后 `hubd` 不再用第一条消息自动生成的标题覆盖它。
+    Rename { session: String, title: String },
     /// 浏览设备目录。省略 `device` 时列设备，省略 `path` 时从设备的起始位置开始。
     Browse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +91,14 @@ pub enum ClientMsg {
     Usage {
         #[serde(default)]
         tz_offset: i32,
+    },
+    /// 通用的登记表请求（设备 / 智能体配置）。`hubd` 只把 `op` 当最后一个参数、`body` 从标准输入交给
+    /// 登记表命令（`HUBD_AGENTS_CMD`，默认 `cc-agents hub`），不解析，原样回命令输出的 JSON（`ServerMsg::Agents`）。
+    /// `body` 是请求体 JSON 的原文字符串。
+    Agents {
+        op: String,
+        #[serde(default)]
+        body: String,
     },
     /// 列出所有登记的设备和在线状态。
     Devices,
@@ -126,6 +147,8 @@ pub struct SessionInfo {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub active: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// 服务器负载，回复 `HostLoad`。CPU 是距上一次统计的平均使用率，用千分比：整台机器所有核合计 1000。
@@ -235,6 +258,9 @@ pub enum ServerMsg {
         /// bot 对话（见 `bots.rs`）：服务器配了 bot 目录才有，没配和旧版 `hubd` 都不带。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bots: Option<Vec<BotInfo>>,
+        /// 这个 `hubd` 支持的、旧版会悄悄忽略的功能（见 `FEATURE_FORK`）；旧版不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        features: Option<Vec<String>>,
     },
     /// 回复 `Browse`。`entries` 是设备名或子目录的完整路径。
     Browse {
@@ -260,6 +286,12 @@ pub enum ServerMsg {
     /// 回复 `Usage`。`stats` 是统计命令输出的 JSON 原文，`hubd` 不解析。
     Usage {
         stats: Option<String>,
+        error: Option<String>,
+    },
+    /// 回复 `Agents`。`op` 原样带回，界面靠它对应请求；`json` 是命令输出的 JSON 原文，`hubd` 不解析。
+    Agents {
+        op: String,
+        json: Option<String>,
         error: Option<String>,
     },
     /// 回复 `Devices`。
@@ -350,6 +382,9 @@ pub enum UiEvent {
         /// 见 `ServerMsg::Sessions`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bots: Option<Vec<BotInfo>>,
+        /// 见 `ServerMsg::Sessions`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        features: Option<Vec<String>>,
     },
     Browse {
         device: Option<String>,
@@ -371,6 +406,12 @@ pub enum UiEvent {
     },
     Usage {
         stats: Option<String>,
+        error: Option<String>,
+    },
+    /// 登记表命令的回复，见 `ServerMsg::Agents`。
+    Agents {
+        op: String,
+        json: Option<String>,
         error: Option<String>,
     },
     Devices {
@@ -430,6 +471,21 @@ pub fn client_version(query: Option<&str>) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_start_defaults_to_an_independent_session() {
+        let old = serde_json::json!({"type": "start", "session": "s1"});
+        let start: ClientMsg = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(
+            start,
+            ClientMsg::Start {
+                fork: false,
+                parent: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(start).unwrap(), old);
+    }
 
     #[test]
     fn version_query_round_trips() {

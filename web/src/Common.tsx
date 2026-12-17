@@ -3,29 +3,19 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMenuFit } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
-import { activityText, commandStatus, firstAsk, formatDuration, isSending, needsYou, runningTasks, type Ask, type Thread } from "./model.ts";
+import { activityText, commandStatus, firstAsk, formatDuration, isSending, needsYou, runningTasks } from "./model.ts";
 import { pageVisible } from "./platform.ts";
 import { formatAgo } from "./sidebar.ts";
 import type { Session, Store } from "./store.ts";
 
-export function askHint(ask?: Ask): string {
-  if (ask?.kind === "plan") return "方案等你确认";
-  if (ask?.kind === "question") return "有个问题要问你";
-  return ask?.toolName === "Bash" ? "要运行一条命令" : "要你批准一个操作";
-}
-
-/** 侧栏“等你”的会话多出的那行提示：先说没回答的卡片，没有卡片时是 Claude 提醒的原话。 */
-export function waitHint(thread: Thread): string {
-  const ask = firstAsk(thread);
-  if (ask || thread.reminder === undefined) return askHint(ask);
-  return `提醒你：${thread.reminder}`;
-}
-
 export type RowState = "wait" | "busy" | "open" | "";
 
-/** 等你（卡片或提醒）> 正在运行（转圈）> 没结束但空闲（绿点）> 已结束（空心圈）。 */
-export function rowState(session: Session): RowState {
-  if (needsYou(session.thread)) return "wait";
+/**
+ * 等你（Claude 的卡片、提醒，或别家等你批准的请示）> 正在运行（转圈）> 没结束但空闲（绿点）> 已结束（空心圈）。
+ * `waits` 由调用的地方用 `store.waits` 算好传进来（请示在 `store.agents` 里）；缺省只看 Claude 的卡片和提醒。
+ */
+export function rowState(session: Session, waits: boolean = needsYou(session.thread)): RowState {
+  if (waits) return "wait";
   if (!session.running) return "";
   return session.thread.phase !== "idle" || isSending(session.thread) ? "busy" : "open";
 }
@@ -107,7 +97,7 @@ export function resetText(window?: QuotaWindow, empty = "下一轮回复后更�
  * 按钮加弹出菜单：点外面或 Esc 关闭，放上方还是下方由 useMenuFit 按剩余空间决定。
  * `children` 拿到 close，选中菜单项后自己关。
  */
-export function Dropdown({ button, label, className, menuClass, align = "right", fixed = false, children }: {
+export function Dropdown({ button, label, className, menuClass, align = "right", fixed = false, up = false, children }: {
   button: ReactNode;
   label: string;
   className?: string;
@@ -115,12 +105,14 @@ export function Dropdown({ button, label, className, menuClass, align = "right",
   align?: "left" | "right";
   /** 菜单按窗口定位，不被滚动列表裁剪（侧栏会话行用）；列表一滚动就关上，免得菜单和按钮错开。 */
   fixed?: boolean;
+  /** 按窗口定位时也优先往上弹（输入框里的按钮）。 */
+  up?: boolean;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const fit = useMenuFit(ref, open, [], fixed, align, menuRef);
+  const fit = useMenuFit(ref, open, [], fixed, align, menuRef, up);
   useEffect(() => {
     if (!open) return;
     // 捕获阶段的 pointerdown：点到哪里都收起，不怕别处拦截冒泡，也赶在标题栏、图标栏的窗口拖动之前。
@@ -200,6 +192,7 @@ export function SessionMenu({ store, session, close }: { store: Store; session: 
   const command = resumeCommand(session);
   return (
     <>
+      <MenuItem icon="edit" label="重命名" onClick={() => { close(); store.askRename(session); }} />
       <MenuItem icon="info" label="会话信息" onClick={() => { close(); store.select(session.id); store.openPane("info"); }} />
       <MenuItem icon="copy" label="复制终端恢复命令" hint={command ? undefined : "还没有会话 ID"} disabled={!command} onClick={() => { close(); if (command) void navigator.clipboard?.writeText(command); }} />
       <div className="menu-sep" />
