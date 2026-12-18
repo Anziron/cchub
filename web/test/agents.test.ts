@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   agentFlags, agentName, agentPath, agentText, clockText, costText, dayGroups, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
-  usageRatio,
-  parseAgentList, parseChanges, parseDailyCap, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
+  parseAgentList, parseChanges, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
   statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, agentBrand, type AgentInfo,
   parseApprovals, parseDecide, decideBody,
 } from "../src/agents.ts";
@@ -13,23 +12,28 @@ import {
 const agent = (extra: object = {}) => ({
   key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "", effort: "", efforts: ["low", "high"],
   models: [{ id: "gpt-6.1-sol", notes: "复杂任务的默认选择" }], notes: "手写的说明", scratch: "", online: true, login: "已登录",
+  tier: "write", company: true, works: true,
   stats: { total: 3, done: 2, failed: 1, review_pass: 1, review_fail: 0 }, ...extra,
 });
-const list = (extra: object = {}) => JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" }, used_today: 2, agents: [agent()], ...extra });
+const list = (extra: object = {}) => JSON.stringify({ version: 1, settings: { auto: false, tz: "Asia/Shanghai", gate_model: "haiku" }, agents: [agent()], ...extra });
 const info = (extra: Partial<AgentInfo> = {}) => parseAgentList(list({ agents: [agent(extra)] })).value!.agents[0]!;
 
 test("登记表：字段都读出来，缺的可选字段补默认值", () => {
   const { value, error } = parseAgentList(list());
   assert.equal(error, null);
-  assert.equal(value!.settings.daily_cap, 20);
-  assert.equal(value!.used_today, 2);
   assert.equal(value!.settings.broken, undefined);
   const a = value!.agents[0]!;
   assert.deepEqual([a.key, a.online, a.login, a.stats.review_pass], ["laptop/codex", true, "已登录", 1]);
-  const bare = parseAgentList(JSON.stringify({ version: 1, settings: { auto: true, daily_cap: 0 }, agents: [{ key: "d/x", device: "d", exec: "x", enabled: false }] }));
+  const bare = parseAgentList(JSON.stringify({ version: 1, settings: { auto: true }, agents: [{ key: "d/x", device: "d", exec: "x", enabled: false, tier: "read", company: false, works: false }] }));
   assert.equal(bare.error, null);
   assert.deepEqual([bare.value!.agents[0]!.online, bare.value!.agents[0]!.model, bare.value!.agents[0]!.login, bare.value!.agents[0]!.stats.total], [null, "", "没检测过", 0]);
-  assert.equal(parseAgentList(list({ settings: { auto: false, daily_cap: 5, broken: "文件坏了" } })).value!.settings.broken, "文件坏了");
+  assert.equal(parseAgentList(list({ settings: { auto: false, broken: "文件坏了" } })).value!.settings.broken, "文件坏了");
+});
+
+test("每天上限 12-17 起删了：服务器还给 daily_cap、used_today 时照样读得出，界面不用它们", () => {
+  const { value, error } = parseAgentList(list({ settings: { auto: true, daily_cap: 20 }, used_today: 3 }));
+  assert.equal(error, null);
+  assert.deepEqual(["daily_cap" in value!.settings, "used_today" in value!], [false, false]);
 });
 
 test("解析不抛异常：版本不对、不是 JSON、字段类型不对都返回错误文字", () => {
@@ -37,7 +41,7 @@ test("解析不抛异常：版本不对、不是 JSON、字段类型不对都返
   assert.equal(parseLog(JSON.stringify({ records: [] })).error, VERSION_MISMATCH);
   assert.match(parseAgentList("不是 JSON").error!, /不是 JSON/);
   assert.match(parseAgentList("[]").error!, /格式不对/);
-  assert.match(parseAgentList(list({ settings: { auto: "yes", daily_cap: 1 } })).error!, /auto 不是布尔值/);
+  assert.match(parseAgentList(list({ settings: { auto: "yes" } })).error!, /auto 不是布尔值/);
   assert.match(parseAgentList(list({ agents: [agent({ enabled: 1 })] })).error!, /laptop\/codex的 enabled 不是布尔值/);
   assert.match(parseAgentList(list({ agents: [agent({ online: "yes" })] })).error!, /online/);
   assert.match(parseAgentList(list({ agents: [agent({ models: [{ notes: "x" }] })] })).error!, /id 不是字符串/);
@@ -230,10 +234,6 @@ test("智能体的显示名照官方大小写，codex 叫 ChatGPT；没收录的
   assert.equal(agentText("grok"), "Grok");
 });
 
-test("今天自动派的进度条：超过上限算满；上限是 0 时用过就是满的", () => {
-  assert.deepEqual([usageRatio(3, 20), usageRatio(25, 20), usageRatio(0, 0), usageRatio(1, 0)], [0.15, 1, 0, 1]);
-});
-
 test("在线状态和执行器行上的标记", () => {
   assert.deepEqual([true, false, null].map((o) => onlineView(o).text), ["在线", "离线", "不知道"]);
   assert.deepEqual(agentFlags({ enabled: true, login: "已登录", pause: null }), []);
@@ -276,18 +276,14 @@ test("模型和强度的下拉：设备上的默认排最前，当前值不在�
   assert.equal(modelOptions(info())[0]!.label, "设备上的默认");
 });
 
-test("每天上限：0 到 1000 的整数；说明最多 2000 字（按字算）", () => {
-  assert.equal(parseDailyCap(" 20 ").value, 20);
-  assert.equal(parseDailyCap("0").value, 0);
-  assert.equal(parseDailyCap("1000").value, 1000);
-  for (const bad of ["", "-1", "1.5", "abc", "1001", "１２"]) assert.ok(parseDailyCap(bad).error, `应该拒绝：${bad}`);
+test("说明最多 2000 字（按字算）", () => {
   assert.equal(notesProblem("字".repeat(2000)), null);
   assert.match(notesProblem("字".repeat(2001))!, /最多 2000 字，现在 2001 字/);
   assert.equal(notesProblem("😀".repeat(2000)), null, "表情按一个字算");
 });
 
 test("请求体", () => {
-  assert.deepEqual(JSON.parse(setBody(settingPath("daily_cap"), 30)), { path: "settings.daily_cap", value: 30 });
+  assert.deepEqual(JSON.parse(setBody(settingPath("auto"), true)), { path: "settings.auto", value: true });
   assert.deepEqual(JSON.parse(setBody(agentPath("laptop/codex", "notes"), "说明")), { path: "agents.laptop/codex.notes", value: "说明" });
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "auto" })), { session: "s1", value: { mode: "auto" } }, "开着自动也明确存（12-15 晚起，没设过的才跟默认）");
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "none" })), { session: "s1", value: { mode: "none" } });
@@ -308,16 +304,15 @@ test("别名认成种类：gemini、反重力、agy 是 Antigravity，chatgpt �
   assert.equal(agentName("cursor"), "cursor");
 });
 
-test("登记表的权限档、公司项目、接不接派活：照写的读；旧 cc-agents 没有时按它的默认（可改；codex 放行公司项目；设备上只有 codex 接派活、服务器上的都接）", () => {
+test("登记表的权限档、公司项目、接不接派活：照服务器写的读，缺了报错（12-18 起界面不再照抄 cc-agents 的规矩去补）", () => {
   const a = info({ tier: "read", company: false, works: true });
   assert.deepEqual([a.tier, a.company, a.works], ["read", false, true]);
-  const old = info();
-  assert.deepEqual([old.tier, old.company, old.works], ["write", true, true]);
-  const one = (extra: object) => parseAgentList(list({ agents: [agent(extra)] })).value!.agents[0]!;
-  const grok = one({ key: "laptop/grok", exec: "grok" });
-  assert.deepEqual([grok.company, grok.works], [false, false]);
-  const agy = one({ key: "server/antigravity", device: "server", exec: "antigravity" });
-  assert.deepEqual([agy.company, agy.works], [false, true]);
+  const without = (field: string) => {
+    const raw: Record<string, unknown> = agent();
+    delete raw[field];
+    return parseAgentList(list({ agents: [raw] })).error;
+  };
+  assert.deepEqual(["tier", "company", "works"].map((f) => without(f) !== null), [true, true, true]);
   assert.match(parseAgentList(list({ agents: [agent({ tier: 3 })] })).error!, /tier 不是字符串/);
   assert.match(parseAgentList(list({ agents: [agent({ company: "yes" })] })).error!, /company 不是布尔值/);
 });
@@ -351,14 +346,14 @@ test("点了卡片的回复（hub decide，不带 version）：改成了没有�
 
 test("登记表带的叫法和派活规矩（12-17 起服务器给，界面不再自己抄）：照写的读；旧服务器没有时是空的", () => {
   const listed = parseAgentList(JSON.stringify({
-    version: 1, settings: { auto: false, daily_cap: 20 }, agents: [],
+    version: 1, settings: { auto: false }, agents: [],
     names: { codex: { shown: "ChatGPT", aliases: ["codex", "chatgpt"] } },
     rules: [{ key: "edit", title: "改代码", text: "派给服务器上的直接派" }, { key: "never", title: "碰钱、账号、对外发消息", text: "一律不派", tone: "bad" }],
   }));
   assert.equal(listed.error, null);
   assert.deepEqual(listed.value!.rules.map((r) => [r.key, r.tone]), [["edit", ""], ["never", "bad"]]);
   assert.deepEqual(listed.value!.names, { codex: { shown: "ChatGPT", aliases: ["codex", "chatgpt"] } });
-  const old = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20 }, agents: [] }));
+  const old = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false }, agents: [] }));
   assert.deepEqual([old.value!.names, old.value!.rules], [{}, []]);
-  assert.notEqual(parseAgentList(JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20 }, agents: [], rules: [{ key: "x" }] })).error, null);
+  assert.notEqual(parseAgentList(JSON.stringify({ version: 1, settings: { auto: false }, agents: [], rules: [{ key: "x" }] })).error, null);
 });

@@ -15,8 +15,7 @@ export type Parsed<T> = { value: T; error: null } | { value: null; error: string
 export const VERSION_MISMATCH = "服务器上的 cc-agents 和桌面端版本不匹配";
 /** 旧 hubd 不认识 `agents` 请求时界面显示的话。 */
 export const OLD_HUBD = "服务器版本较旧，升级 hubd 后可用";
-/** 每天上限的范围、说明的最大字数（和 cc-agents 的校验一致，界面先拦一次）。 */
-export const DAILY_CAP_MAX = 1000;
+/** 说明的最大字数（和 cc-agents 的校验一致，界面先拦一次）。 */
 export const NOTES_MAX = 2000;
 
 export interface AgentModel {
@@ -146,7 +145,6 @@ export interface DeviceInfo {
 
 export interface AgentSettings {
   auto: boolean;
-  daily_cap: number;
   tz: string;
   gate_model: string;
   /** 登记表读不出时的原因。 */
@@ -155,7 +153,6 @@ export interface AgentSettings {
 
 export interface AgentList {
   settings: AgentSettings;
-  used_today: number;
   agents: AgentInfo[];
   /** 旧 cc-agents 没有，是空列表。 */
   devices: DeviceInfo[];
@@ -469,8 +466,6 @@ function agent(x: unknown): AgentInfo {
   const count = (name: string) => optional<number>(stats, name, `${what}的成绩`, isNum, "数字") ?? 0;
   const device = str(o, "device", what);
   const exec = str(o, "exec", what);
-  // 旧 cc-agents（12-16 之前）没有这三项：照它当时的规矩补（cc-agents 的 tier_of、company_of、takes_work）。
-  const tier = optional<string>(o, "tier", what, isStr, "字符串") ?? "write";
   return {
     key,
     device,
@@ -491,9 +486,10 @@ function agent(x: unknown): AgentInfo {
     pause: pause(o.pause, `${what}的暂停`),
     observed: observed(o.observed, `${what}的探测`),
     talk: optional<boolean>(o, "talk", what, isBool, "布尔值") ?? false,
-    tier,
-    company: optional<boolean>(o, "company", what, isBool, "布尔值") ?? exec === "codex",
-    works: optional<boolean>(o, "works", what, isBool, "布尔值") ?? (tier !== "research" && (device === "server" || exec === "codex")),
+    // 权限档、公司项目、接不接派活照服务器给的读（12-16 起都给）；以前缺了照抄 cc-agents 的规矩补，12-18 删（规矩只写一处）
+    tier: str(o, "tier", what),
+    company: bool(o, "company", what),
+    works: bool(o, "works", what),
   };
 }
 
@@ -521,13 +517,12 @@ export function parseAgentList(text: string): Parsed<AgentList> {
     const s = object(o.settings, "登记表的 settings");
     return {
       settings: {
+        // daily_cap、used_today 12-17 起不用了（每天上限删了）：服务器还给着、这里不读，等桌面端都换成新版服务器再停给
         auto: bool(s, "auto", "settings"),
-        daily_cap: num(s, "daily_cap", "settings"),
         tz: optional<string>(s, "tz", "settings", isStr, "字符串") ?? "",
         gate_model: optional<string>(s, "gate_model", "settings", isStr, "字符串") ?? "",
         broken: optional<string>(s, "broken", "settings", isStr, "字符串"),
       },
-      used_today: optional<number>(o, "used_today", "登记表", isNum, "数字") ?? 0,
       agents: list(o, "agents", "登记表").map(agent),
       devices: o.devices === undefined || o.devices === null ? [] : list(o, "devices", "登记表").map(device),
       names: o.names === undefined || o.names === null ? {} : agentNames(o.names),
@@ -762,7 +757,7 @@ export function isAgentsUnsupported(message: string): boolean {
 // ---- 请求体 ----
 
 /** `set` 能改的路径。 */
-export const settingPath = (name: "auto" | "daily_cap") => `settings.${name}`;
+export const settingPath = (name: "auto") => `settings.${name}`;
 export const agentPath = (key: string, name: "enabled" | "notes" | "model" | "effort" | "tier" | "company") => `agents.${key}.${name}`;
 
 export const setBody = (path: string, value: unknown) => JSON.stringify({ path, value });
@@ -783,15 +778,6 @@ export function sessionSetBody(session: string, collab: Collab): string {
 }
 
 // ---- 校验 ----
-
-/** 每天上限的输入：0～1000 的整数。 */
-export function parseDailyCap(text: string): Parsed<number> {
-  const t = text.trim();
-  if (!/^\d+$/.test(t)) return { value: null, error: `每天上限要填 0 到 ${DAILY_CAP_MAX} 的整数` };
-  const n = Number(t);
-  if (n > DAILY_CAP_MAX) return { value: null, error: `每天上限最大 ${DAILY_CAP_MAX}` };
-  return { value: n, error: null };
-}
 
 /** 说明的字数（按字，不是字节）。 */
 export const notesLength = (text: string): number => [...text].length;
@@ -981,12 +967,6 @@ export function dayGroups<T extends { at: string }>(records: T[], now: number = 
 export function expiryText(item: Pick<QueueItem, "expires" | "expired">, now: number = Date.now()): string {
   if (item.expired) return "已作废";
   return item.expires ? `${whenText(item.expires, now)} 作废` : "";
-}
-
-/** 今天自动派的进度（0～1）：超过上限算满；上限是 0 时用过就是满的。 */
-export function usageRatio(used: number, cap: number): number {
-  if (cap <= 0) return used > 0 ? 1 : 0;
-  return Math.min(1, used / cap);
 }
 
 /** 在线状态的文字和样式（`.dot` 的类名）。 */
