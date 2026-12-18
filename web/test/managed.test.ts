@@ -21,7 +21,9 @@ function agent(extra: object = {}, observed: object | null = {}): AgentInfo {
     observed: observed === null ? null : { installed: true, version: "0.177.4", login: "account", plan: "Plus", install: "npm", probed_at: ago(5), quota: null, ...observed },
     ...extra,
   };
-  const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: true, daily_cap: 20 }, agents: [raw] }));
+  // 权限档、公司项目、接不接派活照服务器（cc-agents 的 tier_of、company_of、takes_work）给的样子写，写明了的照写的
+  const access = { tier: "write", company: raw.exec === "codex", works: raw.device === "server" || raw.exec === "codex" };
+  const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: true }, agents: [{ ...access, ...raw }] }));
   assert.equal(parsed.error, null);
   return parsed.value!.agents[0]!;
 }

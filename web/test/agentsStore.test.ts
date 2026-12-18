@@ -8,9 +8,10 @@ beforeEach(() => storage.clear());
 
 const agent = (extra: object = {}) => ({
   key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "", effort: "", efforts: ["low", "high"], models: [], notes: "", scratch: "", online: true, login: "已登录",
+  tier: "write", company: true, works: true,
   stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }, ...extra,
 });
-const list = (settings: object = {}, agents: object[] = [agent()]) => JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku", ...settings }, used_today: 0, agents });
+const list = (settings: object = {}, agents: object[] = [agent()]) => JSON.stringify({ version: 1, settings: { auto: false, tz: "Asia/Shanghai", gate_model: "haiku", ...settings }, agents });
 const reply = (op: string, json: string | null, error: string | null = null) => ({ type: "agents", op, json, error });
 
 async function setup() {
@@ -45,7 +46,7 @@ test("读不出来：保留上一次的结果并带错误；版本不对提示�
   agents.refresh();
   hub.emit(reply("list", null, "超时"));
   assert.equal(agents.list.error, "超时");
-  assert.equal(agents.list.data!.settings.daily_cap, 20, "上一次的结果还在");
+  assert.equal(agents.list.data!.settings.tz, "Asia/Shanghai", "上一次的结果还在");
   assert.ok(agents.log.loading && agents.log.error === null, "再读时错误清掉");
 });
 
@@ -53,18 +54,18 @@ test("改配置：保存中、成功用回复整份替换 list；失败按路径
   const { hub, agents } = await setup();
   agents.refresh();
   hub.emit(reply("list", list()));
-  agents.set("settings.daily_cap", 30);
-  assert.deepEqual(agents.saveState("settings.daily_cap"), { saving: true, error: null });
-  assert.equal(requests(hub).at(-1), `set ${JSON.stringify({ path: "settings.daily_cap", value: 30 })}`);
-  hub.emit(reply("set", list({ daily_cap: 30 })));
-  assert.equal(agents.list.data!.settings.daily_cap, 30);
-  assert.deepEqual(agents.saveState("settings.daily_cap"), { saving: false, error: null });
-  agents.set("settings.daily_cap", -1);
-  hub.emit(reply("set", null, "cc-agents: settings.daily_cap 不能设成 -1"));
-  assert.equal(agents.saveState("settings.daily_cap").error, "cc-agents: settings.daily_cap 不能设成 -1");
-  assert.equal(agents.list.data!.settings.daily_cap, 30, "失败不动 list");
-  agents.dismissSave("settings.daily_cap");
-  assert.equal(agents.saveState("settings.daily_cap").error, null);
+  agents.set("settings.auto", true);
+  assert.deepEqual(agents.saveState("settings.auto"), { saving: true, error: null });
+  assert.equal(requests(hub).at(-1), `set ${JSON.stringify({ path: "settings.auto", value: true })}`);
+  hub.emit(reply("set", list({ auto: true })));
+  assert.equal(agents.list.data!.settings.auto, true);
+  assert.deepEqual(agents.saveState("settings.auto"), { saving: false, error: null });
+  agents.set("settings.auto", "yes");
+  hub.emit(reply("set", null, "cc-agents: settings.auto 要是 true 或 false"));
+  assert.equal(agents.saveState("settings.auto").error, "cc-agents: settings.auto 要是 true 或 false");
+  assert.equal(agents.list.data!.settings.auto, true, "失败不动 list");
+  agents.dismissSave("settings.auto");
+  assert.equal(agents.saveState("settings.auto").error, null);
 });
 
 test("几个 set 一个个发：回复靠顺序对上路径", async () => {

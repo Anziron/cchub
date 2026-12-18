@@ -33,6 +33,7 @@ const stats = (total: number, done: number, failed: number, pass = 0, fail = 0) 
 const agents: Obj[] = [
   {
     key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "", efforts, locked: [], version: "0.177.4", billing: "subscription", pause: null, talk: true,
+    tier: "write", company: true, works: true,
     models: [
       official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择" }),
       official("gpt-6-astra", "Most capable model for hard problems."),
@@ -44,6 +45,7 @@ const agents: Obj[] = [
   },
   {
     key: "desktop/codex", device: "desktop", exec: "codex", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts, locked: ["enabled", "model", "version"], version: "0.169.1", billing: "metered", pause: null, talk: true,
+    tier: "write", company: true, works: true,
     models: [
       official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择", relay: true }),
       official("gpt-6.1-mini", "Smaller, faster and cheaper.", { notes: "快、便宜，适合找文件、批量小改", relay: true }),
@@ -55,6 +57,7 @@ const agents: Obj[] = [
   },
   {
     key: "desktop/grok", device: "desktop", exec: "grok", enabled: false, model: "grok-4.7", effort: "", efforts: [], locked: [], version: "", billing: "subscription", pause: null, talk: true,
+    tier: "write", company: false, works: false,
     models: [{ id: "grok-4.7", name: "", desc: "", efforts: [], notes: "" }],
     notes: "", scratch: "", online: false, login: "已登录",
     observed: seen({ version: "2.0.21", plan: "Premium", probed_at: iso(300), quota: quota([["每周", 9, 10080, 2 * 1440]], 300, "Premium") }),
@@ -62,6 +65,7 @@ const agents: Obj[] = [
   },
   {
     key: "laptop/grok", device: "laptop", exec: "grok", enabled: true, model: "grok-4.7", effort: "", efforts: [], locked: [], version: "", billing: "subscription", pause: null, talk: true,
+    tier: "write", company: false, works: false,
     models: [{ id: "grok-4.7", name: "", desc: "", efforts: [], notes: "" }],
     notes: "", scratch: "", online: true, login: "已登录",
     observed: seen({ version: "2.0.21", plan: "Free", quota: quota([["grok 额度", 11, null, 25 * 1440]], 6, "Free") }),
@@ -69,6 +73,7 @@ const agents: Obj[] = [
   },
   {
     key: "server/antigravity", device: "server", exec: "antigravity", enabled: true, model: "", effort: "", efforts: ["low", "medium", "high", "xhigh", "max"], locked: [], version: "", billing: "subscription", pause: null, talk: true,
+    tier: "write", company: false, works: true,
     models: ["neon-high", "neon-xhigh", "neon-medium", "neon-low", "carbon-high", "carbon-medium", "hydrogen-high", "hydrogen-low", "orchestrator", "sonnet-5.5"].map((m) => ({ id: `gemini-4-${m}`, name: "", desc: "", efforts: [], notes: "" })),
     notes: "", scratch: "", online: true, login: "已登录",
     observed: seen({ version: "1.5.30", probed_at: iso(6), quota: quota([["Gemini 每周", 1, 10080, 6 * 1440], ["Gemini 5 小时", 1, 300, 200], ["Claude / GPT 每周", 0, 10080, null], ["Claude / GPT 5 小时", 0, 300, null]]) }),
@@ -167,7 +172,7 @@ const changes: Obj[] = [
 
 const params = () => new URLSearchParams(location.search);
 // `?autoassign=off`：新对话默认关「协同」（没设过的对话、新会话页显示“已关”）。
-const settings: Obj = { auto: params().get("autoassign") !== "off", daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" };
+const settings: Obj = { auto: params().get("autoassign") !== "off", tz: "Asia/Shanghai", gate_model: "haiku" };
 const choices = new Map<string, Obj | null>();
 
 /** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%、codex 和 grok 都停用）。 */
@@ -187,23 +192,16 @@ const PAUSED = { kind: "failures", reason: "连续 3 次派活失败，暂停 1 
 /** `?scene=agents-paused` 里点了“马上恢复”。 */
 let resumed = false;
 
-/** 权限档、公司项目、接不接派活（12-16，同 cc-agents 的 tier_of、company_of、takes_work）。 */
-const withAccess = (a: Obj): Obj => {
-  const tier = typeof a.tier === "string" ? a.tier : "write";
-  return { ...a, tier, company: typeof a.company === "boolean" ? a.company : a.exec === "codex", works: tier !== "research" && (a.device === "server" || a.exec === "codex") };
-};
-
 const DEMO_NAMES = {"antigravity": {"shown": "Antigravity", "aliases": ["antigravity", "gemini", "反重力", "agy"]}, "codex": {"shown": "ChatGPT", "aliases": ["codex", "chatgpt"]}, "grok": {"shown": "Grok", "aliases": ["grok"]}};
-const DEMO_RULES = [{"key": "read", "title": "只读调查", "text": "自动派。任一额度窗口用到 80% 出审批卡片，恢复后接着派；读不到额度的算进每天上限"}, {"key": "talk", "title": "讨论", "text": "自动问，算只读，一次最多 3 家；对方只看得到发过去的文字，服务器上的能上网、能只读看当前项目"}, {"key": "edit", "title": "改代码", "text": "派给服务器上的直接派，干活时每条命令把关；派给设备上的每次出审批卡片，你批准了才派"}, {"key": "send", "title": "往外发、用凭据连别的系统", "text": "别家干活时要做这两类事，一律出卡片问你"}, {"key": "metered", "title": "按量计费、暂停中", "text": "按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派"}, {"key": "never", "title": "碰钱、账号、对外发消息", "text": "一律不派", "tone": "bad"}, {"key": "named", "title": "你点名或「协同」手动选的", "text": "照常派，只放行点到的那几家，“别用 X”不算点名；「协同」关着的对话，没点名的都不派"}];
+const DEMO_RULES = [{"key": "read", "title": "只读调查", "text": "自动派。任一额度窗口用到 80% 出审批卡片，恢复后接着派（12-17 起没有每天上限）"}, {"key": "talk", "title": "讨论", "text": "自动问，算只读，一次最多 3 家；对方只看得到发过去的文字，服务器上的能上网、能只读看当前项目"}, {"key": "edit", "title": "改代码", "text": "派给服务器上的：判官看你的原话和任务单，同意就派、不同意不派、拿不准问你，干活时每条命令把关；派给设备上的每次出审批卡片（设备上还没有逐条把关）。派活前后都存快照，改坏了能一条命令退回"}, {"key": "project", "title": "按项目", "text": "每个项目设别家能改 / 只能看 / 不碰；没设过的项目，改代码前先问你一次并记住；你点名的照派，提醒一句"}, {"key": "company", "title": "公司项目", "text": "只给你在设备页放行了「公司项目」的那家；你点名的照派"}, {"key": "send", "title": "往外发、用凭据连别的系统", "text": "别家干活时要做这两类事，一律出卡片问你"}, {"key": "metered", "title": "按量计费、暂停中", "text": "按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派"}, {"key": "never", "title": "碰钱、账号、对外发消息", "text": "任务单碰到就不自动派（你点名的照常）", "tone": "bad"}, {"key": "named", "title": "你点名或「协同」手动选的", "text": "照常派，只放行点到的那几家，“别用 X”不算点名；「协同」关着的对话，没点名的都不派"}];
 
 const listJson = (scene: string | null) =>
   JSON.stringify({
     version: 1,
     settings: scene === "agents-broken" ? { ...settings, broken: "registry.json 第 12 行不是合法的 JSON" } : settings,
-    used_today: 3,
-    agents: sceneAgents(scene).map(withAccess),
+    agents: sceneAgents(scene),
     devices: scene === "agents-empty" ? [] : devices,
-    // 演示用：照服务器 lib/cc_names.py、lib/cc_policy.py 12-17 的输出抄的；正式数据由服务器给
+    // 演示用：照服务器 lib/cc_names.py、lib/cc_policy.py 的输出抄的（叫法 12-17、规矩 12-18）；正式数据由服务器给
     names: DEMO_NAMES,
     rules: DEMO_RULES,
   });
@@ -220,11 +218,6 @@ function apply(path: string, value: unknown): string | null {
   if (path === "settings.auto") {
     if (typeof value !== "boolean") return "cc-agents: settings.auto 要是 true 或 false";
     settings.auto = value;
-    return null;
-  }
-  if (path === "settings.daily_cap") {
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 1000) return `cc-agents: settings.daily_cap 不能设成 ${String(value)}`;
-    settings.daily_cap = value;
     return null;
   }
   const m = /^agents\.(.+)\.(enabled|notes|model|effort|tier|company)$/.exec(path);

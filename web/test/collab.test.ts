@@ -37,7 +37,7 @@ const AUTO: Collab = { mode: "auto" };
 const only = (agentRef: string, model = "", effort = ""): Collab => ({ mode: "only", agent: agentRef, model, effort });
 
 const models = (...ids: [string, string][]) => ids.map(([id, name]) => ({ id, name, desc: `${name} 的说明`, notes: "", efforts: [], relay: null }));
-const list = (auto: boolean, agents: AgentInfo[]): Pick<AgentList, "settings" | "agents"> => ({ settings: { auto, daily_cap: 20, tz: "Asia/Shanghai", gate_model: "haiku" }, agents });
+const list = (auto: boolean, agents: AgentInfo[]): Pick<AgentList, "settings" | "agents"> => ({ settings: { auto, tz: "Asia/Shanghai", gate_model: "haiku" }, agents });
 const codexes = [
   agent("laptop/codex", { model: "gpt-6.3-astra", models: models(["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-sol", "GPT-6.2-Sol"]) }),
   agent("desktop/codex", { model: "gpt-6.2-sol", models: models(["gpt-6.2-sol", "GPT-6.2-Sol"], ["gpt-6-luna", "GPT-6-Luna"]) }),

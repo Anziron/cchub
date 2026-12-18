@@ -19,7 +19,9 @@ function agents(...raws: object[]): AgentInfo[] {
     online: true, login: "已登录", billing: "subscription", locked: [], talk: true, models: [{ id: "gpt-6.1-sol", notes: "" }],
     observed: { installed: true, version: "0.177.4", login: "account", plan: "Plus", install: "npm", probed_at: ago(5), quota: null },
   };
-  const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false, daily_cap: 20 }, agents: raws.map((r) => ({ ...base, ...r })) }));
+  // 权限档、公司项目、接不接派活照服务器（cc-agents 的 tier_of、company_of、takes_work）给的样子写，写明了的照写的
+  const access = (a: { device: string; exec: string }) => ({ tier: "write", company: a.exec === "codex", works: a.device === "server" || a.exec === "codex" });
+  const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false }, agents: raws.map((r) => ({ ...access({ ...base, ...r }), ...base, ...r })) }));
   assert.equal(parsed.error, null);
   return parsed.value!.agents;
 }

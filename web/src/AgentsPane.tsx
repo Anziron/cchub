@@ -1,10 +1,10 @@
 // 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管；12-15 右边减负）：左栏是总览、派活记录、托管记录和
 // 按设备分组的智能体。主区域默认是总览：一句结论、只列要你处理的事（用户 12-15 定只算三种）、正在做的、“新对话默认开「协同」”
-// 一张卡片（12-15 晚由“自动指派”改名，用户定；下面一行进第二层“派活规矩”：规矩和每天上限）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
+// 一张卡片（12-15 晚由“自动指派”改名，用户定；下面一行进第二层“派活规矩”；每天上限 12-17 起删了）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, agentName, agentText, DAILY_CAP_MAX, deviceName, groupByDevice, OLD_HUBD, onlineView, parseDailyCap, settingPath, usageRatio,
+  agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath,
   type AgentInfo, type QueueItem,
 } from "./agents.ts";
 import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
@@ -76,7 +76,7 @@ export function AgentsSide({ store }: { store: Store }) {
         <button type="button" className={`row ag-nav${sel === "auto" ? " current" : ""}`} onClick={() => a.select("auto")}>
           <Icon name="grid" size={15} />
           <span className="name">总览</span>
-          {data ? <span className={`ag-pill${data.settings.auto ? " on" : ""}`} title={`新对话默认${data.settings.auto ? "开" : "关"}「协同」（每个对话能单独改），今天自动派了 ${data.used_today} / ${data.settings.daily_cap} 次`}>协同{data.settings.auto ? "开" : "关"}</span> : null}
+          {data ? <span className={`ag-pill${data.settings.auto ? " on" : ""}`} title={`新对话默认${data.settings.auto ? "开" : "关"}「协同」（每个对话能单独改）`}>协同{data.settings.auto ? "开" : "关"}</span> : null}
         </button>
         <button type="button" className={`row ag-nav${sel === "log" ? " current" : ""}`} onClick={() => a.select("log")}>
           <Icon name="history" size={15} />
@@ -105,32 +105,6 @@ export function AgentsSide({ store }: { store: Store }) {
 
 // ---- 总览 ----
 
-/** 每天上限：数字输入，改了才出“保存”（回车也保存）；填得不对先在本地拦下。 */
-function CapField({ store, cap }: { store: Store; cap: number }) {
-  const [text, setText] = useState(String(cap));
-  const path = settingPath("daily_cap");
-  const state = store.agents.saveState(path);
-  const parsed = parseDailyCap(text);
-  const changed = !(parsed.error === null && parsed.value === cap);
-  const save = () => { if (parsed.error === null && changed && !state.saving) store.agents.set(path, parsed.value); };
-  return (
-    <span className="ag-cap">
-      <input
-        type="text"
-        inputMode="numeric"
-        className="ag-input num"
-        aria-label="每天上限"
-        aria-invalid={parsed.error !== null}
-        value={text}
-        onChange={(e) => { setText(e.target.value); store.agents.dismissSave(path); }}
-        onKeyDown={(e) => { if (e.key === "Enter") save(); }}
-      />
-      {changed ? <button type="button" className="btn solid small" disabled={parsed.error !== null || state.saving} onClick={save}>保存</button> : null}
-      {parsed.error !== null ? <span className="ag-save bad">{parsed.error}</span> : <SaveNote store={store} path={path} />}
-    </span>
-  );
-}
-
 /** 派活规矩每条的图标：key 来自服务器（lib/cc_policy.py 的 RULES，12-17 起规矩说明只在那里写一份），认不出的用 pin。 */
 const RULE_ICONS: Record<string, string> = { read: "search", talk: "agents", edit: "edit", send: "bell", metered: "alert", never: "ban", named: "pin" };
 
@@ -145,11 +119,9 @@ function Rule({ icon, title, text, tone }: { icon: string; title: string; text: 
   );
 }
 
-/** 总览的第二层“派活规矩”：对话的「协同」开着自动时的规矩、今天按上限派了几次、每天上限。 */
+/** 总览的第二层“派活规矩”：对话的「协同」开着自动时的规矩（文字由服务器给）。 */
 function RulesLayer({ store }: { store: Store }) {
   const data = store.agents.list.data!;
-  const { settings } = data;
-  const ratio = usageRatio(data.used_today, settings.daily_cap);
   return (
     <>
       <LayerHead title="派活规矩">对话的「协同」开着、自动时，Claude 没点名的活按下面的规矩派。你点名的、「协同」手动选的照常派。</LayerHead>
@@ -158,14 +130,6 @@ function RulesLayer({ store }: { store: Store }) {
           {data.rules.map((r) => <Rule key={r.key} icon={RULE_ICONS[r.key] ?? "pin"} title={r.title} text={r.text} tone={r.tone === "bad" ? "bad" : undefined} />)}
         </ul>
         {data.rules.length === 0 ? <p className="ag-none">服务器没给派活规矩的说明（版本较旧）。</p> : null}
-      </section>
-      <section className="ag-card ag-cap-card">
-        <div className="ag-cap-head">
-          <div className="ag-setting-text"><b>每天上限</b><small>只管读不到额度的；按 {settings.tz || "服务器"} 时区的一天算，0 到 {DAILY_CAP_MAX}</small></div>
-          <CapField key={settings.daily_cap} store={store} cap={settings.daily_cap} />
-        </div>
-        <div className="ag-usage-line"><span>今天按上限派了</span><b>{data.used_today}</b><span>/ {settings.daily_cap} 次</span></div>
-        <span className={`ag-meter${ratio >= 1 ? " full" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={settings.daily_cap} aria-valuenow={data.used_today} aria-label="今天按上限派的次数"><i style={{ width: `${Math.round(ratio * 100)}%` }} /></span>
       </section>
     </>
   );
@@ -266,7 +230,7 @@ function OverviewView({ store }: { store: Store }) {
           </div>
           <Switch on={settings.auto} label="新对话默认开「协同」" disabled={a.saveState(autoPath).saving} onChange={(on) => a.set(autoPath, on)} />
         </div>
-        <ItemRow label="派活规矩" value={`每天上限 ${settings.daily_cap} 次`} onOpen={() => a.openLayer("rules")} />
+        <ItemRow label="派活规矩" value={data.rules.length ? `${data.rules.length} 条` : ""} onOpen={() => a.openLayer("rules")} />
       </section>
       <SaveNote store={store} path={autoPath} />
     </>

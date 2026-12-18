@@ -17,12 +17,13 @@ test("光标前在打 @：@ 在开头或前面是空白、标点才算；@ 后�
   assert.equal(mentionQuery("没有 at", 5), null);
 });
 
+// 权限档、公司项目、接不接派活照服务器（cc-agents 的 tier_of、company_of、takes_work）给的样子写
 const agent = (key: string, extra: object = {}) => {
   const [device, exec] = key.split("/");
-  return { key, device, exec, enabled: true, login: "已登录", online: true, ...extra };
+  return { key, device, exec, enabled: true, login: "已登录", online: true, tier: "write", company: exec === "codex", works: device === "server" || exec === "codex", ...extra };
 };
 const agents = (...list: object[]): AgentInfo[] =>
-  parseAgentList(JSON.stringify({ version: 1, settings: { auto: true, daily_cap: 20 }, agents: list })).value!.agents;
+  parseAgentList(JSON.stringify({ version: 1, settings: { auto: true }, agents: list })).value!.agents;
 
 test("@ 菜单：每种一行（显示名），能用的在前、能选；用不了的写原因、不能选；按打的字筛名字和别名（gem、反、chat 都行）", () => {
   const list = agents(agent("server/antigravity"), agent("laptop/codex", { enabled: false }), agent("desktop/codex", { pause: { kind: "failures", reason: "连续失败", at: "" } }), agent("laptop/grok", { login: "未登录" }));
