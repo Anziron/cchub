@@ -30,6 +30,8 @@ import {
   setBody,
   talkBody,
   undoBody,
+  addingSessionBody,
+  parseOk,
   unlockBody,
   validSel,
   type AgentList,
@@ -80,7 +82,7 @@ const DISCONNECTED = "连接已断开";
 
 type ReadOp = "list" | "log" | "queue" | "changes" | "approvals";
 /** 改登记表的操作：回复都是整份登记表，排成一队一个个发。 */
-type WriteOp = "set" | "undo" | "unlock";
+type WriteOp = "set" | "undo" | "unlock" | "adding-session";
 
 export class AgentsStore {
   list: Load<AgentList> = empty();
@@ -232,6 +234,11 @@ export class AgentsStore {
   /** 交回托管：去掉某一项的锁定，下一趟探测接管。保存状态的键是 `unlock:<执行器>.<字段>`。 */
   unlock(agent: string, field: string): void {
     this.write("unlock", `unlock:${agent}.${field}`, unlockBody(agent, field));
+  }
+
+  /** 把添加对话的会话编号记到某一家的“添加中”上（服务器上还没有这条就新建）；成功后重读登记表，“看过程”才有得点。保存状态的键是 `adding:<种类>`。 */
+  addingSession(kind: string, session: string): void {
+    this.write("adding-session", `adding:${kind}`, addingSessionBody(kind, session));
   }
 
   private write(op: WriteOp, key: string, body: string): void {
@@ -439,6 +446,12 @@ export class AgentsStore {
           setServerNames(parsed.value.names);
         }
         this.finishWrite(op, parsed.error);
+        break;
+      }
+      case "adding-session": {
+        const parsed = this.reply(json, error, parseOk);
+        this.finishWrite(op, parsed.error);
+        if (parsed.error === null) this.read("list", true);
         break;
       }
       case "participants":

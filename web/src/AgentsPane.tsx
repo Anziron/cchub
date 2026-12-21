@@ -4,10 +4,11 @@
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath,
+  agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath, withServerGroup,
   type AgentInfo, type QueueItem,
 } from "./agents.ts";
 import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
+import { AddAgent, AddingLines } from "./AgentsAdd.tsx";
 import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { LogView, QueueLines } from "./AgentsLog.tsx";
@@ -63,7 +64,7 @@ export function AgentsSide({ store }: { store: Store }) {
   const a = store.agents;
   const data = a.list.data;
   const sel = a.current;
-  const groups = groupByDevice(data?.agents ?? []);
+  const groups = withServerGroup(groupByDevice(data?.agents ?? []), data?.adding ?? []);
   const colors = useColors(store, groups.map((g) => g.device));
   const queued = a.queue.data?.length ?? 0;
   const running = (a.log.data ?? []).filter((r) => isRunning(r, Date.now())).length;
@@ -94,8 +95,10 @@ export function AgentsSide({ store }: { store: Store }) {
               <span>{deviceName(g.device)}{g.online === false ? <small>离线</small> : null}</span>
             </div>
             {g.agents.map((agent) => <AgentRow key={agent.key} store={store} agent={agent} current={sel === agent.key} />)}
+            {g.device === "server" && data ? <AddingLines store={store} data={data} /> : null}
           </div>
         ))}
+        <AddAgent store={store} data={data} />
         {data && !data.agents.length ? <p className="side-empty">还没有登记执行器。</p> : null}
         {!data && !a.unsupported ? <p className="side-empty">{a.list.error ? "读取失败，见右边。" : store.connection === "connected" ? "正在读取…" : "正在连接服务器…"}</p> : null}
       </div>

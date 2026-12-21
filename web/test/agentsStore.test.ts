@@ -395,3 +395,22 @@ test("读到过还在等你点的请示记下来（seen），定了以后也算�
   hub.emit(approvalsReply(approvalRec({ status: "denied", by: "ui", decided_at: "2026-12-16T06:13:00Z" })));
   assert.equal(agents.seen(A1), true, "定了以后照样算看到过");
 });
+
+test("adding-session：发 {kind, session}；回 ok 后重读登记表；失败记在 adding:<种类> 上", async () => {
+  const { hub, agents } = await setup();
+  agents.refresh();
+  hub.emit(reply("list", list()));
+  agents.addingSession("grok", "s1");
+  const sent = hub.of("agents").filter((m) => m.op === "adding-session");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0]!.body as string), { kind: "grok", session: "s1" });
+  assert.ok(agents.saveState("adding:grok").saving);
+  hub.emit(reply("adding-session", JSON.stringify({ ok: true })));
+  assert.ok(!agents.saveState("adding:grok").saving && agents.saveState("adding:grok").error === null);
+  assert.ok(agents.list.loading, "成功后重读登记表");
+  hub.emit(reply("list", JSON.stringify({ ...JSON.parse(list()), adding: [{ kind: "grok", shown: "Grok", session: "s1", started: "2026-12-19T10:00:00Z" }] })));
+  assert.equal(agents.list.data!.adding[0]!.session, "s1");
+  agents.addingSession("grok", "s2");
+  hub.emit(reply("adding-session", null, "cc-agents: 不认识的操作 adding-session"));
+  assert.match(agents.saveState("adding:grok").error!, /不认识的操作/);
+});

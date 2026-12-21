@@ -1054,8 +1054,9 @@ export class Store {
     if (!isDraftKey(key)) this.agents.loadSession(key);
   }
 
-  newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
-    this.startSession(text, cwd, model, effort, images);
+  /** 开一个新对话并切过去；返回它的会话编号（设备页“添加智能体”要把编号记到服务器上）。 */
+  newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): string {
+    return this.startSession(text, cwd, model, effort, images);
   }
 
   forkSession(parent: Session, text: string, images: MessageImage[] = [], model = parent.thread.model, effort: string | null | undefined = parent.thread.effort): void {
@@ -1069,7 +1070,7 @@ export class Store {
     else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, parent);
   }
 
-  private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
+  private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): string {
     const now = Date.now();
     const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
     // 草稿里「协同」选过的先存到新会话的 ID 上再启动：服务器上第一轮就用得上（选过自动的也存：新对话默认关时照样开着）；
@@ -1105,6 +1106,7 @@ export class Store {
     this.sendUser(session, text, images);
     this.refresh();
     this.changed();
+    return id;
   }
 
   sendText(session: Session, text: string, images: MessageImage[] = []): void {

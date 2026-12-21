@@ -9,6 +9,7 @@ import {
 } from "./agents.ts";
 import { autoUpgrades, detailRows, quotaBrief, statsText, versionOf, type DetailRow } from "./agentsBrief.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
+import { RemoveMenu } from "./AgentsAdd.tsx";
 import { RecordList } from "./AgentsLog.tsx";
 import { ChangeList, ManagedNote, PauseBanner, QuotaBars } from "./AgentsManaged.tsx";
 import { ChoiceRow, Fact, ItemRow, LayerHead, SaveNote, Switch, Tag, useColors } from "./AgentsParts.tsx";
@@ -48,6 +49,7 @@ function Hero({ store, agent }: { store: Store; agent: AgentInfo }) {
         <div className="ag-hero-switch">
           <span>{agent.enabled ? "启用" : "已停用"}</span>
           <Switch on={agent.enabled} label={`启用 ${agent.key}`} disabled={store.agents.saveState(enabledPath).saving} onChange={(on) => store.agents.set(enabledPath, on)} />
+          <RemoveMenu store={store} agent={agent} />
         </div>
       </div>
       <div className="ag-hero-note"><SaveNote store={store} path={enabledPath} />{agent.enabled ? null : <span>已停用：「协同」和点名都不会用它。</span>}</div>
