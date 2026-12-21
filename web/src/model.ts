@@ -1,5 +1,6 @@
 // 把 claude 的 stream-json 还原成界面模型。纯函数，不碰界面和网络，用录制数据测试。
 
+import { isPendingQuestion } from "./answers.ts";
 import { execOf } from "./collabSteps.ts";
 
 export type AskKind = "approval" | "question" | "plan";
@@ -47,6 +48,10 @@ export interface ToolItem {
   children: number;
   /** 结果里的图片（Claude 用 Read 看的图）。数据多半被 hubd 省掉了，界面按 `source` 去取。 */
   images?: LogImage[];
+  /** 提问（`AskUserQuestion`）的答案：CLI 在 `tool_use_result.answers` 里给的，问题原文 → 答案。 */
+  answers?: Record<string, string>;
+  /** 提问的卡片被清掉（一轮结束、进程退出）时还没有结果：没人回答过。 */
+  unanswered?: boolean;
 }
 
 /** 发送中 → hubd 回执成功（已送达，等 CLI 回传）→ 回传后没有状态；失败可重试。 */
@@ -278,11 +283,29 @@ function removeAsk(thread: Thread, requestId: string): void {
   if (index >= 0) thread.items.splice(index, 1);
 }
 
+/**
+ * 一轮结束、进程退出：等着的卡片作废。提问还没有结果的，工具标成“没人回答过”：答完的记录（`answers.ts`）
+ * 照它写“没有回答”，不让这一问从对话里悄悄消失（还在等的提问只由卡片代表，工具那一行不画）。
+ */
 function clearAsks(thread: Thread): void {
-  for (const id of [...thread.asks.keys()]) removeAsk(thread, id);
+  for (const ask of [...thread.asks.values()]) {
+    removeAsk(thread, ask.requestId);
+    if (ask.toolName !== "AskUserQuestion" || !ask.toolUseId) continue;
+    const index = findLast(thread, (item) => item.kind === "tool" && item.id === ask.toolUseId);
+    const tool = index >= 0 ? (thread.items[index] as ToolItem) : undefined;
+    if (tool && tool.result === undefined) replaceItem(thread, index, { ...tool, unanswered: true });
+  }
 }
 
-function onToolResult(thread: Thread, part: Json, images?: LogImage[]): void {
+/** 提问的结构化答案（`tool_use_result.answers`，问题原文 → 答案），只收字符串。 */
+function answersOf(detail: Json | undefined): Record<string, string> | undefined {
+  const answers: unknown = detail?.answers;
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) return undefined;
+  return Object.fromEntries(Object.entries(answers).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+/** `detail` 是这一行的 `tool_use_result`：一行只有一个结果时才是它的。 */
+function onToolResult(thread: Thread, part: Json, images?: LogImage[], detail?: Json): void {
   const toolUseId: string | undefined = part.tool_use_id;
   // 有了结果就说明请求已经被回答，不管是这台设备还是别处回答的。
   for (const ask of [...thread.asks.values()]) {
@@ -295,6 +318,7 @@ function onToolResult(thread: Thread, part: Json, images?: LogImage[]): void {
   if (index < 0) return;
   const tool = thread.items[index] as ToolItem;
   const text = resultText(part.content);
+  const answers = tool.name === "AskUserQuestion" ? answersOf(detail) : undefined;
   replaceItem(thread, index, {
     ...tool,
     result: text.replace(/<\/?tool_use_error>/g, "").slice(0, MAX_RESULT),
@@ -302,6 +326,7 @@ function onToolResult(thread: Thread, part: Json, images?: LogImage[]): void {
     isError: part.is_error === true,
     blocked: text.includes("<tool_use_error>Blocked:"),
     ...(images?.length ? { images } : {}),
+    ...(answers ? { answers } : {}),
   });
 }
 
@@ -588,9 +613,10 @@ function onUser(thread: Thread, event: Json, seq?: number): void {
     return;
   }
   const results = resultImages(event, content as Json[], seq);
+  const detail = content.length === 1 ? event.tool_use_result : undefined;
   for (const part of content as Json[]) {
     if (part.type === "tool_result") {
-      onToolResult(thread, part, results.get(part));
+      onToolResult(thread, part, results.get(part), detail);
       // 子代理的工具结果不代表主线程状态：主轮已结束或在等 Agent 时不能翻成“思考中”。
       if (!event.parent_tool_use_id) {
         thread.phase = "thinking";
@@ -1437,6 +1463,7 @@ export type RenderBlock = { kind: "item"; item: Item } | { kind: "tools"; id: st
 /**
  * 连续两个以上的工具调用合并成一块（“用了 N 个工具”）。中间夹着的空思考块不显示，不打断合并；
  * 审批、提问、方案卡片不是工具条目，永远单独显示；派活、讨论（`cc-exec run / ask`）那一步也单独一块（`collabSteps.ts`）。
+ * 提问的工具行：还在等你回答的不画（卡片代表它），答完的单独一行（`answers.ts`）。
  */
 export function groupTools(items: Item[]): RenderBlock[] {
   const blocks: RenderBlock[] = [];
@@ -1447,7 +1474,11 @@ export function groupTools(items: Item[]): RenderBlock[] {
     run = [];
   };
   for (const item of items) {
-    if (item.kind === "tool" && !execOf(item)) run.push(item);
+    if (item.kind === "tool" && isPendingQuestion(item)) continue;
+    if (item.kind === "tool" && item.name === "AskUserQuestion") {
+      flush();
+      blocks.push({ kind: "item", item });
+    } else if (item.kind === "tool" && !execOf(item)) run.push(item);
     else if (item.kind === "thinking" && !item.text.trim()) continue;
     else {
       flush();

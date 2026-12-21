@@ -5,6 +5,7 @@
  * `server/bin/cc-exec`（`dispatch`、`cmd_ask`）。组件在 `CollabStep.tsx`。
  */
 
+import { REPLY_PREFIX } from "./answers.ts";
 import type { Item, Task, Thread, ToolItem } from "./model.ts";
 
 // 和服务器上把关的钩子（agent-config 的 dispatch-gate.py）同一套：命令前面可以带路径、引号（`bash -c '…'`）、`timeout`、
@@ -304,7 +305,7 @@ export function execContext(thread: Pick<Thread, "items" | "tasks" | "asks" | "p
 const HOOK_ERROR = /^PreToolUse:Bash hook error:\s*(?:\[[^\]]*\]:\s*)?/;
 const DECLINED = /^(The user doesn't want|用户)/;
 const STOPPED = /stopped while running|interrupted/i;
-const REPLY = /^用户没有选选项，而是回复：/;
+const REPLY = new RegExp(`^${REPLY_PREFIX}`);
 const IN_BACKGROUND = /^Command (?:running in background with ID|did not complete within .*moved to the background)/;
 const OUTPUT_FILE = /\/tmp\/claude-[^\s"']+\/tasks\/[^\s"']+\.output/;
 const EXIT_LINE = /^Exit code (-?\d+)\n?/;

@@ -96,6 +96,22 @@ test("Claude 那一段前面标 Claude：用户消息、别家的话之后的第
   ]);
 });
 
+test("答完的提问在原位算你说的话：把 Claude 收起的过程分成前后两行，后面的第一样东西再标 Claude；还在等的提问只有卡片", () => {
+  const question = { questions: [{ question: "现在登录吗？", header: "登录", options: [{ label: "现在登录" }] }] };
+  const items: Item[] = [
+    user("u1", "问问别家，再帮我登录"),
+    bash("ask", "cc-exec ask auto .cc/q.md", talkOut),
+    text("t1", "先装上。"),
+    tool("w1", "Bash", { command: "ls" }, "ok"),
+    { ...tool("q1", "AskUserQuestion", question, "Your questions have been answered: …"), answers: { "现在登录吗？": "现在登录" } },
+    tool("w2", "Bash", { command: "ls" }, "ok"),
+    tool("q2", "AskUserQuestion", question),
+  ];
+  assert.deepEqual(shape(entries(items)), [
+    "u1", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity", "Claude> t1", "fold(w1)", "q1", "Claude> fold(w2)",
+  ]);
+});
+
 test("派活、讨论是 Claude 在这一段里做的第一件事时，收起的那一行前面标 Claude", () => {
   assert.deepEqual(shape(entries([user("u1", "派个活"), bash("run", "cc-exec run antigravity .cc/t.md", runOut)])), ["u1", "Claude> fold(run)", "result server/antigravity"]);
 });

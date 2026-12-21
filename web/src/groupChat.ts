@@ -17,6 +17,7 @@
  *   最后一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
  */
 import { agentName, agentText, requestText, type Approval } from "./agents.ts";
+import { questionRecord } from "./answers.ts";
 import { execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
 import type { Item, RenderBlock, Thread, ToolItem } from "./model.ts";
 
@@ -173,12 +174,15 @@ function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry
   return out;
 }
 
-/** 一样东西在 Claude 那一段里算什么：用户消息、系统行、别家的话打断这一段；文字看位置；提醒、等你批准的卡片不收；别的收进过程。 */
+/**
+ * 一样东西在 Claude 那一段里算什么：用户消息、答完的提问、系统行、别家的话打断这一段；文字看位置；提醒、等你批准的卡片
+ * 不收；别的收进过程。答完的提问是你说的话（12-21 用户定：原位显示，不收进过程）。
+ */
 function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "text" | "keep" | "part" {
   if (e.kind === "answer" || e.kind === "result" || e.kind === "request") return "agent";
   if (e.kind === "call" || e.block.kind === "tools") return "part";
   const item = e.block.item;
-  if (item.kind === "user") return "user";
+  if (item.kind === "user" || (item.kind === "tool" && questionRecord(item))) return "user";
   if (SYSTEM.has(item.kind)) return "system";
   if (item.kind === "text") return "text";
   if (item.kind === "remind") return "keep";

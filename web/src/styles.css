@@ -246,7 +246,7 @@ td:last-child, th:last-child { padding-right: 0; text-align: right; font-variant
 .error-fold .output { margin-top: 6px; }
 
 /* 需要人决定的卡片 */
-.ask { margin: 22px 0; padding: 18px 20px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); animation: rise .38s var(--ease) both; }
+.ask { margin: 22px 0; padding: 18px 20px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); animation: rise .38s var(--ease) both; overflow-wrap: anywhere; }
 .ask-head { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
 .ask h3 { margin: 9px 0 3px; font: 500 17.5px/1.5 var(--serif); letter-spacing: .012em; }
 .ask p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
@@ -286,11 +286,16 @@ html, body, #root { height: 100%; }
 .output { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--mono); letter-spacing: 0; }
 .ask .question h3 { margin-top: 9px; }
 .ask .question + .question { margin-top: 18px; }
+/* 问题全文（12-21）：照正文分段，网址是“打开 / 复制”（Markdown.tsx 的 LinkChips）；有标题时紧跟标题 */
+.ask .q .reply { margin: 8px 0 0; font-size: 15px; line-height: 1.75; }
+.ask .question h3 + .q .reply { margin-top: 2px; }
+.ask .q .reply p { margin: 0 0 8px; color: var(--text); font-size: inherit; line-height: inherit; }
+.ask .q .reply p:last-child { margin-bottom: 0; }
 .ask .plan { margin-top: 10px; }
 .ask .plan .reply { margin: 0; font-size: 15px; }
 .btn:disabled, .send:disabled, .choice:disabled { opacity: .45; cursor: default; transform: none; }
 .choice span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.choice small { color: var(--muted); font-size: 12px; }
+.choice small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .choice.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .other { display: block; width: 100%; margin-top: 8px; padding: 8px 12px; border: 0; border-radius: 10px; outline: 0; background: none; box-shadow: inset 0 0 0 1px var(--line); font: inherit; resize: none; }
 .other:focus { box-shadow: inset 0 0 0 1px var(--line-2); }
@@ -632,7 +637,7 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 .todo .now { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .todo .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .user { display: flex; justify-content: flex-end; margin: 28px 0 18px; }
-.user-text { max-width: 80%; padding: 8px 14px; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
+.user-text { max-width: 80%; padding: 8px 14px; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 带截图的消息：图片在上、文字气泡在下，都靠右。 */
 .user.with-images { flex-direction: column; align-items: flex-end; gap: 6px; }
 .user-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 80%; }
@@ -693,7 +698,7 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 /* 「定位」跳到的那一步闪一下 */
 .located { animation: located 1.4s var(--ease); border-radius: var(--r-md); }
 @keyframes located { 0%, 40% { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
-.reply { margin: 14px 0; font: var(--reply-size)/1.8 var(--reply-font); letter-spacing: .01em; color: var(--text); text-wrap: pretty; }
+.reply { margin: 14px 0; font: var(--reply-size)/1.8 var(--reply-font); letter-spacing: .01em; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .reply p { margin: 0 0 12px; }
 .reply p:last-child { margin-bottom: 0; }
 .reply code { padding: 1.5px 5px; border-radius: 5px; background: var(--hover); font: .86em var(--mono); }
@@ -704,12 +709,19 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 .reply blockquote { margin: 0 0 12px; padding-left: 14px; border-left: 2px solid var(--line-2); color: var(--muted); }
 .reply hr { margin: 18px 0; border: 0; border-top: 1px solid var(--line); }
 .reply .link, a.link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: pointer; }
+.link-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: bottom; }
+.link-chip a.link { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 1px 9px; border-radius: 8px; background: var(--accent-soft); text-decoration: none; font: 500 13px/1.7 var(--sans); letter-spacing: 0; }
+.link-chip a.link > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.link-chip a.link > svg { flex: none; }
+.link-chip a.link:hover { text-decoration: underline; text-decoration-thickness: 1px; }
+.chip-copy { flex: none; padding: 1px 8px; border-radius: 8px; color: var(--muted); font: 12px/1.7 var(--sans); }
+.chip-copy:hover { background: var(--hover); color: var(--text); }
 a.link:hover { text-decoration-thickness: 2px; }
 .search-links { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 8px; padding: 0; list-style: none; font-size: 12.5px; }
 .search-links li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .search-links a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .search-links small { flex: none; color: var(--faint); font-size: 11px; }
-.reply table { font-size: 13px; }
+.reply table { font-size: 13px; overflow-wrap: break-word; }
 .reply th { padding-top: 6px; padding-bottom: 6px; background: var(--hover); color: var(--muted); }
 .reply th:first-child, .reply td:first-child { padding-left: 10px; }
 .reply td:last-child, .reply th:last-child { padding-right: 10px; }
@@ -731,6 +743,13 @@ a.link:hover { text-decoration-thickness: 2px; }
 .step .verbs { margin-left: 8px; color: var(--faint); }
 .step.running > summary { color: var(--text-2); }
 .step.running > summary > svg:first-child { color: var(--accent); }
+/* 答完的提问（AskCard.tsx 的 AnsweredQuestion）：原位一行“标题：你答 …”，点开看完整问题 */
+.step.qa > summary { color: var(--text-2); }
+.step.qa-answered > summary > svg:first-child, .step.qa-replied > summary > svg:first-child { color: var(--accent); }
+.answered-body .answered-q + .answered-q { margin-top: 12px; }
+.answered-body .answered-q > b { color: var(--text-2); font-weight: 500; }
+.answered-body .q .reply { margin: 2px 0 0; }
+.answered-a { margin: 4px 0 0; color: var(--text-2); }
 .step .body { margin: 2px 0 8px 21px; color: var(--faint); line-height: 1.7; }
 .step .body .reply, .step .body .reply p, .step .body .reply li { font: inherit; }
 .step .body .reply h3, .step .body .reply h4, .step .body .reply h5, .step .body .reply h6 { margin: 10px 0 4px; font: 600 13px/1.6 var(--sans); }
@@ -808,6 +827,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 .remind-note { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13.5px; line-height: 1.6; }
 .remind-note > svg { flex: none; margin-top: 3px; color: var(--accent); }
 .remind-note b { margin-right: 6px; color: var(--accent); font-weight: 600; }
+.remind-note > span { min-width: 0; overflow-wrap: anywhere; }
 
 /* 输入区：扁平输入框，控件行在框外下方 */
 .dock { flex: none; width: min(var(--column), calc(100% - 48px)); margin: 0 auto; padding-bottom: 10px; }

@@ -4,6 +4,7 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
+import { REPLY_PREFIX, SKIPPED } from "./answers.ts";
 import { demoAgents, GROUP_RUN } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
@@ -404,6 +405,36 @@ const groupLines = [
   collabTool("g-live", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run antigravity .cc/task-store.md`, description: "派 Antigravity 改代码" }),
   JSON.stringify({ type: "system", subtype: "task_started", task_id: "glive01", tool_use_id: "g-live", description: "派 Antigravity 改代码", task_type: "local_bash", is_backgrounded: false }),
 ];
+/**
+ * `?s=ask-long`（12-21）：问题里写着几百个字符的登录网址的提问卡片（网址显示成“打开 / 复制”，不撑出卡片），前面是答完的
+ * 几种记录：答了、跳过、在输入框打字回的、被拒没回答；中间一段正文里的长网址在框内折行。
+ */
+const LOGIN_URL = "https://login.example.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3DQm9ndXNEZW1vQ2hhbGxlbmdlVmFsdWVGb3JUZXN0aW5nT25seQ%26uuid%3D00000000-0000-4000-8000-000000000000%26mode%3Dlogin%26redirectTarget%3Dcli&force_authkit=1";
+const askInput = (header: string, question: string, labels: string[]) =>
+  ({ questions: [{ question, header, multiSelect: false, options: labels.map((label, i) => ({ label, description: i ? "" : `选“${label}”就接着往下做` })) }] });
+const askUse = (id: string, input: ReturnType<typeof askInput>) => assistant(`m-${id}`, [{ type: "tool_use", id, name: "AskUserQuestion", input }]);
+const askAnswered = (id: string, input: ReturnType<typeof askInput>, answer: string) => JSON.stringify({
+  type: "user",
+  message: { content: [{ type: "tool_result", tool_use_id: id, content: `Your questions have been answered: "${input.questions[0]!.question}"="${answer}". You can now continue with these answers in mind.` }] },
+  tool_use_result: { ...input, answers: { [input.questions[0]!.question]: answer } },
+});
+const askFailed = (id: string, text: string) =>
+  JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: true }] }, tool_use_result: `Error: ${text}` });
+const askLogin = askInput("登录", `在任一台设备的浏览器里打开下面这个网址，登录并批准（页面可能显示别的品牌名，属正常）：\n${LOGIN_URL}\n浏览器显示登录成功后点“我登好了”。如果页面给了一串授权码要你贴回，把授权码贴进“其他”。`, ["我登好了", "过期了，重来", "先不登"]);
+const askNow = askInput("现在登录", "已经装好了。现在登录吗？会给你一个网址，在任一台设备的浏览器里批准。", ["现在登录", "晚点"]);
+const askKind = askInput("账号种类", "登录页先让选账号种类：你的额度在哪个账号上？", ["工作账号", "个人账号"]);
+const askRegion = askInput("区域", "服务开在哪个区域？", ["东京", "新加坡"]);
+const askPlan = askInput("套餐", "要不要顺便开通付费套餐？", ["开通", "不开通"]);
+const askLongLines = [
+  user("把演示服务装上，登录我来做。"),
+  askUse("ak1", askNow), askAnswered("ak1", askNow, "现在登录"),
+  askUse("ak2", askKind), askFailed("ak2", SKIPPED),
+  askUse("ak3", askRegion), askFailed("ak3", `${REPLY_PREFIX}先用默认的，之后再改`),
+  askUse("ak4", askPlan), askFailed("ak4", "The user doesn't want to proceed with this tool use. The tool use was rejected."),
+  assistant("m-ak5t", [{ type: "text", text: `上一次生成的登录页在这里：${LOGIN_URL} ，过期了就重新生成。` }]),
+  askUse("ak5", askLogin),
+  JSON.stringify({ type: "control_request", request_id: "ak-r5", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "ak5", input: askLogin, requires_user_interaction: true } }),
+];
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
@@ -418,6 +449,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
     assistant(`n${i}`, [{ type: "text", text: Array.from({ length: 3 + (i % 3) }, (_, k) => `第 ${i + 1} 轮回复第 ${k + 1} 段。这里是一段足够长的说明文字，用来把消息流撑高，方便检查滚动时当前轮的高亮是否跟着变化。`).join("\n\n") }]),
   ]).flat() },
   // `?s=long`：超过 20 轮、夹着工具行和长回复的会话，检查打开和切回时是否贴底。
+  ...(params.get("s") === "ask-long" ? [{ id: "ask-long", title: "长网址提问", running: true, lines: askLongLines }] : []),
   ...(params.get("s") === "long" ? [{ id: "long", title: "长会话", running: false, lines: Array.from({ length: 60 }, (_, i) => [
     user(`长会话第 ${i + 1} 轮`),
     ...Array.from({ length: i % 4 }, (_, k) => [

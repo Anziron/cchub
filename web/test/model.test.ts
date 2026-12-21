@@ -118,6 +118,27 @@ test("提问：解析选项，回复带 answers", () => {
   assert.deepEqual(texts(thread), ["Blue"]);
 });
 
+test("提问答完：工具记下 CLI 给的结构化答案（问题原文 → 选项）", () => {
+  const thread = newThread();
+  for (const line of lines("question")) apply(thread, line);
+  const tool = thread.items.find((item) => item.kind === "tool" && item.name === "AskUserQuestion");
+  assert.deepEqual(tool?.kind === "tool" && tool.answers, { "Pick a color": "Blue" });
+});
+
+test("提问的卡片被清掉（进程退出）时还没人回答：工具标成没有回答；审批的工具不标", () => {
+  const thread = newThread();
+  replayUntil(thread, lines("question"), isRequest);
+  onProcessExit(thread);
+  const tool = thread.items.find((item) => item.kind === "tool" && item.name === "AskUserQuestion");
+  assert.equal(tool?.kind === "tool" && tool.unanswered, true);
+
+  const approval = newThread();
+  replayUntil(approval, lines("approval"), isRequest);
+  onProcessExit(approval);
+  const bash = approval.items.find((item) => item.kind === "tool");
+  assert.equal(bash?.kind === "tool" && bash.unanswered, undefined);
+});
+
 test("方案确认：带方案内容；空的 input 也能处理", () => {
   const thread = newThread();
   replayUntil(thread, lines("plan"), isRequest);
@@ -744,6 +765,20 @@ test("派活、讨论（cc-exec run / ask）那一步单独一块，不并进“
   ]) apply(thread, line);
   const blocks = groupTools(thread.items);
   assert.deepEqual(blocks.map((b) => (b.kind === "tools" ? b.tools.map((t) => t.id).join("+") : b.item.id)), ["t1+t2", "t3", "t4+t5"]);
+});
+
+test("答完的提问单独一行，不并进“用了 N 个工具”；还在等的提问不画工具行（卡片代表它）", () => {
+  const ask = (id: string) => toolUse(id, "AskUserQuestion", { questions: [{ question: "用哪个颜色？", header: "颜色", options: [{ label: "蓝" }] }] });
+  const thread = newThread();
+  for (const line of [
+    toolUse("t1", "Read", { file_path: "/w/a" }), toolResult("t1", "ok"),
+    ask("t2"), toolResult("t2", "Your questions have been answered: …"),
+    toolUse("t3", "Read", { file_path: "/w/b" }), toolResult("t3", "ok"),
+    toolUse("t4", "Read", { file_path: "/w/c" }), toolResult("t4", "ok"),
+    ask("t5"),
+  ]) apply(thread, line);
+  const blocks = groupTools(thread.items);
+  assert.deepEqual(blocks.map((b) => (b.kind === "tools" ? b.tools.map((t) => t.id).join("+") : b.item.id)), ["t1", "t2", "t3+t4"]);
 });
 
 test("审批卡片打断工具合并", () => {

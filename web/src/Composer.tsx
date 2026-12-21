@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { REPLY_PREFIX } from "./answers.ts";
 import { commandInput, handleCommandMenuKey } from "./commandMenu.ts";
 import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
 import { CollabMenu } from "./CollabMenu.tsx";
@@ -318,7 +319,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
       input.resetHistory();
       recordSentHistory(text);
       setText("");
-      store.deny(session, ask, `用户没有选选项，而是回复：${text}`, text.trim());
+      store.deny(session, ask, `${REPLY_PREFIX}${text}`, text.trim());
       return;
     }
     const full = input.take();

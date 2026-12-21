@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AskCard } from "./AskCard.tsx";
+import { AnsweredQuestion, AskCard } from "./AskCard.tsx";
 import { groupEntries, isGroupThread, isLive, type GroupEntry, type ProcessPart } from "./groupChat.ts";
 import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall, ProcessLine } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
@@ -80,6 +80,8 @@ const notRun = (tool: ToolItem) => /^(The user doesn't want|用户)/.test(tool.r
 const failed = (tool: ToolItem) => tool.blocked || (tool.isError && !notRun(tool));
 
 const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: string; session?: string }) {
+  // 答完的提问是一行“标题：你答 …”（还在等的不画，卡片代表它）。
+  if (tool.name === "AskUserQuestion") return <AnsweredQuestion tool={tool} />;
   const { verb, target, icon } = describeTool(tool, cwd);
   const skipped = notRun(tool);
   const isEdit = tool.name === "Edit" && typeof tool.input.new_string === "string";

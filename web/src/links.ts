@@ -26,3 +26,27 @@ export function splitUrls(text: string): Piece[] {
 export function autolinkPieces(link: { raw: string; href: string }): Piece[] | null {
   return link.raw === link.href ? splitUrls(link.raw) : null;
 }
+
+/** 卡片里显示的网址：只露域名和路径（不要协议、`www.`、末尾斜杠），查询串、锚点省掉，超过 `max` 个字符截断，省了东西就加“…”。 */
+export function shortUrl(url: string, max = 40): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/$/, "");
+  const shown = parsed.host.replace(/^www\./, "") + safeDecode(path);
+  const dropped = parsed.search !== "" || parsed.hash !== "";
+  if (shown.length > max) return `${shown.slice(0, max)}…`;
+  return dropped ? `${shown}…` : shown;
+}
+
+/** 路径里的中文等被编码成 `%E4…`，显示时还原；还原不了照原样。 */
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}

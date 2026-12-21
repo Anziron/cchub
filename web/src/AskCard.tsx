@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { questionRecord, SKIPPED } from "./answers.ts";
 import { Icon } from "./Icon.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { LinkChips, linkify, Markdown } from "./Markdown.tsx";
 import { ownsChatInput } from "./platform.ts";
-import { describeTool, type Ask, type Question } from "./model.ts";
+import { describeTool, type Ask, type Question, type ToolItem } from "./model.ts";
+import { Step } from "./Step.tsx";
 import type { Session, Store } from "./store.ts";
 
 interface Props {
@@ -58,6 +60,14 @@ function Approval({ ask, session, store }: Props) {
   );
 }
 
+/**
+ * 问题全文：照正文的样式分段（单个换行也换行），网址显示成“打开 / 复制”，长串在卡片里折行（12-21 用户定）。Claude 按全局规则
+ * 把要你照着做的命令、网址写在问题里：一轮中途写在卡片外的话会被改写成摘要，可能丢。
+ */
+function QuestionText({ text }: { text: string }) {
+  return <div className="q"><LinkChips.Provider value={true}><Markdown text={text} breaks /></LinkChips.Provider></div>;
+}
+
 function QuestionBlock({ question, value, onChange, disabled }: { question: Question; value: string[]; onChange: (next: string[]) => void; disabled: boolean }) {
   const [other, setOther] = useState("");
   const toggle = (label: string) => {
@@ -66,7 +76,8 @@ function QuestionBlock({ question, value, onChange, disabled }: { question: Ques
   };
   return (
     <div className="question">
-      <h3>{question.question}</h3>
+      {question.header ? <h3>{question.header}</h3> : null}
+      <QuestionText text={question.question} />
       {question.options.map((option, i) => (
         <button key={option.label} className={`choice${value.includes(option.label) ? " on" : ""}`} disabled={disabled} onClick={() => toggle(option.label)}>
           <em>{i + 1}</em>
@@ -109,7 +120,7 @@ function Questions({ ask, session, store }: Props) {
       ))}
       <div className="actions">
         <button className="btn solid" disabled={!ready || off} onClick={submit}>回答</button>
-        <button className="btn quiet" disabled={off} onClick={() => store.deny(session, ask, "用户没有回答这个问题")}>跳过</button>
+        <button className="btn quiet" disabled={off} onClick={() => store.deny(session, ask, SKIPPED)}>跳过</button>
       </div>
     </article>
   );
@@ -155,5 +166,32 @@ export function AskCard(props: Props) {
       {ask.sent && ask.reply ? <div className="sent">你回复：{ask.reply}</div> : null}
       {ask.error ? <div className="sent failed"><Icon name="alert" size={12} />没有发出：{ask.error}</div> : null}
     </>
+  );
+}
+
+const RECORD_ICON = { answered: "check", replied: "compose", skipped: "minus", none: "minus" } as const;
+
+/**
+ * 答完的提问在原位留一行“标题：你答 …”（12-21 用户定）：不并进“用了 N 个工具”，点开看完整问题和你的回答。
+ * 还在等你回答时不画（卡片代表它）。哪种情况写什么见 `answers.ts`。
+ */
+export function AnsweredQuestion({ tool }: { tool: ToolItem }) {
+  const record = questionRecord(tool);
+  if (!record) return null;
+  const known = record.rows.some((row) => row.answer !== undefined);
+  return (
+    <Step icon={RECORD_ICON[record.status]} label={record.summary} className={`qa qa-${record.status}`} anchor={tool.id}>
+      <div className="body answered-body">
+        {record.rows.map((row, i) => (
+          <div key={i} className="answered-q">
+            <b>{row.title}</b>
+            <QuestionText text={row.question} />
+            {row.answer !== undefined ? <p className="answered-a">你答：{row.answer}</p> : null}
+          </div>
+        ))}
+        {record.status === "replied" ? <p className="answered-a">你回复：{record.reply}</p> : null}
+        {record.status === "answered" && !known && tool.result ? <pre className="output">{linkify(tool.result)}</pre> : null}
+      </div>
+    </Step>
   );
 }
