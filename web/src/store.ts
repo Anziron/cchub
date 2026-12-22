@@ -645,6 +645,17 @@ export class Store {
     });
   }
 
+  /**
+   * 点开模型菜单时再问一次最新的模型列表（服务器的 CLI 升级后，已经问过的进程不会再问）。问这个会话的进程，
+   * 它不在运行（或在新会话页）就找一个运行中的；都不在就不问，菜单用本地那份。菜单先显示本地那份，回复到了再换。
+   */
+  refreshModels(session?: Session): void {
+    const target = session?.running ? session : [...this.sessions.values()].find((s) => s.running);
+    if (!target) return;
+    this.initialized.delete(target.id);
+    this.requestInit(target);
+  }
+
   draft(key: string): string {
     return this.drafts[key] ?? "";
   }

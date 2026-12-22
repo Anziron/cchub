@@ -522,6 +522,22 @@ test("第一次打开：没有地址先弹设置，视图是首页，其余都�
   assert.equal(store.pane, null);
 });
 
+test("会话里点开模型菜单：这个会话的进程问过也再问一次，拿最新的模型列表", () => {
+  const { store, hub, session } = setup();
+  assert.equal(hub.controls("initialize").length, 1, "窗口打开时问过一次");
+  store.refreshModels(session);
+  assert.equal(hub.controls("initialize").length, 2);
+});
+
+test("新会话页点开模型菜单：问一个运行中的进程；一个都没在运行就不问，用本地那份", () => {
+  const { store, hub } = setup();
+  store.refreshModels();
+  assert.equal(hub.controls("initialize").length, 2);
+  const idle = setup(false);
+  idle.store.refreshModels();
+  assert.equal(idle.hub.controls("initialize").length, 0);
+});
+
 test("initialize 回复里的模型和命令存本地，新开窗口先用它们；读不出时用内置的几个别名", () => {
   storage.setItem("cchub.models", "{坏的");
   const { store, hub, session } = setup();

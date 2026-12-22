@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Icon } from "./Icon.tsx";
 import { FONTS, SIZES, THEMES, type Appearance } from "./appearance.ts";
-import { effortsFor, findModel, hubHost, hubUrl, modelDisplayName, pickableModels, runningTasks, type ModelOption, type SlashCommand } from "./model.ts";
+import { effortsFor, findModel, hubHost, hubUrl, modelDisplayName, pickableModels, runningTasks, splitModels, type ModelOption, type SlashCommand } from "./model.ts";
 import { backgroundStatus, isAndroid, requestBatteryUnrestricted, type BackgroundStatus } from "./platform.ts";
 import { deviceList, formatAgo, SERVER_GROUP } from "./sidebar.ts";
 
@@ -278,8 +278,9 @@ function DefaultStar({ on, title, onSet }: { on: boolean; title: string; onSet: 
  * 拖滑块、点档位都不关菜单；强度不是默认强度时标题行右边可以恢复默认。
  * 默认用星号设：模型列表每行一个（实心是默认模型），“推理强度”标题旁一个（把当前档设为默认）。
  * CLI 的 `default` 项不列出，它指向的模型（或用户选的默认）就是 `defaultModel`。
+ * 模型列表只列前几个，其余收在“更多模型”里（`splitModels`）；每次点开菜单都 `onOpen` 问一次最新的列表。
  */
-export function ModelMenu({ models, model, nextModel, effort, defaultModel, defaultEffort, onChange, onEffort, onDefaults }: {
+export function ModelMenu({ models, model, nextModel, effort, defaultModel, defaultEffort, onOpen, onChange, onEffort, onDefaults }: {
   models: ModelOption[];
   model?: string;
   /** 一轮进行中选的模型，下一轮才生效。 */
@@ -288,23 +289,27 @@ export function ModelMenu({ models, model, nextModel, effort, defaultModel, defa
   defaultModel?: string;
   /** “恢复默认”恢复到的强度，undefined 表示跟随模型。 */
   defaultEffort?: string;
+  /** 菜单打开：问服务器要最新的模型列表，回来前先用手上这份。 */
+  onOpen: () => void;
   onChange: (value: string) => void;
   onEffort: (effort?: string) => void;
   onDefaults: (change: { model?: string; effort?: string | null }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const list = pickableModels(models);
   const current = findModel(list, model);
+  const { shown, more } = splitModels(list, [current?.value, defaultModel]);
   const modelName = current?.displayName ?? (model ? modelDisplayName(model) : "默认模型");
   const efforts = effortsFor(current);
   const index = efforts.findIndex((e) => e.value === effort);
   const effortLabel = index >= 0 ? efforts[index].label : undefined;
   // 没设过强度时滑块停在“中”附近，只是示意，标题显示“默认”。
   const position = index >= 0 ? index : Math.max(0, efforts.findIndex((e) => e.value === "medium"));
-  const close = () => { setOpen(false); setPicking(false); };
-  const fit = useMenuFit(ref, open, [picking, models.length]);
+  const close = () => { setOpen(false); setPicking(false); setShowMore(false); };
+  const fit = useMenuFit(ref, open, [picking, showMore, models.length]);
   // 最高档有“升级”的波动动效（CSS），切到别的档位就停。
   useEffect(() => {
     if (!open) return;
@@ -326,7 +331,7 @@ export function ModelMenu({ models, model, nextModel, effort, defaultModel, defa
         }
       }}
     >
-      <button type="button" className="model" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
+      <button type="button" className="model" aria-haspopup="menu" aria-expanded={open} onClick={() => { if (open) close(); else { setOpen(true); onOpen(); } }}>
         <span>{modelName}</span>
         {nextModel ? <em title="这一轮剩下的回复仍用旧模型">下一轮生效</em> : null}
         {effortLabel ? <em>{effortLabel}</em> : null}
@@ -335,7 +340,7 @@ export function ModelMenu({ models, model, nextModel, effort, defaultModel, defa
       {!open ? null : picking ? (
         <div className="menu" role="menu" style={fit}>
           <button type="button" className="menu-back" onClick={() => setPicking(false)}><Icon name="back" size={13} />模型</button>
-          {list.map((option) => {
+          {(showMore ? list : shown).map((option) => {
             const isDefault = option.value === defaultModel;
             return (
               <button
@@ -356,6 +361,12 @@ export function ModelMenu({ models, model, nextModel, effort, defaultModel, defa
               </button>
             );
           })}
+          {more.length ? (
+            <button type="button" className="menu-more" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>
+              <span>{showMore ? "收起" : `更多模型（${more.length}）`}</span>
+              <Icon name="down" size={12} />
+            </button>
+          ) : null}
           <p className="menu-foot"><Icon name="star-fill" size={11} />新会话默认用的模型</p>
         </div>
       ) : (

@@ -34,6 +34,7 @@ import {
   defaultEffortFor,
   defaultModelFor,
   pickableModels,
+  splitModels,
   commandStatus,
   limitRank,
   mergeRateLimits,
@@ -923,6 +924,26 @@ const CLI_MODELS = [
   { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet 5.5", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
   { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5" },
 ];
+
+// CLI 2.1.354 列出的可选模型（去掉 default 项，顺序照原样），只留 value。
+const LONG_LIST = ["opus", "claude-opus-5-5", "fable", "sonnet", "claude-sonnet-5-5", "haiku", "claude-fable-5-1", "claude-haiku-4-5-20251001"]
+  .map((value) => ({ value, displayName: value }));
+
+test("模型菜单只列前 5 个，其余收进“更多”", () => {
+  const { shown, more } = splitModels(LONG_LIST);
+  assert.deepEqual(
+    [shown.map((m) => m.value), more.map((m) => m.value)],
+    [["opus", "claude-opus-5-5", "fable", "sonnet", "claude-sonnet-5-5"], ["haiku", "claude-fable-5-1", "claude-haiku-4-5-20251001"]],
+  );
+});
+
+test("模型菜单里当前用的、设为默认的模型在后面也照样露出来，按原顺序排", () => {
+  const { shown, more } = splitModels(LONG_LIST, ["claude-haiku-4-5-20251001", "haiku"]);
+  assert.deepEqual(
+    [shown.map((m) => m.value), more.map((m) => m.value)],
+    [["opus", "claude-opus-5-5", "fable", "sonnet", "claude-sonnet-5-5", "haiku", "claude-haiku-4-5-20251001"], ["claude-fable-5-1"]],
+  );
+});
 
 test("模型列表去掉 CLI 的 default 项；没设默认时默认是它指向的具体模型", () => {
   assert.deepEqual(pickableModels(CLI_MODELS).map((m) => m.value), ["opus", "sonnet", "claude-haiku-4-5-20251001"]);
