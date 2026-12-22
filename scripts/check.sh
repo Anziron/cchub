@@ -194,6 +194,9 @@ step_rules() {
     rule "不用 mask-image 做渐隐" \
         "用吸顶 / 吸底的渐变伪元素（见 styles.css 的 .stream::before）：带遮罩的区域里有转圈、呼吸点这类无限动画时，整块每帧重新合成，GPU 一直忙" \
         mask_used
+    rule "样式表里不单独定义 .body" \
+        "主区域的横排布局叫 .main-body；.body 是展开内容的通用名（.step .body），单独定义会把它们都带成横排（12-16、12-21 各撞过一次）" \
+        grep -nE '^[[:space:]]*\.body[[:space:]]*[,{]' web/src/styles.css
     rule "不把 HTML 字符串塞进界面" \
         "用 React 渲染文本或元素：工具输出、模型回复里都可能带 HTML" \
         web_grep 'innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML'

@@ -108,7 +108,7 @@ function Questions({ ask, session, store }: Props) {
   };
   return (
     <article className="ask">
-      <Head text="它有个问题" />
+      <Head text={ask.questions.length > 1 ? `它有 ${ask.questions.length} 个问题` : "它有个问题"} />
       {ask.questions.map((question) => (
         <QuestionBlock
           key={question.question}
@@ -184,12 +184,12 @@ export function AnsweredQuestion({ tool }: { tool: ToolItem }) {
       <div className="body answered-body">
         {record.rows.map((row, i) => (
           <div key={i} className="answered-q">
-            <b>{row.title}</b>
+            <h4>{row.title}</h4>
             <QuestionText text={row.question} />
-            {row.answer !== undefined ? <p className="answered-a">你答：{row.answer}</p> : null}
+            {row.answer !== undefined ? <p className="answered-a"><small>你答</small>{row.answer}</p> : null}
           </div>
         ))}
-        {record.status === "replied" ? <p className="answered-a">你回复：{record.reply}</p> : null}
+        {record.status === "replied" ? <p className="answered-a"><small>你回复</small>{record.reply}</p> : null}
         {record.status === "answered" && !known && tool.result ? <pre className="output">{linkify(tool.result)}</pre> : null}
       </div>
     </Step>

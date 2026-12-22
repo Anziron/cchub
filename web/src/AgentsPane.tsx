@@ -306,7 +306,7 @@ export function AgentsMain({ store }: { store: Store }) {
       {conn === "disconnected" || (conn === "connecting" && store.url) ? (
         <div className="notice on"><Icon name="alert" /><span>与服务器的连接已断开。正在重连…</span></div>
       ) : null}
-      <div className="body">
+      <div className="main-body">
         <div className="chat">
           <div className="ag-scroll">
             <div className="ag-column">

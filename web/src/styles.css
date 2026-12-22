@@ -284,8 +284,9 @@ body.paused .state.wait::after, body.paused .state.busy::after, body.paused .pul
 html, body, #root { height: 100%; }
 .sep { color: var(--faint); }
 .output { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--mono); letter-spacing: 0; }
-.ask .question h3 { margin-top: 9px; }
-.ask .question + .question { margin-top: 18px; }
+/* 每题的标题：粗体（中文字体大多没有 500 这一档，设 500 显示出来和正文一样），题和题之间一条细线 */
+.ask .question h3 { margin: 10px 0 2px; font: 600 15.5px/1.5 var(--sans); letter-spacing: 0; }
+.ask .question + .question { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--line); }
 /* 问题全文（12-21）：照正文分段，网址是“打开 / 复制”（Markdown.tsx 的 LinkChips）；有标题时紧跟标题 */
 .ask .q .reply { margin: 8px 0 0; font-size: 15px; line-height: 1.75; }
 .ask .question h3 + .q .reply { margin-top: 2px; }
@@ -573,7 +574,7 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 .badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: 600 10.5px/16px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
 .notice { display: flex; flex: none; align-items: center; gap: 10px; width: min(var(--column), calc(100% - 48px)); margin: 2px auto 6px; padding: 8px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 12.5px; }
 .notice button { margin-left: auto; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
-.body { display: flex; flex: 1; min-height: 0; }
+.main-body { display: flex; flex: 1; min-height: 0; }
 .chat { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* 弹出菜单（下拉、窗格、会话操作、过滤） */
@@ -750,10 +751,14 @@ a.link:hover { text-decoration-thickness: 2px; }
 /* 答完的提问（AskCard.tsx 的 AnsweredQuestion）：原位一行“标题：你答 …”，点开看完整问题 */
 .step.qa > summary { color: var(--text-2); }
 .step.qa-answered > summary > svg:first-child, .step.qa-replied > summary > svg:first-child { color: var(--accent); }
-.answered-body .answered-q + .answered-q { margin-top: 12px; }
-.answered-body .answered-q > b { color: var(--text-2); font-weight: 500; }
-.answered-body .q .reply { margin: 2px 0 0; }
-.answered-a { margin: 4px 0 0; color: var(--text-2); }
+.answered-body { max-width: 640px; }
+.answered-body .answered-q { padding: 8px 0 10px; }
+.answered-body .answered-q + .answered-q { border-top: 1px solid var(--line); }
+.answered-body h4 { margin: 0; color: var(--text); font: 600 13px/1.6 var(--sans); }
+.answered-body .q .reply, .answered-body .q .reply p, .answered-body .q .reply li { margin-top: 0; margin-bottom: 0; color: var(--muted); }
+.answered-body .q .reply > * + * { margin-top: 4px; }
+.answered-a { margin: 4px 0 0; color: var(--text); }
+.answered-a small { margin-right: 8px; color: var(--faint); font-size: 12px; }
 .step .body { margin: 2px 0 8px 21px; color: var(--faint); line-height: 1.7; }
 .step .body .reply, .step .body .reply p, .step .body .reply li { font: inherit; }
 .step .body .reply h3, .step .body .reply h4, .step .body .reply h5, .step .body .reply h6 { margin: 10px 0 4px; font: 600 13px/1.6 var(--sans); }
@@ -779,8 +784,6 @@ a.link:hover { text-decoration-thickness: 2px; }
 .exec-status.warn { color: var(--warn); }
 .exec-status.bad { color: var(--del); }
 .exec-status.quiet { color: var(--faint); }
-/* 全局的 .body 是横排的 flex（主区域布局），这里的原文要竖着排满 */
-.step .body.exec-body { display: block; }
 .gc-call { margin: 2px 0; }
 .gc-reason { margin: 0 0 6px 21px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 .gc-reason.bad { color: var(--del); }
@@ -1311,7 +1314,7 @@ button.proc-row:hover { background: var(--hover); }
 /* 窗格打开时对话区太窄就盖住对话区 */
 @media (min-width: 861px) and (max-width: 1080px) {
   .pane { position: absolute; top: 0; right: 0; bottom: 0; z-index: 25; width: min(var(--pane-w), 100%); box-shadow: var(--shadow); }
-  .body { position: relative; }
+  .main-body { position: relative; }
 }
 /* 手动收起会话栏，或消息区太窄时改成浮层（点图标栏展开，选会话或点外面收回）。窄屏抽屉不走这里。 */
 @media (min-width: 861px) {

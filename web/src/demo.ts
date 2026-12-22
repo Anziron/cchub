@@ -435,6 +435,22 @@ const askLongLines = [
   askUse("ak5", askLogin),
   JSON.stringify({ type: "control_request", request_id: "ak-r5", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "ak5", input: askLogin, requires_user_interaction: true } }),
 ];
+/** `?s=ask-many`（12-22）：一次问四题的提问，前面是答完的记录（`&click=.step.qa>summary` 点开看每题一段），后面是还在等的卡片。 */
+const askMany = { questions: [
+  { header: "导出格式", question: "账单导出成哪种格式？\n现在只有网页能看，对账的人要拿去表格里算。", multiSelect: false, options: [{ label: "Excel（推荐）", description: "能直接算，带每月一页" }, { label: "CSV", description: "谁都能打开，没有分页和格式" }] },
+  { header: "谁能导出", question: "哪些人能导出？\n已经定的：普通成员只能看自己的。", multiSelect: false, options: [{ label: "只有管理员（推荐）", description: "账单里有所有人的用量" }, { label: "所有人", description: "每人只能导出自己的" }] },
+  { header: "放在哪", question: "导出按钮放在哪？", multiSelect: false, options: [{ label: "列表右上角（推荐）", description: "和筛选在一排，先筛再导" }, { label: "每一行后面", description: "一次只导一个月" }] },
+  { header: "其余做法", question: "其余的我按下面这样做，约 1 小时。可以吗？\n- **金额**：保留两位小数，和页面上一致\n- **时间**：按北京时间，写到分钟\n- **大文件**：超过 5 万行分成几份，打成一个压缩包", multiSelect: false, options: [{ label: "可以，就这样做（推荐）", description: "现在开工" }, { label: "先给我看样表", description: "做一份假数据的，看过再写正式的" }] },
+] };
+const askManyAnswers = Object.fromEntries(askMany.questions.map((q, i) => [q.question, i === 3 ? "分成几份是啥意思，别的没问题" : q.options[0]!.label]));
+const askManyLines = [
+  user("账单页加一个导出。"),
+  assistant("m-am1", [{ type: "tool_use", id: "am1", name: "AskUserQuestion", input: askMany }]),
+  JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "am1", content: "Your questions have been answered." }] }, tool_use_result: { ...askMany, answers: askManyAnswers } }),
+  assistant("m-am2t", [{ type: "text", text: "“分成几份”是说：一个表格放不下五万行以上，就拆成几个文件，下载下来是一个压缩包。\n\n还有几处要你定。" }]),
+  assistant("m-am2", [{ type: "tool_use", id: "am2", name: "AskUserQuestion", input: askMany }]),
+  JSON.stringify({ type: "control_request", request_id: "am-r2", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "am2", input: askMany, requires_user_interaction: true } }),
+];
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
@@ -450,6 +466,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ]).flat() },
   // `?s=long`：超过 20 轮、夹着工具行和长回复的会话，检查打开和切回时是否贴底。
   ...(params.get("s") === "ask-long" ? [{ id: "ask-long", title: "长网址提问", running: true, lines: askLongLines }] : []),
+  ...(params.get("s") === "ask-many" ? [{ id: "ask-many", title: "账单导出", running: true, lines: askManyLines }] : []),
   ...(params.get("s") === "long" ? [{ id: "long", title: "长会话", running: false, lines: Array.from({ length: 60 }, (_, i) => [
     user(`长会话第 ${i + 1} 轮`),
     ...Array.from({ length: i % 4 }, (_, k) => [

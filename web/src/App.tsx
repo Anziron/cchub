@@ -69,7 +69,7 @@ function HomeMain({ store }: { store: Store }) {
         <div className="notice on"><Icon name="alert" /><span>{store.error}</span><button onClick={() => store.dismissError()}>知道了</button></div>
       ) : null}
       {session ? (
-        <div className="body">
+        <div className="main-body">
           <div className="chat" data-chat-session={session.id}>
             {store.pane !== "todos" ? <TodoBar todos={session.thread.todos} onOpen={() => store.openPane("todos")} /> : null}
             <ThreadView key={session.id} store={store} session={session} />
@@ -78,7 +78,7 @@ function HomeMain({ store }: { store: Store }) {
           <PaneView store={store} session={session} />
         </div>
       ) : (
-        <div className="body">
+        <div className="main-body">
           <div className="chat"><Welcome store={store} /></div>
           <PaneView store={store} />
         </div>

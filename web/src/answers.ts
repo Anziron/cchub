@@ -32,6 +32,9 @@ export interface QuestionRecord {
 
 const TITLE_MAX = 24;
 
+/** 选项末尾的“（推荐）”：收起的那一行里不写（一次几题时占掉大半行），点开看到的照原样。多选的几项用“, ”连着。 */
+const RECOMMENDED = /\s*[（(](?:推荐|Recommended)[）)](?=$|, )/g;
+
 function titleOf(question: string, header: unknown): string {
   if (typeof header === "string" && header.trim()) return header.trim();
   const first = question.split("\n")[0]!.trim();
@@ -66,6 +69,6 @@ export function questionRecord(tool: ToolItem): QuestionRecord | null {
     return { status: "replied", rows, reply, summary: `${titles}：你回复 ${reply}` };
   }
   if (tool.isError) return { status: "none", rows, summary: `${titles}：没有回答` };
-  const said = rows.map((row) => `${row.title}：${row.answer !== undefined ? `你答 ${row.answer}` : "已回答"}`);
+  const said = rows.map((row) => `${row.title}：${row.answer !== undefined ? `你答 ${row.answer.replace(RECOMMENDED, "")}` : "已回答"}`);
   return { status: "answered", rows, summary: said.length ? said.join("；") : "提问：已回答" };
 }

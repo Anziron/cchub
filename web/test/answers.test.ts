@@ -32,6 +32,14 @@ test("一次问几题：每题一段，用“；”连起来", () => {
   assert.equal(record?.summary, "颜色：你答 蓝；尺寸：你答 大, 特大");
 });
 
+test("收起的那一行不带选项末尾的“（推荐）”；点开看到的答案、打字写的原话都不动", () => {
+  const pick = questionRecord(ask([{ question: "放在哪？", header: "位置" }, { question: "谁能看？", header: "权限" }], { result: answered("…"), answers: { "放在哪？": "列表右上角（推荐）", "谁能看？": "管理员 (推荐), 财务" } }));
+  assert.equal(pick?.summary, "位置：你答 列表右上角；权限：你答 管理员, 财务");
+  assert.deepEqual(pick?.rows.map((row) => row.answer), ["列表右上角（推荐）", "管理员 (推荐), 财务"]);
+  const typed = questionRecord(ask([{ question: "放在哪？", header: "位置" }], { result: answered("…"), answers: { "放在哪？": "按（推荐）的那个来，别的不动" } }));
+  assert.equal(typed?.summary, "位置：你答 按（推荐）的那个来，别的不动");
+});
+
 test("没有 header 时标题取问题第一行，超过 24 个字截断", () => {
   const question = "要不要把这次的改动直接合并进主分支并且马上发一个新版本给大家用\n第二行";
   const record = questionRecord(ask([{ question }], { result: answered("…"), answers: { [question]: "要" } }));

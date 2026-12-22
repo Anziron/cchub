@@ -151,7 +151,7 @@ export const GroupCall = memo(function GroupCall({ entry, output, read }: { entr
   return (
     <div className="gc-call">
       <Step icon={<Icons refs={entry.who.filter((w) => w !== "auto")} />} label={label} tail={tail} className={`exec-step ${TONE[state.status]}`} anchor={entry.tool.id}>
-        {raw ? <div className="body exec-body"><pre className="output">{linkify(raw)}</pre></div> : undefined}
+        {raw ? <div className="body"><pre className="output">{linkify(raw)}</pre></div> : undefined}
       </Step>
       {state.reason ? <p className={`gc-reason ${TONE[state.status]}`}>{state.reason}</p> : null}
       {entry.note ? <p className="gc-reason warn">{entry.note}</p> : null}
