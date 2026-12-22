@@ -53,7 +53,7 @@ curl -fsSL https://github.com/Anziron/cchub/releases/latest/download/install-ser
 | `HUBD_MIN_AVAILABLE_MB` | `100` | 可用内存低于此值时不启动新会话，`0` 表示不检查 |
 | `HUBD_IDLE_MINUTES` | `10` | 会话空闲这么久就结束进程，下次发消息自动恢复；`0` 表示不回收 |
 | `HUBD_WORKSPACE_CMD` | `cc-workspace` | 工作区命令，见下 |
-| `HUBD_USAGE_CMD` | `cchub-usage` | 使用情况统计命令，为空时关闭 |
+| `HUBD_USAGE_CMD` | `cchub-usage` | 使用情况统计命令，为空时关闭。折算费用用的标价由它每天从 Anthropic 官方价目页取一次，取不到就用上次的 |
 | `HUBD_BOTS_DIR` | 空 | bot 对话的目录（绝对路径），见下；为空时没有 bot |
 
 ### 工作区命令
