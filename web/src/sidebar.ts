@@ -40,6 +40,8 @@ export function sidebarStatusSource(main: Session, sides: readonly Session[], wa
 }
 
 export const SERVER_GROUP = "服务器";
+/** 浏览服务器本机目录时发给 hubd 的设备名（同 `server/src/workspace.rs` 的 `SERVER_DEVICE`）。 */
+export const SERVER_DEVICE = "@server";
 
 // 与 store.ts 的 describeCwd 同规则；store 依赖浏览器环境，纯函数测试里不能 import。
 function describeCwd(cwd: string): { project: string; device: string } {
@@ -65,7 +67,7 @@ export interface ProjectGroupData<T extends RowSession> {
 }
 
 /** 排序键：只随用户发言变化，模型输出不影响顺序。 */
-export const sortKey = (s: RowSession) => s.active ?? s.updated;
+export const sortKey = (s: Pick<RowSession, "active" | "updated">) => s.active ?? s.updated;
 
 const byTime = (a: RowSession, b: RowSession) => sortKey(b) - sortKey(a);
 
@@ -123,7 +125,7 @@ export function groupDevices<T extends RowSession>(sessions: T[]): DeviceGroupDa
 }
 
 /** 项目的上级目录（去掉 `/mnt/<设备>`），区分同一设备上的同名项目。 */
-function parentDir(cwd: string): string {
+export function parentDir(cwd: string): string {
   const parts = cwd.split("/").filter(Boolean);
   const start = parts[0] === "mnt" ? 2 : 0;
   return parts.slice(start, -1).join("/") || "/";

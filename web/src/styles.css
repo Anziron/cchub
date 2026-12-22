@@ -947,11 +947,18 @@ a.link:hover { text-decoration-thickness: 2px; }
 .recent-chip svg { color: var(--muted); }
 .recent-chip small { color: var(--faint); font-size: 11px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.chip-btn { display: flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
-.chip-btn:hover { background: var(--hover); color: var(--text); }
-.chip-btn span { overflow: hidden; text-overflow: ellipsis; }
-.chip-btn small { color: var(--faint); font-size: 11.5px; }
-.chip-btn svg { color: var(--muted); }
+/* 新会话页输入框上方的“设备 ▾”“项目 ▾” */
+.chip-dd { min-width: 0; }
+.chip-dd .dd-btn { display: flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+.chip-dd .dd-btn:hover, .chip-dd.open .dd-btn { background: var(--hover); color: var(--text); }
+.chip-dd .dd-btn span { overflow: hidden; text-overflow: ellipsis; }
+.chip-dd .dd-btn small { color: var(--del); font-size: 11.5px; }
+.chip-dd .dd-btn svg { flex: none; color: var(--muted); }
+.chip-dd .menu { min-width: 220px; }
+.chip-dd .mi-label { overflow: hidden; text-overflow: ellipsis; }
+/* 项目多时列表自己滚，“打开别的文件夹…”一直看得见 */
+.chip-dd .mi[role="menuitem"] { position: sticky; bottom: -4px; margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-md) var(--r-md); background: var(--surface); color: var(--text-2); }
+.chip-dd .mi[role="menuitem"]:hover { background: color-mix(in srgb, var(--text) 5%, var(--surface)); }
 /* 右侧窗格 */
 .side-dialog { --pane-w: var(--side-pane-w, 44vw); }
 /* 顶栏：左边现在这个的标题、带着主对话多少内容，右边新开、历史、关闭 */
@@ -1334,7 +1341,7 @@ button.proc-row:hover { background: var(--hover); }
   .btn kbd { display: none; }
   .send { width: 38px; height: 38px; }
   .pick { min-height: 46px; }
-  .tools .model, .mode, .chip-btn, .collab-trigger .dd-btn { height: 36px; }
+  .tools .model, .mode, .chip-dd .dd-btn, .collab-trigger .dd-btn { height: 36px; }
   .usage .dd-btn { width: 40px; height: 36px; }
   .dd.row-more { top: 50%; transform: translateY(-50%); }
   .row-more .dd-btn { width: 40px; height: 40px; opacity: .7; }

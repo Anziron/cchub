@@ -3,10 +3,8 @@ import { Icon } from "./Icon.tsx";
 import { FONTS, SIZES, THEMES, type Appearance } from "./appearance.ts";
 import { effortsFor, findModel, hubHost, hubUrl, modelDisplayName, pickableModels, runningTasks, splitModels, type ModelOption, type SlashCommand } from "./model.ts";
 import { backgroundStatus, isAndroid, requestBatteryUnrestricted, type BackgroundStatus } from "./platform.ts";
-import { deviceList, formatAgo, SERVER_GROUP } from "./sidebar.ts";
+import { deviceList, formatAgo, SERVER_DEVICE, SERVER_GROUP } from "./sidebar.ts";
 
-/** 浏览服务器本机目录时发给 hubd 的设备名（同 `server/src/workspace.rs` 的 `SERVER_DEVICE`）。 */
-const SERVER_DEVICE = "@server";
 import { describeCwd } from "./paths.ts";
 import type { Session, Store } from "./store.ts";
 
@@ -104,7 +102,6 @@ const lastSegment = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/)
 export function WorkspaceDialog({ store }: { store: Store }) {
   const { device, path, parent, entries, error, loading } = store.browse;
   const [manual, setManual] = useState("");
-  const recent = store.recentWorkspaces();
   // 设备列表带在线状态和项目数（原来的设备弹窗并进这里）。
   const states = new Map(deviceList(store.devices, store.mainSessions()).map((d) => [d.name, d]));
   const close = () => store.closeWorkspace();
@@ -115,24 +112,9 @@ export function WorkspaceDialog({ store }: { store: Store }) {
     else store.browseTo(null, null);
   };
   return (
-    <Modal title="选择工作区" onClose={close}>
-      {!device && recent.length ? (
-        <section className="picker">
-          <h3>最近</h3>
-          <div className="list short">
-            {recent.map((cwd) => {
-              const { project, device: where } = describeCwd(cwd);
-              return (
-                <button type="button" key={cwd} className="pick" title={cwd} onClick={() => store.chooseWorkspace(cwd)}>
-                  <Icon name="folder" /><span>{project}</span><small>{where}</small>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+    <Modal title="打开文件夹" onClose={close}>
       {/* 第一版手机端不浏览和挂载新项目。 */}
-      {isAndroid ? (!recent.length ? <p className="empty">还没有用过的工作区，可以手动输入路径。</p> : null) : (
+      {isAndroid ? <p className="empty">手机上还不能浏览设备上的文件夹，先输入服务器上的路径；设备上的项目在 /mnt/设备名/ 下面。</p> : (
       <section className="picker">
         {device ? (
           <div className="crumbs">

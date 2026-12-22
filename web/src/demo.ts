@@ -20,6 +20,9 @@ if (params.get("theme")) localStorage.setItem("cchub.theme", params.get("theme")
 // `?pane=changes` 等：打开指定窗格，`?pane=` 关闭。
 // 窗格每个会话各记各的：给 `?s=` 选中的那个会话打开；不带参数就都不开，免得上一张截图的带到下一张。
 localStorage.setItem("cchub.panes", JSON.stringify({ [params.get("s") ?? NEW_DRAFT]: params.get("pane") }));
+// 新会话页选中的项目（`?cwd=<目录>`，`?cwd=` 是一个都没选过）；用过的项目从会话列表里来。
+localStorage.setItem("cchub.cwd", params.get("cwd") ?? "/mnt/laptop/d/demo-api");
+localStorage.removeItem("cchub.workspaces");
 // `?sidew=<px>` `?panew=<px>`：会话栏、窗格宽度；`?collapsed=1|0`：会话栏收起（和拖动、收起后的存储一样，但每次加载不带参数就清掉）。
 // 截图用的无头浏览器会保留 localStorage，所以不写参数就回到默认，免得上一张的设置带到下一张。
 // `?device=<设备名>`：侧栏设备切换器选中的设备（同样不带就回到“全部设备”）。

@@ -5,17 +5,19 @@ import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
 import { CollabMenu } from "./CollabMenu.tsx";
 import { pendingText } from "./groupChat.ts";
 import { useMentionMenu } from "./MentionMenu.tsx";
-import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.tsx";
+import { Dropdown, Elapsed, formatTokens, MenuItem, Meter, sessionStatus } from "./Common.tsx";
 import { navigateHistory, threadHistory, type HistoryState } from "./history.ts";
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
 import { firstAsk, isResumeCommand, matchCommands, newThread, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
-import { isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
+import { isAndroid, isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
+import { deviceList, SERVER_GROUP } from "./sidebar.ts";
 import { recordSentHistory, sentHistory } from "./storage.ts";
 import type { Session, Store } from "./store.ts";
+import { projectsOn } from "./workspaces.ts";
 
 const INTERRUPT_TIMEOUT_MS = 5000;
 
@@ -457,6 +459,42 @@ export function AppMark() {
   );
 }
 
+/**
+ * 在哪儿干活（用户 12-22：设备是设备、项目是项目）：先选设备，再选这台上用过的项目，最后一项打开别的文件夹。
+ * 换设备会自动选上那台最近用过的项目，一个都没用过就直接打开它的文件夹（`store.chooseDevice`）。
+ */
+function WorkspaceChips({ store }: { store: Store }) {
+  const { project, device } = describeCwd(store.cwd);
+  const recent = store.recentWorkspaces();
+  const devices = [...deviceList(store.devices, store.mainSessions()), { name: SERVER_GROUP, state: "online" as const }];
+  const offline = devices.some((d) => d.name === device && d.state === "offline");
+  const projects = projectsOn(recent, device);
+  const count = (name: string) => projectsOn(recent, name).length;
+  return (
+    <div className="chips">
+      <Dropdown className="chip-dd" align="left" label="选择设备"
+        button={<><Icon name="devices" size={13} /><span>{device || "选择设备"}</span>{offline ? <small className="bad">离线</small> : null}<Icon name="down" size={10} /></>}>
+        {(close) => devices.map((d) => (
+          <MenuItem key={d.name} checked={d.name === device} disabled={d.state === "offline"}
+            label={<span className={`dev-opt ${d.state}`}><i />{d.name}</span>}
+            hint={d.state === "offline" ? "离线" : count(d.name) ? `${count(d.name)} 个项目` : undefined}
+            onClick={() => { close(); if (d.name !== device) store.chooseDevice(d.name); }} />
+        ))}
+      </Dropdown>
+      <Dropdown className="chip-dd" align="left" label="选择项目"
+        button={<><Icon name="folder" size={13} /><span title={store.cwd || undefined}>{project || "选择项目"}</span><Icon name="down" size={10} /></>}>
+        {(close) => (
+          <>
+            {projects.map((p) => <MenuItem key={p.cwd} checked={p.cwd === store.cwd} label={<span title={p.cwd}>{p.project}</span>} hint={p.hint || undefined} onClick={() => { close(); store.chooseWorkspace(p.cwd); }} />)}
+            {/* 手机上不能浏览文件夹，只能输路径，不用先进设备。 */}
+            <MenuItem icon="folder" label={isAndroid ? "输入别的路径…" : "打开别的文件夹…"} onClick={() => { close(); store.openWorkspace(isAndroid ? undefined : device || undefined); }} />
+          </>
+        )}
+      </Dropdown>
+    </div>
+  );
+}
+
 export function Welcome({ store }: { store: Store }) {
   const input = useInput(store, NEW_DRAFT, store.cwd, sentHistory);
   const { text, setText } = input;
@@ -473,7 +511,7 @@ export function Welcome({ store }: { store: Store }) {
       store.openResume();
       return;
     }
-    // 还没选工作区时先选，文字留在输入框里。
+    // 还没选过项目时先选，文字留在输入框里。
     if (!store.cwd) {
       store.openWorkspace();
       return;
@@ -483,7 +521,6 @@ export function Welcome({ store }: { store: Store }) {
   };
   const commands = useCommandMenu(store.commandsFor(), text, input.setTextAtEnd);
   const mention = useMentionMenu(store, text, setText, input.ref);
-  const { project, device } = describeCwd(store.cwd);
   const live = store.mainSessions();
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
   const waiting = live.filter((s) => store.waits(s)).length;
@@ -499,13 +536,7 @@ export function Welcome({ store }: { store: Store }) {
           {running ? <span><i />{running} 个会话正在干活</span> : null}
         </p>
       ) : null}
-      <div className="chips">
-        <button type="button" className="chip-btn" title={store.cwd || undefined} onClick={() => store.openWorkspace()}>
-          <Icon name="folder" size={13} />
-          <span>{project || "选择工作区"}</span>
-          {device ? <small>{device}</small> : null}
-        </button>
-      </div>
+      <WorkspaceChips store={store} />
       <Box menu={mention.menu ?? commands.menu} onSubmit={send}>
         <div className={`box tall${input.hover ? " drop" : ""}`}>
           <FileChips store={store} draftKey={NEW_DRAFT} files={input.files} images={input.images} />

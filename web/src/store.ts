@@ -3,7 +3,8 @@ import type { SessionInfo } from "./generated/SessionInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
-import { sortKey, waitHint, waitsFor } from "./sidebar.ts";
+import { SERVER_DEVICE, SERVER_GROUP, sortKey, waitHint, waitsFor } from "./sidebar.ts";
+import { mergeWorkspaces, projectsOn } from "./workspaces.ts";
 import { pendingText } from "./groupChat.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
@@ -171,6 +172,7 @@ export class Store {
   cache: { open: boolean; info: CacheInfo | null; busy: CacheOp | null; error: string | null } = { open: false, info: null, busy: null, error: null };
   /** 新会话要用的工作区，服务器上的路径。 */
   cwd = saved.cwd.get();
+  private workspaces = saved.workspaces.get();
   showWorkspace = false;
   browse: BrowseState = { device: null, path: null, parent: null, entries: [], error: null, loading: false };
   mounting = false;
@@ -452,6 +454,7 @@ export class Store {
           // 运行中的都订阅，这样才能知道哪个在等人决定。
           if (info.running || info.id === this.selected) this.attach(session);
         }
+        this.rememberWorkspaces(this.sessions.values());
         // 会话目录被清理掉的，记着的窗格也不留。
         for (const id of Object.keys(this.panes)) if (id !== NEW_DRAFT && !this.sessions.has(id)) this.setPane(id, null);
         {
@@ -934,11 +937,18 @@ export class Store {
     this.changed();
   }
 
-  /** 选择工作区弹窗：顺带刷新设备在线状态（设备列表里显示）。 */
-  openWorkspace(): void {
+  /** 新会话页换设备：选上这台最近用过的项目；一个都没用过就直接打开它的文件夹，没选的话还是原来的。 */
+  chooseDevice(device: string): void {
+    const last = projectsOn(this.recentWorkspaces(), device)[0];
+    if (last) this.chooseWorkspace(last.cwd);
+    else this.openWorkspace(device);
+  }
+
+  /** 打开文件夹弹窗：带 `device` 直接进那台设备，不带先选设备。顺带刷新设备在线状态（设备列表里显示）。 */
+  openWorkspace(device?: string): void {
     this.showWorkspace = true;
     this.mountError = null;
-    this.browseTo(null, null);
+    this.browseTo(device === SERVER_GROUP ? SERVER_DEVICE : device ?? null, null);
     this.requestDevices();
   }
 
@@ -966,14 +976,19 @@ export class Store {
     this.cwd = cwd;
     this.showWorkspace = false;
     saved.cwd.set(cwd);
+    // 新打开的文件夹马上进列表；用过的不动，不然点一下就换了位置。
+    if (!this.workspaces[cwd]) this.rememberWorkspaces([{ cwd, updated: Date.now() / 1000 }]);
     this.changed();
   }
 
-  /** 选过的工作区，最近用过的在前。临时目录是测试留下的，不列出来。 */
+  private rememberWorkspaces(sessions: Iterable<{ cwd?: string; updated: number; active?: number | null }>): void {
+    this.workspaces = mergeWorkspaces(this.workspaces, sessions, Date.now() / 1000);
+    saved.workspaces.set(this.workspaces);
+  }
+
+  /** 用过的项目目录，最近用过的在前。 */
   recentWorkspaces(): string[] {
-    const sessions = [...this.sessions.values()].sort((a, b) => sortKey(b) - sortKey(a));
-    const cwds = sessions.flatMap((s) => (s.cwd && !s.cwd.startsWith("/tmp/") ? [s.cwd] : []));
-    return [...new Set(cwds)];
+    return Object.keys(this.workspaces);
   }
 
   private sendUser(session: Session, text: string, images: MessageImage[] = []): void {
