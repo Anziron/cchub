@@ -387,6 +387,7 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
               effort={newSide ? (effort === undefined ? session.thread.effort : effort ?? undefined) : thread.effort}
               defaultModel={store.defaultModel}
               defaultEffort={store.defaultEffort}
+              onOpen={() => store.refreshModels(session)}
               onChange={(value) => newSide ? chooseModel(value) : store.setModel(session, value)}
               onEffort={(value) => newSide ? chooseEffort(value ?? null) : store.setEffort(session, value)}
               onDefaults={(change) => store.setDefaults(change)}
@@ -536,6 +537,7 @@ export function Welcome({ store }: { store: Store }) {
               effort={effort}
               defaultModel={store.defaultModel}
               defaultEffort={store.defaultEffort}
+              onOpen={() => store.refreshModels()}
               onChange={setModel}
               onEffort={(value) => setEffort({ value })}
               onDefaults={(change) => store.setDefaults(change)}

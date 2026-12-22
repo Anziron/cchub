@@ -305,6 +305,10 @@ html, body, #root { height: 100%; }
 /* 工作区按钮和模型菜单 */
 .look-wrap { position: relative; }
 .menu-back { justify-content: flex-start !important; gap: 4px !important; color: var(--muted) !important; font-size: 12px; }
+/* 模型列表末尾的“更多模型（N）/ 收起”：比模型行轻，箭头展开后朝上。 */
+.menu-more { justify-content: flex-start !important; gap: 4px !important; color: var(--muted) !important; font-size: 12px; }
+.menu-more svg { color: var(--muted) !important; transition: transform 0.15s; }
+.menu-more[aria-expanded="true"] svg { transform: rotate(180deg); }
 .effort-card { width: 270px; overflow: visible; }
 .menu.effort-card > .effort-model svg { color: var(--muted); }
 .effort-head { display: flex; align-items: center; justify-content: space-between; padding-right: 6px; }

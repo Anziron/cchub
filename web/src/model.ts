@@ -1259,6 +1259,20 @@ function controlReply(line: string, requestId: string): Json | null {
 /** 可选的模型：去掉 CLI 的 `default` 项（它只是指向某个具体模型，那个模型另有一项）。 */
 export const pickableModels = (models: ModelOption[]): ModelOption[] => models.filter((m) => m.value !== "default");
 
+/** 模型菜单直接列出的个数，其余收进“更多”。 */
+export const SHOWN_MODELS = 5;
+
+/**
+ * 模型菜单分两段：CLI 列表的前 `SHOWN_MODELS` 个（CLI 把新的、推荐的排在前面），其余收起。
+ * `keep` 里的（当前用的、设为默认的）在后面也露出来，不然选中的勾和默认的星看不到。
+ */
+export function splitModels(list: ModelOption[], keep: (string | undefined)[] = []): { shown: ModelOption[]; more: ModelOption[] } {
+  const shown: ModelOption[] = [];
+  const more: ModelOption[] = [];
+  list.forEach((option, i) => (i < SHOWN_MODELS || keep.includes(option.value) ? shown : more).push(option));
+  return { shown, more };
+}
+
 /** 默认模型：用户选过且还在列表里就用它，否则用 CLI 的 `default` 指向的那个具体模型；都不知道时 undefined（不带 `--model`）。 */
 export function defaultModelFor(models: ModelOption[], saved?: string): string | undefined {
   const list = pickableModels(models);
