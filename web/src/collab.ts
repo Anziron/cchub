@@ -1,14 +1,15 @@
 /**
- * 输入框「协同」的纯逻辑（设计 D11；样子是用户 12-15 晚定的，方案 `plans/agents-collab.md`）：分三层——开关（这个对话
- * 找不找别的智能体）→ 开着时自动 / 手动 → 手动时选哪家、再可选模型（强度不选，托管定）。谁参与了不在这里，写在对话里。
+ * 输入框「协同」的纯逻辑（设计 D11；样子是用户 12-15 晚定的，方案 `plans/agents-collab.md`；12-22 减了说明、手动改成按台列，
+ * `plans/side-tidy.md`）：分三层——开关（这个对话找不找别的智能体）→ 开着时自动 / 手动 → 手动时选哪一台上的哪家、再可选
+ * 模型。没选模型就是 Claude 每次按任务自己选（不是官方默认），强度也由它选。谁参与了不在这里，写在对话里。
  * 对话里的开关说了算：开着自动时 Claude 按分档自己派活、找人讨论；手动等于点了名，只找选的那家；关着时没点名的都被拦
  * （用户在消息里点名的照样找）。存在服务器上（`cc-agents session-set`，按 cchub 的会话 ID；状态在 `agentsStore.ts`）：
  * 选过的都明确存下（开着自动也存 `{"mode":"auto"}`）；没设过的跟“新对话默认开不开”（登记表 `settings.auto`，设备页改）。
  * 每条用户消息前由钩子告诉 Claude（agent-config 的 `collab-context`）。新会话页和还没开始的侧边对话还没有会话 ID：选的先
- * 记在窗口里，开会话时先存到新 ID 上再启动（`store.ts`），没动过的跟默认。12-12 的旧 exe 存过的强度照样显示。
+ * 记在窗口里，开会话时先存到新 ID 上再启动（`store.ts`），没动过的跟默认。
  * 显示名用 `agentName`（codex 叫 ChatGPT），存的、发给服务器的都是种类。
  */
-import { agentName, agentText, COLLAB_AUTO, type AgentInfo, type AgentList, type Collab } from "./agents.ts";
+import { agentName, agentText, COLLAB_AUTO, deviceName, type AgentInfo, type AgentList, type Collab } from "./agents.ts";
 
 /** `<设备>/<种类>` 或种类 → 种类。 */
 export const kindOf = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
@@ -31,14 +32,11 @@ export function collabButton(c: Collab, agents: AgentInfo[] = []): { text: strin
   return c.mode === "none" ? { text: "已关", icon: "ban", logo: null } : { text: "自动", icon: "agents", logo: null };
 }
 
-/** 旧 exe 存的模型、强度（新界面只选模型）。 */
-export const legacyDetail = (c: Collab): string => (c.mode === "only" ? [c.model, c.effort].filter(Boolean).join(" · ") : "");
-
 /** 按钮的悬停说明。 */
 export function collabLabel(c: Collab): string {
   if (c.mode === "none") return "协同：关着";
   if (c.mode === "auto") return "协同：开着，自动";
-  const detail = legacyDetail(c);
+  const detail = [c.model, c.effort].filter(Boolean).join(" · ");
   return `协同：手动，只用 ${agentText(c.agent)}${detail ? `（${detail}）` : ""}`;
 }
 
@@ -56,38 +54,48 @@ export const KIND_ORDER = ["codex", "grok", "antigravity"];
 const rank = (kind: string) => (KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length);
 export const kindsIn = (agents: AgentInfo[]) => [...new Set(agents.map((a) => a.exec))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 
-/** “自动”下面那行：能用的里谁接派活（设备上的 codex、服务器上的都接，按登记表的 `works`）、谁接讨论。这个对话开着就照开着说（和“新对话默认”无关）。 */
-export function autoHint(list: Pick<AgentList, "agents"> | undefined | null): string {
-  if (!list) return "Claude 自己挑派活、找谁讨论";
-  const ok = list.agents.filter(usable);
-  const runs = kindsIn(ok.filter((a) => a.works)).map(agentName);
-  const talks = kindsIn(ok.filter((a) => a.talk)).map(agentName);
-  const parts = [runs.length ? `派活给 ${runs.join("、")}` : "", talks.length ? `讨论问 ${talks.join("、")}` : ""].filter(Boolean);
-  return parts.length ? `Claude 自己挑：${parts.join("，")}` : "现在没有能用的智能体，Claude 自己做";
-}
+/** 开着自动、却一个能用的都没有：选单里说一声，不然不知道为什么没人干活。登记表没读到不算。 */
+export const nobodyUsable = (list: Pick<AgentList, "agents"> | undefined | null): boolean => !!list && !list.agents.some(usable);
 
-/** 手动时各家一行（按种类；界面写 `agentName`）：只写名字，用不了的写一个原因（用户 12-15 定）。 */
-export interface KindRow {
+/** 手动时每一台一行。 */
+export interface AgentRow {
+  /** `<设备>/<种类>`，选了就存它。 */
+  key: string;
   kind: string;
-  /** 这一种都用不了的原因（已停用、暂停中、未登录…）；能用是空串。 */
-  reason: string;
+  /** 右边小字：在哪台设备上；用不了的接着写原因，离线、只能讨论的也写。 */
+  where: string;
   disabled: boolean;
   checked: boolean;
 }
 
-/** 按种类列：有一台能用就能选；都用不了的写第一台的原因、不能选。手动选的那种已不在登记表也列出来（打勾），好改掉。 */
-export function kindRows(agents: AgentInfo[], collab: Collab): KindRow[] {
-  const chosen = collab.mode === "only" ? kindOf(collab.agent) : null;
-  const rows: KindRow[] = kindsIn(agents).map((kind) => {
-    const all = agents.filter((a) => a.exec === kind);
-    const ok = all.some(usable);
-    return { kind, reason: ok ? "" : whyNot(all[0]!), disabled: !ok, checked: kind === chosen };
+/** 一个种类里的先后，和服务器挑人（`cc-agents pick`）一样：服务器上的在前，再是项目那台设备（`device`）上的，再是别的。 */
+const place = (a: AgentInfo, device: string) => (a.device === "server" ? 0 : a.device === device ? 1 : 2);
+const inOrder = (agents: AgentInfo[], device: string) => kindsIn(agents).flatMap((kind) =>
+  agents.filter((a) => a.exec === kind).sort((a, b) => place(a, device) - place(b, device) || a.device.localeCompare(b.device)));
+
+/** 手动选的是哪一台：旧版只存了种类的，照服务器会挑的那台（能用的第一台）。 */
+function chosen(agents: AgentInfo[], collab: Collab, device: string): AgentInfo | undefined {
+  if (collab.mode !== "only") return undefined;
+  const ref = collab.agent;
+  if (ref.includes("/")) return agents.find((a) => a.key === ref);
+  const same = inOrder(agents, device).filter((a) => a.exec === ref);
+  return same.find(usable) ?? same[0];
+}
+
+/** 手动时列的各台。设备上的只能做那台设备上的项目，别的项目找它只能讨论。选中的那台不在登记表里了也列出来，好改掉。 */
+export function agentRows(agents: AgentInfo[], collab: Collab, device: string): AgentRow[] {
+  const picked = chosen(agents, collab, device);
+  const rows = inOrder(agents, device).map((a): AgentRow => {
+    const ok = usable(a);
+    const works = a.works && (!device || a.device === "server" || a.device === device);
+    const note = !ok ? whyNot(a) : a.online === false ? "离线" : works ? "" : "只讨论";
+    return { key: a.key, kind: a.exec, where: [deviceName(a.device), note].filter(Boolean).join(" · "), disabled: !ok, checked: a === picked };
   });
-  if (chosen && !rows.some((r) => r.kind === chosen)) rows.push({ kind: chosen, reason: "登记表里没有了", disabled: false, checked: true });
+  if (collab.mode === "only" && !picked) rows.push({ key: collab.agent, kind: kindOf(collab.agent), where: "登记表里没有了", disabled: false, checked: true });
   return rows;
 }
 
-/** 手动选的那家能选的模型。 */
+/** 手动选的那台能选的模型。 */
 export interface ModelRow {
   id: string;
   name: string;
@@ -95,22 +103,6 @@ export interface ModelRow {
   checked: boolean;
 }
 
-/**
- * 手动选了一家后的模型：这种各台的模型合在一起（同 ID 算一个，能用的那几台在前），写了 `<设备>/<种类>` 的只看那一台；
- * `fallback` 是“托管的默认”实际是哪个（能用的第一台的默认模型；没有写“设备上的默认”）。只有一个模型时界面不出这一行。
- */
-export function modelChoices(agents: AgentInfo[], collab: Collab): { rows: ModelRow[]; fallback: string } {
-  if (collab.mode !== "only") return { rows: [], fallback: "" };
-  const ref = collab.agent;
-  const pool = agents.filter((a) => (ref.includes("/") ? a.key === ref : a.exec === ref));
-  const ordered = [...pool.filter(usable), ...pool.filter((a) => !usable(a))];
-  const rows: ModelRow[] = [];
-  for (const a of ordered) {
-    for (const m of a.models) {
-      if (!rows.some((r) => r.id === m.id)) rows.push({ id: m.id, name: m.name || m.id, desc: m.desc || m.notes, checked: m.id === collab.model });
-    }
-  }
-  const first = ordered[0];
-  const fallback = first?.model ? rows.find((r) => r.id === first.model)?.name ?? first.model : "设备上的默认";
-  return { rows, fallback };
-}
+/** 手动选了一台后能选的模型；一个都不选就是 Claude 自己选。只有一个模型时界面不出“模型”这一行。 */
+export const modelChoices = (agents: AgentInfo[], collab: Collab, device: string): ModelRow[] =>
+  chosen(agents, collab, device)?.models.map((m) => ({ id: m.id, name: m.name || m.id, desc: m.desc || m.notes, checked: collab.mode === "only" && m.id === collab.model })) ?? [];

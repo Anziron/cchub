@@ -6,8 +6,8 @@
 // `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
 // `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model|effort|version|notes|log|changes，总览的 rules）。
 // `?scene=agents-old-add` 服务器没给 addable / adding（没有“添加智能体”）。
-// 输入框「协同」：`?collab=only|model|none|legacy` 每个对话一开始的样子（model 是手动选了 codex 和模型，legacy 是旧 exe 存的带模型、
-// 强度），`?autoassign=off` 新对话默认关（默认开，和正式登记表一样）；
+// 输入框「协同」：`?collab=only|model|none` 每个对话一开始的样子（model 是手动选了 codex 和模型），`?autoassign=off` 新对话
+// 默认关（默认开，和正式登记表一样）；
 // `?people=1|2|3` 是参与者回复里带几个（3 个时 codex 在跑；选单不再显示）。
 // 群聊（`?s=group`，12-16）：待批准 `approvals` 和点卡片 `decide`（`?decide=late` 回“已经在「派活」对话里定了”）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
@@ -278,12 +278,11 @@ function people(): Obj[] {
   return all.slice(0, Math.max(0, Math.min(3, n)));
 }
 
-/** `?collab=only|model|none|legacy`（`codex` 是旧参数，同 only）：每个对话一开始的样子。 */
+/** `?collab=only|model|none`（`codex` 是旧参数，同 only）：每个对话一开始的样子。 */
 function presetCollab(): Obj | null {
   const c = params().get("collab");
   if (c === "only" || c === "codex") return { mode: "only", agent: "codex" };
   if (c === "model") return { mode: "only", agent: "codex", model: "gpt-6-astra" };
-  if (c === "legacy") return { mode: "only", agent: "codex", model: "gpt-6.1-sol", effort: "high" };
   if (c === "none") return { mode: "none" };
   return null;
 }

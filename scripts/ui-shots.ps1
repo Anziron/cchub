@@ -178,7 +178,6 @@ $shots = @(
   @("collab-menu-models", "/?s=rich&theme=light&pane=&collab=model&click=.collab-trigger%20.dd-btn&then=.collab-model", "1200,800"),
   @("collab-menu-off", "/?s=rich&theme=light&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-menu-stopped", "/?s=rich&scene=agents-off&theme=light&pane=&click=.collab-trigger%20.dd-btn&then=.collab-seg%20button:nth-child(2)", "1200,800"),
-  @("collab-legacy", "/?s=rich&theme=light&pane=&collab=legacy&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-dark", "/?s=rich&theme=dark&pane=&collab=model&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-dark-off", "/?s=rich&theme=dark&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
   # 12-15 那种旧的派活、讨论（「协同」C，?s=collab）按群聊显示：各家的话、结论单独一条，排队、被拦下写在那一行下面

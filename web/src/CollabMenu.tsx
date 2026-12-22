@@ -2,22 +2,26 @@ import { useEffect, useState, type ReactNode } from "react";
 import { agentName, COLLAB_AUTO, OLD_HUBD, type Collab } from "./agents.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { Switch } from "./AgentsParts.tsx";
-import { autoHint, collabButton, collabLabel, kindOf, kindRows, legacyDetail, modelChoices } from "./collab.ts";
+import { agentRows, collabButton, collabLabel, kindOf, modelChoices, nobodyUsable } from "./collab.ts";
 import { Dropdown } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
+import { describeCwd } from "./paths.ts";
 import type { Store } from "./store.ts";
 
 interface Props {
   store: Store;
   /** 会话 ID；新会话页是 `NEW_DRAFT`（空串），还没开始的侧边对话是 `side:<主对话>`（见 `store.collab`）。 */
   draftKey: string;
+  /** 项目目录：手动时知道哪几台做得了这个项目。 */
+  cwd?: string;
 }
 
 /**
- * 输入框左下角的「协同」（规矩见 `collab.ts` 开头；用户 12-15 晚定的三层）：按钮写这个对话现在是什么（自动 / 那家和模型 /
- * 已关）；点开是开关，开着时下面“自动 | 手动”，手动时选哪家，选了一家后“模型 ›”进第二层选模型。谁参与了写在对话里。
+ * 输入框左下角的「协同」（规矩见 `collab.ts` 开头；用户 12-15 晚定的三层，12-22 去掉说明）：按钮写这个对话现在是什么
+ * （自动 / 那家和模型 / 已关，不写设备）；点开第一行是开关，紧接着“自动 | 手动”，手动时每一台一行、写明在哪台设备，
+ * 选了一台后“模型 ›”进第二层。谁参与了写在对话里。
  */
-export function CollabMenu({ store, draftKey }: Props) {
+export function CollabMenu({ store, draftKey, cwd }: Props) {
   const connected = store.connection === "connected";
   // 打开对话、连上服务器时读这个对话的「协同」，登记表也读一次（按钮上的模型名、草稿跟的默认）。
   useEffect(() => {
@@ -33,7 +37,7 @@ export function CollabMenu({ store, draftKey }: Props) {
         {button.logo ? <AgentIcon kind={button.logo} size={14} /> : <Icon name={button.icon ?? "agents"} size={14} />}
         <span className="collab-trigger-text">{button.text}</span>
       </>}>
-      {(close) => <CollabPanel store={store} draftKey={draftKey} close={close} />}
+      {(close) => <CollabPanel store={store} draftKey={draftKey} device={describeCwd(cwd).device} close={close} />}
     </Dropdown>
   );
 }
@@ -43,7 +47,7 @@ function Note({ bad, action, children }: { bad?: boolean; action?: ReactNode; ch
   return <p className={`collab-note${bad ? " bad" : ""}`}><span>{children}</span>{action}</p>;
 }
 
-function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: string; close: () => void }) {
+function CollabPanel({ store, draftKey, device, close }: { store: Store; draftKey: string; device: string; close: () => void }) {
   const agents = store.agents;
   // 点了“手动”还没选哪家：只在这次打开的选单里记着，选了一家才存。
   const [picking, setPicking] = useState(false);
@@ -61,12 +65,11 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
   const draft = !draftKey || draftKey.startsWith("side:");
   const on = collab.mode !== "none";
   const manual = collab.mode === "only" || picking;
-  const choices = modelChoices(list.data?.agents ?? [], collab);
+  const choices = modelChoices(list.data?.agents ?? [], collab, device);
   const reload = (action: () => void) => <button type="button" className="link-btn" onClick={action}>重新读取</button>;
   const foot = (
     <>
       {state.error ? <Note bad action={draft ? undefined : reload(() => store.refreshCollab(draftKey))}>{state.error}</Note> : null}
-      <p className="menu-foot collab-foot"><Icon name="server" size={11} />{state.saving ? "正在保存…" : draft ? "开始对话时存到服务器" : "存在服务器上，换台设备打开这个对话也一样"}</p>
       <div className="menu-sep" />
       <button type="button" className="mi collab-manage" onClick={() => { close(); store.openAgents(); }}>
         <Icon name="devices" size={14} className="mi-icon" />
@@ -82,24 +85,19 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
       <>
         <button type="button" className="menu-back" onClick={() => setModels(false)}><Icon name="back" size={13} />{agentName(kindOf(collab.agent))} 的模型</button>
         <div className="collab-models">
-          <Choice checked={!collab.model} label="托管的默认" hint={choices.fallback} onPick={() => pick("")} />
-          {choices.rows.map((m) => <Choice key={m.id} checked={m.checked} label={m.name} desc={m.desc} onPick={() => pick(m.id)} />)}
+          <Choice checked={!collab.model} label="Claude 自己选" onPick={() => pick("")} />
+          {choices.map((m) => <Choice key={m.id} checked={m.checked} label={m.name} desc={m.desc} onPick={() => pick(m.id)} />)}
         </div>
-        <p className="menu-foot collab-foot">推理强度由托管定，要换在对话里说</p>
       </>
     );
   }
 
-  const legacy = legacyDetail(collab);
-  const chosenModel = collab.mode === "only" && collab.model ? choices.rows.find((m) => m.id === collab.model)?.name ?? collab.model : "";
-  const rows = list.data ? kindRows(list.data.agents, collab) : [];
+  const model = collab.mode === "only" && collab.model ? choices.find((m) => m.checked)?.name ?? collab.model : "Claude 自己选";
+  const rows = list.data ? agentRows(list.data.agents, collab, device) : [];
   return (
     <>
       <div className="collab-head">
-        <div className="collab-head-text">
-          <b>协同</b>
-          <small>{on ? "让 Claude 找别的智能体派活、讨论" : "这个对话不找别的智能体；你在消息里点名的照样找"}</small>
-        </div>
+        <b>协同</b>
         <Switch on={on} label="协同" disabled={state.saving} onChange={(next) => { setPicking(false); set(next ? COLLAB_AUTO : { mode: "none" }); }} />
       </div>
       {on ? (
@@ -114,22 +112,19 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
               {list.error && !list.data ? <Note bad action={reload(() => agents.refreshList())}>{list.error}</Note> : null}
               {!list.data && !list.error ? <Note>正在读取…</Note> : null}
               {rows.map((r) => (
-                <Choice key={r.kind} checked={r.checked} icon={<AgentIcon kind={r.kind} size={15} />} label={agentName(r.kind)} disabled={r.disabled}
-                  hint={r.checked && legacy && choices.rows.length <= 1 ? `旧版设的 ${legacy}` : r.reason}
-                  onPick={() => { setPicking(false); set({ mode: "only", agent: r.kind, model: "", effort: "" }); }} />
+                <Choice key={r.key} checked={r.checked} icon={<AgentIcon kind={r.kind} size={15} />} label={agentName(r.kind)} disabled={r.disabled} hint={r.where}
+                  onPick={() => { setPicking(false); set({ mode: "only", agent: r.key, model: "", effort: "" }); }} />
               ))}
               {list.data && !rows.length ? <Note>登记表里还没有智能体</Note> : null}
-              {collab.mode === "only" && choices.rows.length > 1 ? (
+              {collab.mode === "only" && choices.length > 1 ? (
                 <button type="button" className="mi collab-model" onClick={() => setModels(true)}>
                   <span className="mi-label">模型</span>
-                  <small className="mi-hint">{chosenModel || `托管的默认（${choices.fallback}）`}{collab.effort ? ` · 强度 ${collab.effort}（旧版设的）` : ""}</small>
+                  <small className="mi-hint">{model}</small>
                   <Icon name="chev" size={12} className="collab-chev" />
                 </button>
               ) : null}
             </>
-          ) : (
-            <p className="collab-hint">{autoHint(list.data)}</p>
-          )}
+          ) : nobodyUsable(list.data) ? <Note>现在没有能用的智能体，Claude 自己做</Note> : null}
         </>
       ) : null}
       {foot}
@@ -138,7 +133,7 @@ function CollabPanel({ store, draftKey, close }: { store: Store; draftKey: strin
 }
 
 /**
- * 单选的一行：圆圈、可选的图标（各家的产品标志）、名字；`hint` 是右边小字（用不了的原因、默认模型），`desc` 是名字下面一行
+ * 单选的一行：圆圈、可选的图标（各家的产品标志）、名字；`hint` 是右边小字（在哪台设备、用不了的原因），`desc` 是名字下面一行
  * （模型的官方说明）。用不了的变灰、点不了（已经选中的除外，好让人看到）；点已经选中的不再保存一次。
  */
 function Choice({ checked, icon, label, hint, desc, disabled, onPick }: { checked: boolean; icon?: ReactNode; label: string; hint?: string; desc?: string; disabled?: boolean; onPick: () => void }) {
