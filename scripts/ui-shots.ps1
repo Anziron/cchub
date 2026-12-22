@@ -163,7 +163,9 @@ $shots = @(
   @("agents-unlock", "/?view=agents&agent=desktop/codex&layer=version&theme=light&pane=&frame=custom&click=.ag-managed%20.btn", "1200,700"),
   @("agents-resume", "/?view=agents&scene=agents-paused&agent=laptop/codex&theme=light&pane=&frame=custom&click=.ag-pause%20.btn", "1280,800"),
   # 侧边对话（PR #36）：右侧窗格里的分叉对话；旧 hubd 不说支持分叉时提示升级、输入框锁住
-  @("side-pane", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
+  @("side-pane", "/?s=rich&pane=side&scene=sides&theme=light&frame=custom", "1440,900"),
+  @("side-history", "/?s=rich&pane=side&scene=sides&theme=light&frame=custom&click=.side-history%20.dd-btn", "1440,900"),
+  @("side-new", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
   @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900"),
   # 输入框左下角的「协同」（12-15 晚用户定的三层：开关 → 自动 | 手动 → 手动选哪家、再可选模型）：按钮（自动、手动、手动带模型、已关）；
   # 选单（开着自动、点了手动、手动选了一家、模型第二层、关着、两家停用时手动变灰、旧 exe 存的强度）、新对话默认关时的新会话页、

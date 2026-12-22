@@ -38,22 +38,23 @@ function useStored<T extends string>(key: string, fallback: T, allowed: readonly
 function SessionRow(props: { store: Store; session: Session; project?: string }) {
   const { store, session } = props;
   const waits = (s: Session) => store.waits(s);
-  const source = sidebarStatusSource(session, store.sideSession(session.id), waits);
+  const source = sidebarStatusSource(session, store.sides(session.id), waits);
   const waiting = waits(source.session);
   const state = rowState(source.session, waiting);
   const status = source.prefix + sessionStatus(source.session);
   // 等你：Claude 的卡片没回答、Claude 发了提醒，或别家等你批准的请示（`store.waits`）；侧边对话在等你时主对话这一行替它提示。
   const hint = waiting ? source.prefix + store.waitHint(source.session) : "";
-  return <SessionRowView {...props} title={session.title} state={state} status={status} hint={hint} current={store.selected === session.id} running={session.running} />;
+  // 侧边对话在等你时，点这一行直接打开那个侧边对话（可能不是窗格里正看着的那个）。
+  return <SessionRowView {...props} open={source.session.id} title={session.title} state={state} status={status} hint={hint} current={store.selected === session.id} running={session.running} />;
 }
 
 /** 会话行只有一行：状态和标题。等你决定的会话多一行提示，这是不能漏看的。 */
-const SessionRowView = memo(function SessionRowView({ store, session, project, title, state, status, hint, current }: {
-  store: Store; session: Session; project?: string; title: string; state: ReturnType<typeof rowState>; status: string; hint: string; current: boolean; running: boolean;
+const SessionRowView = memo(function SessionRowView({ store, session, open, project, title, state, status, hint, current }: {
+  store: Store; session: Session; open: string; project?: string; title: string; state: ReturnType<typeof rowState>; status: string; hint: string; current: boolean; running: boolean;
 }) {
   return (
     <div className={`row-wrap${current ? " current" : ""}`}>
-      <button className={`row session${current ? " current" : ""}`} title={status ? `${title}\n${status}` : title} onClick={() => store.select(session.id)}>
+      <button className={`row session${current ? " current" : ""}`} title={status ? `${title}\n${status}` : title} onClick={() => store.select(open)}>
         <StateIcon state={state} />
         <span className="name">
           <span className="title">{title}{project ? <em>{project}</em> : null}</span>
@@ -95,7 +96,7 @@ function Group({ store, id, label, sub, sessions, collapsed, toggle, withProject
   // 收起时整组藏起来，组标题右侧显示组里最要紧的状态，等你决定的不会被漏掉。
   const waits = (s: Session) => store.waits(s);
   const stateOf = (s: Session) => {
-    const source = sidebarStatusSource(s, store.sideSession(s.id), waits).session;
+    const source = sidebarStatusSource(s, store.sides(s.id), waits).session;
     return rowState(source, waits(source));
   };
   const shown = collapsed ? [] : sessions.filter((s, i) => showAll || i < VISIBLE_SESSIONS || s.id === store.selected || stateOf(s) === "wait");
@@ -286,7 +287,7 @@ export function SessionsPane({ store }: { store: Store }) {
   };
   const all = store.mainSessions();
   const waits = (s: Session) => store.waits(s);
-  const waiting = (s: Session) => waits(sidebarStatusSource(s, store.sideSession(s.id), waits).session);
+  const waiting = (s: Session) => waits(sidebarStatusSource(s, store.sides(s.id), waits).session);
   const devices = deviceList(store.devices, all);
   const sessions = all.filter((s) => (filter === "all" || (filter === "wait" ? waiting(s) : s.running)) && (!device || deviceOf(s.cwd) === device));
   // 只有两层：项目 → 会话。“全部设备”时同一设备的项目排在一起，设备之间一条带设备名的彩色分隔线；选了某台设备就不画。

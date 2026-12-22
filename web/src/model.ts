@@ -97,12 +97,6 @@ export type Item =
   /** 一轮正常结束：用时和输出 token，显示成一行小字。 */
   | { kind: "turn"; id: string; durationMs?: number; outputTokens?: number };
 
-export interface Todo {
-  content: string;
-  status: string;
-  activeForm?: string;
-}
-
 export interface Task {
   id: string;
   type?: string;
@@ -122,7 +116,6 @@ export type Phase = "idle" | "thinking" | "replying" | "tool";
 export interface Thread {
   items: Item[];
   asks: Map<string, Ask>;
-  todos: Todo[];
   phase: Phase;
   /** 正在运行的工具，用于状态行。 */
   activeTool?: string;
@@ -181,7 +174,6 @@ export function newThread(): Thread {
   return {
     items: [],
     asks: new Map(),
-    todos: [],
     phase: "idle",
     tasks: new Map(),
     stats: { turns: 0, durationMs: 0, outputTokens: 0 },
@@ -774,10 +766,6 @@ function onAssistant(thread: Thread, event: Json): void {
         }
         thread.phase = "tool";
         thread.activeTool = undefined;
-        continue;
-      }
-      if (block.name === "TodoWrite" && Array.isArray(block.input?.todos)) {
-        thread.todos = block.input.todos;
         continue;
       }
       if (findLast(thread, (item) => item.kind === "tool" && item.id === block.id) >= 0) continue;
@@ -1457,19 +1445,6 @@ export function groupChanges(changes: FileChange[], cwd: string | undefined): Ch
   const list = [...groups.values()];
   for (const g of list) g.files.sort((a, b) => a.name.localeCompare(b.name));
   return list.sort((a, b) => Number(a.outside) - Number(b.outside) || a.dir.localeCompare(b.dir));
-}
-
-/** 最近一次提交的方案：方案确认请求或 ExitPlanMode 调用里的 `plan`。 */
-export function latestPlan(thread: Thread): string | undefined {
-  for (let i = thread.items.length - 1; i >= 0; i--) {
-    const item = thread.items[i];
-    if (item.kind === "tool" && item.name === "ExitPlanMode" && typeof item.input.plan === "string" && item.input.plan) return item.input.plan;
-    if (item.kind === "ask") {
-      const plan = thread.asks.get(item.requestId)?.plan;
-      if (plan) return plan;
-    }
-  }
-  return undefined;
 }
 
 export type RenderBlock = { kind: "item"; item: Item } | { kind: "tools"; id: string; tools: ToolItem[] };

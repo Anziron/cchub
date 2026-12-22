@@ -41,8 +41,8 @@ export const saved = {
   cwd: text("cchub.cwd"),
   /** 图标栏当前视图。 */
   view: text("cchub.view", "home"),
-  /** 右侧窗格；值由 `nav.ts` 校验。 */
-  pane: text("cchub.pane"),
+  /** 右侧窗格，每个会话各一份；值由 `nav.ts` 的 `asPanes` 校验。 */
+  panes: json<unknown>("cchub.panes", {}),
   sideCollapsed: flag("cchub.sideCollapsed"),
   /** 详细档：工具调用逐条展开。 */
   verbose: flag("cchub.verbose"),

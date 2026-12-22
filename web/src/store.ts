@@ -15,7 +15,7 @@ import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
 import type { Collab } from "./agents.ts";
-import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
+import { asPanes, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { defaultCollab } from "./collab.ts";
 import { BotStore } from "./botStore.ts";
 import { AgentsStore } from "./agentsStore.ts";
@@ -119,6 +119,8 @@ export class Store {
   features: string[] = [];
   sessions = new Map<string, Session>();
   private children = new Map<string, Set<Session>>();
+  /** 每个主对话的侧边对话窗格里选中的那个；null 是点了“新开一个”、还没发第一句。没有的按 `sideSession` 的默认。 */
+  private sidePick = new Map<string, string | null>();
   selected: string | null = null;
   memAvailableMb: number | null = null;
   error: string | null = null;
@@ -130,8 +132,10 @@ export class Store {
   defaults = saved.defaults.get();
   private pending = saved.pending.get();
   limits = cachedLimits(saved.limits.get());
-  /** 右侧窗格：改动、后台任务、待办、方案、会话信息。记在本地，切换会话时保留。 */
-  pane: PaneId | null = isNarrow() ? null : asPane(saved.pane.get());
+  /** 右侧窗格，每个会话各记各的（12-22 用户定：一个会话开了，别的不跟着弹），记在本地；窄屏打开时不恢复。 */
+  private panes = isNarrow() ? {} : asPanes(saved.panes.get());
+  /** 窗格是刚点开的，播一次滑入；切会话带出来的不播。 */
+  paneFresh = false;
   /** 详细档：工具调用逐条展开显示，不合并（Ctrl+O 切换）。 */
   verbose = saved.verbose.get();
   /** 窄屏下会话列表是否展开，手机上打开 App 先看列表。 */
@@ -359,12 +363,34 @@ export class Store {
     return session;
   }
 
+  /** 一个主对话的侧边对话，最近说过话的在前；关掉过的也在（窗格右上角的历史）。 */
+  sides(parent: string): Session[] {
+    return [...(this.children.get(parent) ?? [])].sort((a, b) => sortKey(b) - sortKey(a));
+  }
+
+  /** 侧边对话窗格里显示的那个：选过的；没选过就是最近说过话、没关掉的。点了“新开一个”、还没发第一句时没有。 */
   sideSession(parent: string): Session | undefined {
-    let latest: Session | undefined;
-    for (const side of this.children.get(parent) ?? []) {
-      if (!side.archived && (!latest || (side.forkedAt ?? 0) > (latest.forkedAt ?? 0))) latest = side;
+    const pick = this.sidePick.get(parent);
+    if (pick === null) return undefined;
+    const sides = this.sides(parent);
+    return sides.find((s) => s.id === pick) ?? sides.find((s) => !s.archived);
+  }
+
+  /** 侧边对话窗格换到以前的一个（关掉过的先恢复，才接得上）；null 是新开一个，发出第一句时才真的分叉。旧的都不关。 */
+  pickSide(main: Session, id: string | null): void {
+    const side = id ? this.sessions.get(id) : undefined;
+    if (side?.archived) {
+      side.archived = false;
+      void this.send({ type: "archive", session: side.id, archived: false });
     }
-    return latest;
+    this.sidePick.set(main.id, id);
+    this.changed();
+  }
+
+  /** 窗格里显示着这个侧边对话：订阅它，并认准它（别的设备上又开了新的，也不会自己换过去）；已经换成别的、点了新开的不动。 */
+  viewSide(side: Session): void {
+    if (this.sideSession(side.parent!) === side) this.sidePick.set(side.parent!, side.id);
+    this.attach(side);
   }
 
   /** 侧栏的“等你”：Claude 的卡片、提醒，或这个对话里服务器上的智能体等你批准的请示（`sidebar.ts` 的 `waitsFor`）。 */
@@ -426,6 +452,8 @@ export class Store {
           // 运行中的都订阅，这样才能知道哪个在等人决定。
           if (info.running || info.id === this.selected) this.attach(session);
         }
+        // 会话目录被清理掉的，记着的窗格也不留。
+        for (const id of Object.keys(this.panes)) if (id !== NEW_DRAFT && !this.sessions.has(id)) this.setPane(id, null);
         {
           // 窗口一打开就更新模型列表，新会话页也要用。
           const running = event.sessions.find((info) => info.running);
@@ -763,11 +791,16 @@ export class Store {
     this.setView("home");
     // 侧边对话不单独打开：打开它的主对话，侧边对话在右侧窗格里。
     const target = id ? this.sessions.get(id) : undefined;
-    if (target?.parent && this.isSide(target)) {
-      id = target.parent;
+    const side = target && this.isSide(target) ? target : undefined;
+    if (side) id = side.parent!;
+    this.selected = id;
+    this.paneFresh = false;
+    // 窄屏上窗格盖住整个对话：切过去先看对话，点通知进来时卡片才看得见。
+    if (isNarrow()) this.setPane(id, null);
+    if (side) {
+      this.pickSide(this.sessions.get(id!)!, side.id);
       this.openPane("side");
     }
-    this.selected = id;
     if (!fromHistory) this.history.remember(id);
     this.showSettings = false;
     this.showDrawer = false;
@@ -1097,7 +1130,8 @@ export class Store {
     session.cwd = cwd;
     session.running = true;
     session.attached = true;
-    if (!parent) {
+    if (parent) this.sidePick.set(parent.id, id);
+    else {
       this.selected = id;
       this.history.remember(id);
       this.showDrawer = false;
@@ -1328,6 +1362,8 @@ export class Store {
     for (const child of this.children.get(session.id) ?? []) {
       if (!child.archived) this.archiveOne(child);
     }
+    this.sidePick.delete(session.id);
+    this.setPane(session.id, null);
     this.changed();
   }
 
@@ -1388,9 +1424,20 @@ export class Store {
     return this.mainSessions(true).sort((a, b) => sortKey(b) - sortKey(a));
   }
 
+  /** 当前会话（或新会话页）开着的右侧窗格。 */
+  get pane(): PaneId | null {
+    return this.panes[this.selected ?? NEW_DRAFT] ?? null;
+  }
+
+  private setPane(id: string | null, pane: PaneId | null): void {
+    if (pane) this.panes[id ?? NEW_DRAFT] = pane;
+    else delete this.panes[id ?? NEW_DRAFT];
+    saved.panes.set(this.panes);
+  }
+
   openPane(pane: PaneId): void {
-    this.pane = pane;
-    saved.pane.set(pane);
+    this.paneFresh = this.pane !== pane;
+    this.setPane(this.selected, pane);
     this.changed();
   }
 
@@ -1401,9 +1448,8 @@ export class Store {
   }
 
   closePane(): void {
-    this.pane = null;
+    this.setPane(this.selected, null);
     this.taskOutput = null;
-    saved.pane.clear();
     this.changed();
   }
 

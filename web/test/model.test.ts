@@ -234,7 +234,7 @@ test("CLI 拦截的结果带原文标记", () => {
   assert.ok(tool.kind === "tool" && tool.blocked && tool.result === "Blocked: sleep 60 followed by: echo");
 });
 
-test("普通错误显示出来；进程退出后卡片作废；待办原地更新；后台任务单独记录", () => {
+test("普通错误显示出来；进程退出后卡片作废；后台任务单独记录", () => {
   const thread = newThread();
   apply(thread, JSON.stringify({ type: "result", is_error: true, subtype: "error_max_turns", result: "超过轮数" }));
   assert.ok(thread.items.some((item) => item.kind === "error" && item.text === "超过轮数"));
@@ -245,10 +245,6 @@ test("普通错误显示出来；进程退出后卡片作废；待办原地更�
   assert.equal(JSON.parse(allowLine(ask)).response.response.behavior, "allow");
   onProcessExit(thread);
   assert.equal(isWaiting(thread), false);
-
-  apply(thread, JSON.stringify({ type: "assistant", message: { id: "m", content: [{ type: "tool_use", id: "t", name: "TodoWrite", input: { todos: [{ content: "a", status: "pending" }] } }] } }));
-  assert.equal(thread.todos.length, 1);
-  assert.ok(!thread.items.some((item) => item.kind === "tool"));
 
   apply(thread, JSON.stringify({ type: "system", subtype: "task_started", task_id: "b1", is_backgrounded: true }));
   assert.equal(runningTasks(thread).length, 1);
@@ -702,7 +698,7 @@ test("推理强度：按模型列表过滤，CLI 说不支持时为空", () => {
 });
 
 // ---- 界面改版：每轮统计、权限模式、改动汇总、工具合并 ----
-import { collectChanges, groupTools, latestPlan } from "../src/model.ts";
+import { collectChanges, groupTools } from "../src/model.ts";
 
 const toolUse = (id: string, name: string, input: Record<string, unknown>) =>
   JSON.stringify({ type: "assistant", message: { id: `m-${id}`, content: [{ type: "tool_use", id, name, input }] } });
@@ -792,14 +788,6 @@ test("审批卡片打断工具合并", () => {
   const blocks = groupTools(thread.items);
   assert.ok(blocks.some((b) => b.kind === "item" && b.item.kind === "ask"));
   assert.ok(!blocks.some((b) => b.kind === "tools" && b.tools.some((t) => t.kind !== "tool")));
-});
-
-test("最近的方案来自方案确认请求", () => {
-  const plan = readFileSync(new URL("../../testdata/recordings/plan/stream.jsonl", import.meta.url), "utf8");
-  const thread = newThread();
-  for (const line of plan.split("\n").filter(Boolean)) apply(thread, line);
-  const text = latestPlan(thread);
-  assert.ok(text === undefined || text.length > 0);
 });
 
 test("实时 token：生成中按字符估算，消息结束用 output_tokens，子代理同一条消息取最大值，新一轮清零", () => {

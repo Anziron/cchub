@@ -285,7 +285,7 @@ test("打开会话时重放的历史额度不盖掉实时额度；之后的实�
 
 // ---- 新会话 ----
 
-test("会话栏、最近和归档筛掉侧边对话；窗格只取本主对话最新的未归档分叉", () => {
+test("会话栏、最近和归档筛掉侧边对话；窗格默认是本主对话最近说过话、没关掉的那个", () => {
   const { store, hub } = setup();
   const sessions = [
     sessionInfo("s2", false, { archived: true }),
@@ -301,7 +301,53 @@ test("会话栏、最近和归档筛掉侧边对话；窗格只取本主对话�
   assert.equal(store.sideSession("s2")?.id, "other");
   assert.equal(store.sideSession("missing"), undefined);
   hub.emit({ type: "sessions", sessions: [sessionInfo("old", true, { parent: "s1", active: 500 })] });
-  assert.equal(store.sideSession("s1")?.id, "new", "旧分叉续聊不会改变创建时间");
+  assert.equal(store.sideSession("s1")?.id, "old", "接着聊了旧的，下次打开就是它");
+});
+
+test("侧边对话的历史：都列着（关掉过的也在），选哪个就一直是哪个；新开一个不关旧的", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [
+    sessionInfo("a", true, { parent: "s1", active: 300 }), sessionInfo("b", false, { parent: "s1", active: 200 }),
+    sessionInfo("closed", false, { parent: "s1", active: 400, archived: true }), sessionInfo("other", false, { parent: "s2", active: 900 }),
+  ] });
+  assert.deepEqual(store.sides("s1").map((s) => s.id), ["closed", "a", "b"], "最近说过话的在前，别的主对话的不算");
+  assert.equal(store.sideSession("s1")?.id, "a");
+
+  store.pickSide(session, "b");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("a", true, { parent: "s1", active: 999 })], features: ["fork"] });
+  assert.equal(store.sideSession("s1")?.id, "b", "选过了，别的那个又说了话也不会自己换过去");
+  assert.equal(hub.of("archive").length, 0);
+
+  store.pickSide(session, "closed");
+  assert.deepEqual(hub.of("archive"), [{ type: "archive", session: "closed", archived: false }], "以前关掉的先恢复，才接得上");
+  assert.equal(store.sideSession("s1")?.id, "closed");
+
+  store.pickSide(session, null);
+  assert.equal(store.sideSession("s1"), undefined, "新开一个：先是空白的");
+  store.forkSession(session, "再问一件别的");
+  const fresh = store.sideSession("s1")!;
+  assert.equal(hub.of("start").at(-1).session, fresh.id, "发出第一句才真的开");
+  assert.ok(!["a", "b", "closed"].includes(fresh.id));
+  assert.equal(hub.of("archive").length, 1, "旧的没被关掉");
+  assert.deepEqual(store.sides("s1").map((s) => s.archived), [false, false, false, false]);
+  assert.equal(store.sideSession("s2")?.id, "other", "各个主对话各选各的");
+});
+
+test("正看着的侧边对话不会自己换掉：别的设备上又开了一个，这边还是原来的", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("a", false, { parent: "s1", active: 300 })] });
+  store.viewSide(store.sideSession("s1")!);
+  assert.equal(hub.of("attach").at(-1).session, "a");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("b", true, { parent: "s1", active: 800 })] });
+  assert.equal(store.sideSession("s1")?.id, "a");
+  // 窗格画完才来认准，这时已经点了新开或换成别的：不切回去。
+  const [b, a] = store.sides("s1");
+  store.pickSide(store.sessions.get("s1")!, null);
+  store.viewSide(a);
+  assert.equal(store.sideSession("s1"), undefined);
+  store.pickSide(store.sessions.get("s1")!, b.id);
+  store.viewSide(a);
+  assert.equal(store.sideSession("s1")?.id, "b");
 });
 
 test("侧边等待审批时在主会话行加前缀，主会话自己的审批优先", () => {
@@ -310,11 +356,23 @@ test("侧边等待审批时在主会话行加前缀，主会话自己的审批�
   const side = store.sideSession("s1")!;
   const request = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
   hub.emit(event(side.id, 1, request));
-  const source = sidebarStatusSource(session, side);
+  const source = sidebarStatusSource(session, [side]);
   assert.equal(source.prefix, "侧边：");
   assert.equal(firstAsk(source.session.thread)?.kind, "approval");
   hub.emit(event(session.id, 1, request));
-  assert.deepEqual(sidebarStatusSource(session, side), { session, prefix: "" });
+  assert.deepEqual(sidebarStatusSource(session, [side]), { session, prefix: "" });
+});
+
+test("有几个侧边对话时，不是正看着的那个在等你，侧栏照样亮，点进去就是它", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("new", false, { parent: "s1", active: 500 }), sessionInfo("old", true, { parent: "s1", active: 200 })] });
+  store.select("s1");
+  assert.equal(store.sideSession("s1")?.id, "new");
+  hub.emit(event("old", 1, recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!));
+  const source = sidebarStatusSource(session, store.sides("s1"));
+  assert.deepEqual([source.session.id, source.prefix], ["old", "侧边："]);
+  store.select(source.session.id);
+  assert.deepEqual([store.selected, store.pane, store.sideSession("s1")?.id], ["s1", "side", "old"]);
 });
 
 // ---- 12-17 侧栏“等你”也认服务器上的智能体等你批准的请示（用户：要和 Claude 的一样，侧栏写着要你干什么） ----
@@ -348,13 +406,13 @@ test("请示和 Claude 的卡片、提醒一起：Claude 自己的卡片先说�
   const side = store.sideSession("s1")!;
   hub.emit(approvalsEvent(agentRequest("side")));
   const waits = (s: Session) => store.waits(s);
-  const source = sidebarStatusSource(session, side, waits);
+  const source = sidebarStatusSource(session, [side], waits);
   assert.deepEqual(source, { session: side, prefix: "侧边：" });
   assert.equal(store.waitHint(source.session), REQUEST_HINT);
   const ask = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
   hub.emit(event(session.id, 1, ask));
   hub.emit(approvalsEvent(agentRequest("s1"), agentRequest("side")));
-  assert.deepEqual(sidebarStatusSource(session, side, waits), { session, prefix: "" }, "主对话自己在等你");
+  assert.deepEqual(sidebarStatusSource(session, [side], waits), { session, prefix: "" }, "主对话自己在等你");
   assert.notEqual(store.waitHint(session), REQUEST_HINT, "Claude 自己的卡片先说");
   assert.ok(store.waitHint(session));
 });
@@ -435,6 +493,7 @@ test("归档主会话同时关闭其所有未归档侧边，恢复时只恢复�
   store.unarchive(session);
   assert.deepEqual(hub.of("archive").slice(3), [{ type: "archive", session: "s1", archived: false }]);
   assert.equal(store.sideSession("s1"), undefined);
+  assert.equal(store.sides("s1").length, 3, "侧边对话在历史里还找得到");
 });
 
 test("新会话：启动、订阅、问模型、设强度、发第一条消息，几秒后刷新列表拿标题", () => {
@@ -597,16 +656,73 @@ test("重放时第一次看到的就是已结束的任务：开始时间未知�
 
 // ---- 窗格和后退 / 前进 ----
 
-test("窗格记在本地，不认识的值不用；关上就删掉", () => {
-  storage.setItem("cchub.pane", "nope");
-  assert.equal(new Store(fakeHub().hub).pane, null);
-  const store = new Store(fakeHub().hub);
-  store.openPane("tasks");
-  assert.equal(storage.getItem("cchub.pane"), "tasks");
-  assert.equal(new Store(fakeHub().hub).pane, "tasks");
+test("右侧窗格每个会话各记各的：没开过的不出现，切回来还在；新会话页单独算", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", true)] });
+  store.select("s1");
+  store.openPane("side");
+  store.select("s2");
+  assert.equal(store.pane, null, "s2 没开过");
   store.togglePane("tasks");
-  assert.equal(store.pane, null);
-  assert.equal(storage.getItem("cchub.pane"), null);
+  store.select("s1");
+  assert.equal(store.pane, "side");
+  store.select(null);
+  assert.equal(store.pane, null, "新会话页也没开过");
+  store.openPane("usage");
+  store.select("s2");
+  assert.equal(store.pane, "tasks");
+  store.togglePane("tasks");
+  assert.equal(store.pane, null, "同一个再点一次关上");
+  store.select("s1");
+  assert.equal(store.pane, "side", "关的是 s2 的，s1 的还开着");
+});
+
+test("窗格记在本地，重开软件还在；不认识的不用，会话没了的清掉；旧版所有会话共用的那一份不再读", () => {
+  storage.setItem("cchub.pane", "side");
+  storage.setItem("cchub.panes", JSON.stringify({ s1: "tasks", s2: "todos", gone: "info", "": 3 }));
+  const { store, hub } = setup();
+  assert.equal(store.pane, null, "新会话页");
+  store.select("s1");
+  assert.equal(store.pane, "tasks");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", false)] });
+  store.select("s2");
+  assert.equal(store.pane, null, "待办窗格已经没有了");
+  store.openPane("images");
+  assert.deepEqual(JSON.parse(storage.getItem("cchub.panes")!), { s1: "tasks", s2: "images" });
+  store.closePane();
+  store.select("s1");
+  store.closePane();
+  assert.equal(storage.getItem("cchub.panes"), "{}");
+});
+
+test("窗格打开的动画只在你点开时播，切会话不播", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", true)] });
+  store.select("s1");
+  store.openPane("tasks");
+  assert.equal(store.paneFresh, true);
+  store.select("s2");
+  store.select("s1");
+  assert.equal(store.pane, "tasks");
+  assert.equal(store.paneFresh, false);
+});
+
+test("手机上切到一个会话先看对话：上次开着的窗格不盖在上面；点侧边对话的通知照样直接打开它", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", true), sessionInfo("side", true, { parent: "s1" })] });
+  const wide = globalThis.matchMedia;
+  Object.defineProperty(globalThis, "matchMedia", { value: () => ({ matches: true }), configurable: true, writable: true });
+  try {
+    store.select("s1");
+    store.openPane("tasks");
+    store.select("s2");
+    store.select("s1");
+    assert.equal(store.pane, null);
+    store.select("side");
+    assert.deepEqual([store.selected, store.pane], ["s1", "side"]);
+  } finally {
+    Object.defineProperty(globalThis, "matchMedia", { value: wide, configurable: true, writable: true });
+  }
 });
 
 test("后退 / 前进：在看过的会话之间来回，跳过已关闭的；走到新位置就丢掉前进那一截", () => {

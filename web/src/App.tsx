@@ -7,7 +7,6 @@ import { Composer, Welcome } from "./Composer.tsx";
 import { ConfirmDialog, ConnectDialog, RenameDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
 import { loadAppearance, resolveTheme, saveAppearance, type Appearance } from "./appearance.ts";
 import { Icon } from "./Icon.tsx";
-import type { Todo } from "./model.ts";
 import { PaneView } from "./Panes.tsx";
 import { customFrame, isAndroid, isNarrow, pageVisible, takeOpenedSession } from "./platform.ts";
 import { Rail, ViewTabs, type ViewDef } from "./Rail.tsx";
@@ -38,20 +37,6 @@ function useAppearance() {
   }] as const;
 }
 
-/** 待办进度条：窄屏和没开待办窗格时显示在对话上方。 */
-function TodoBar({ todos, onOpen }: { todos: Todo[]; onOpen: () => void }) {
-  if (!todos.length) return null;
-  const done = todos.filter((t) => t.status === "completed").length;
-  const doing = todos.find((t) => t.status === "in_progress");
-  return (
-    <button type="button" className="todo" onClick={onOpen} title="查看待办">
-      <span className="bar"><i style={{ width: `${(done / todos.length) * 100}%` }} /></span>
-      <span className="now">{doing?.activeForm ?? doing?.content ?? (done === todos.length ? "全部完成" : todos[done]?.content)}</span>
-      <span className="count">{done} / {todos.length}</span>
-    </button>
-  );
-}
-
 /** 首页视图的主区域：顶栏、提示、会话（或新会话页）和右侧窗格。 */
 function HomeMain({ store }: { store: Store }) {
   const session = store.selected ? store.sessions.get(store.selected) : undefined;
@@ -71,7 +56,6 @@ function HomeMain({ store }: { store: Store }) {
       {session ? (
         <div className="main-body">
           <div className="chat" data-chat-session={session.id}>
-            {store.pane !== "todos" ? <TodoBar todos={session.thread.todos} onOpen={() => store.openPane("todos")} /> : null}
             <ThreadView key={session.id} store={store} session={session} />
             <Composer key={`composer:${session.id}`} store={store} session={session} />
           </div>

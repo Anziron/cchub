@@ -30,10 +30,13 @@ export function waitHint(thread: Thread, request: string | null = null): string 
   return thread.reminder === undefined ? askHint() : `提醒你：${thread.reminder}`;
 }
 
-/** 主对话这一行替谁说话：主对话自己不等你、侧边对话在等你时说侧边的。`waits` 缺省只看 Claude 的卡片和提醒。 */
-export function sidebarStatusSource(main: Session, side?: Session, waits: (s: Session) => boolean = (s) => needsYou(s.thread)) {
-  if (!waits(main) && side && waits(side)) return { session: side, prefix: "侧边：" };
-  return { session: main, prefix: "" };
+/**
+ * 主对话这一行替谁说话：主对话自己不等你、有侧边对话在等你时说那个。所有没关的侧边对话都看，不只看窗格里正显示的
+ * （12-22 起可以同时开着几个）。`waits` 缺省只看 Claude 的卡片和提醒。
+ */
+export function sidebarStatusSource(main: Session, sides: readonly Session[], waits: (s: Session) => boolean = (s) => needsYou(s.thread)) {
+  const side = waits(main) ? undefined : sides.find((s) => !s.archived && waits(s));
+  return side ? { session: side, prefix: "侧边：" } : { session: main, prefix: "" };
 }
 
 export const SERVER_GROUP = "服务器";

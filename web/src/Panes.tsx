@@ -1,14 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { formatDuration, formatTokens, Meter } from "./Common.tsx";
+import { Dropdown, formatDuration, formatTokens, MenuItem, Meter, rowState, StateIcon } from "./Common.tsx";
 import { Composer } from "./Composer.tsx";
 import { Modal } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
-import { Markdown } from "./Markdown.tsx";
-import { backgroundTasks, collectChanges, findModel, groupChanges, isTranscript, latestPlan, parseTranscript, taskOutputPath, type ChangeGroup, type FileChange, type Task } from "./model.ts";
+import { backgroundTasks, collectChanges, findModel, groupChanges, isTranscript, parseTranscript, taskOutputPath, type ChangeGroup, type FileChange, type Task } from "./model.ts";
 import { pageVisible } from "./platform.ts";
 import { PANE_SIZING, Resizer, SIDE_PANE_SIZING } from "./Resizer.tsx";
 import { GLOBAL_PANES } from "./nav.ts";
 import { describeCwd } from "./paths.ts";
+import { formatAgo, sortKey } from "./sidebar.ts";
 import type { Session, Store } from "./store.ts";
 import { Diff, ThreadView, TranscriptView } from "./Thread.tsx";
 import { PANE_TITLES } from "./TopBar.tsx";
@@ -160,31 +160,6 @@ function TasksPane({ store, session }: { store: Store; session: Session }) {
   );
 }
 
-function TodosPane({ session }: { session: Session }) {
-  const todos = session.thread.todos;
-  if (!todos.length) return <p className="empty">这个会话没有待办清单。</p>;
-  const done = todos.filter((t) => t.status === "completed").length;
-  return (
-    <>
-      <div className="stat-row"><span>进度</span><Meter value={done / todos.length} /><span className="num">{done} / {todos.length}</span></div>
-      <ul className="todo-list">
-        {todos.map((t) => (
-          <li key={t.content} className={t.status === "completed" ? "done" : t.status === "in_progress" ? "doing" : ""}>
-            <span className="box-mark" aria-hidden="true">{t.status === "completed" ? <Icon name="check" size={11} /> : null}</span>
-            <span>{t.status === "in_progress" ? t.activeForm ?? t.content : t.content}</span>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-function PlanPane({ session }: { session: Session }) {
-  const plan = latestPlan(session.thread);
-  if (!plan) return <p className="empty">这次运行还没有提交过方案。</p>;
-  return <div className="pane-plan"><Markdown text={plan} /></div>;
-}
-
 function Row({ label, children, title }: { label: string; children: ReactNode; title?: string }) {
   return <div className="kv" title={title}><span>{label}</span><span>{children}</span></div>;
 }
@@ -220,37 +195,52 @@ function InfoPane({ store, session }: { store: Store; session: Session }) {
   );
 }
 
-function SidePane({ store, main, side }: { store: Store; main: Session; side?: Session }) {
-  const [dialog, setDialog] = useState<"fork" | "tasks" | null>(null);
-  const draftKey = side?.id ?? `side:${main.id}`;
-  useEffect(() => { if (side) store.attach(side); }, [store, side]);
-  const time = side && new Date((side.forkedAt ?? 0) * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+/** 分叉的时间：今天只写几点，别的日子带上日期。 */
+function forkTime(seconds: number): string {
+  const at = new Date(seconds * 1000);
+  const day = at.toDateString() === new Date().toDateString() ? {} : ({ month: "numeric", day: "numeric" } as const);
+  return at.toLocaleString("zh-CN", { ...day, hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+/** 这个主对话的所有侧边对话（以前关掉过的也在），点一个就换过去接着聊。没正看着的那个在等你时，按钮上带个点。 */
+function SideHistory({ store, main, side }: { store: Store; main: Session; side?: Session }) {
+  const sides = store.sides(main.id);
+  if (!sides.length) return null;
+  const waiting = sides.some((s) => s !== side && !s.archived && store.waits(s));
   return (
-    <aside className="pane side-dialog" aria-label="侧边对话" data-chat-session={draftKey}>
+    <Dropdown className="side-history" label="侧边对话历史" button={<><Icon name="history" size={15} />{waiting ? <i /> : null}</>}>
+      {(close) => sides.map((s) => (
+        <MenuItem key={s.id} checked={s === side} hint={formatAgo(sortKey(s), Date.now() / 1000)}
+          label={<><StateIcon state={rowState(s, store.waits(s))} /><span title={s.title}>{s.title}</span></>}
+          onClick={() => { close(); store.pickSide(main, s.id); }} />
+      ))}
+    </Dropdown>
+  );
+}
+
+/** 侧边对话：带着主对话的内容另开一段，互不影响。一个主对话可以有几个，右上角新开、翻历史（12-22 用户要的）。 */
+function SidePane({ store, main, side }: { store: Store; main: Session; side?: Session }) {
+  const [tasks, setTasks] = useState(false);
+  const draftKey = side?.id ?? `side:${main.id}`;
+  useEffect(() => { if (side) store.viewSide(side); }, [store, side]);
+  const note = side ? `带着主对话到 ${forkTime(side.forkedAt ?? 0)} 为止的内容`
+    : store.supports("fork") ? "发出第一句时，带上主对话到那时为止的内容" : "服务器上的 hubd 版本较旧，升级后才能用侧边对话";
+  return (
+    <aside className={`pane side-dialog${store.paneFresh ? " fresh" : ""}`} aria-label="侧边对话" data-chat-session={draftKey}>
       <Resizer sizing={SIDE_PANE_SIZING} target="parent" label="调整侧边对话宽度" />
       <header>
-        <span className="help first">{side ? `从主对话分叉 · 带着到 ${time} 为止的记忆` : store.supports("fork") ? "侧边对话还没开始" : "服务器上的 hubd 版本较旧，升级后才能用侧边对话"}</span>
+        <div className="side-dialog-head"><b title={side?.title}>{side ? side.title : "新的侧边对话"}</b><small>{note}</small></div>
         <div className="side-dialog-actions">
-          {side ? <button type="button" className="btn quiet" onClick={() => setDialog("fork")}>重新分叉</button> : null}
-          <button type="button" className="btn quiet" onClick={() => store.closePane()}>关闭</button>
+          <button type="button" className="icon" aria-label="新开一个侧边对话" title="新开一个侧边对话" disabled={!side} onClick={() => store.pickSide(main, null)}><Icon name="plus" size={15} /></button>
+          <SideHistory store={store} main={main} side={side} />
+          <button type="button" className="icon" aria-label="关闭窗格" title="关闭窗格" onClick={() => store.closePane()}><Icon name="close" size={14} /></button>
         </div>
       </header>
-      <div className="chat">
+      <div className="chat" key={draftKey}>
         {side ? <ThreadView store={store} session={side} /> : <div className="stream-wrap" />}
-        <Composer store={store} session={side ?? main} newSide={!side} onTasks={() => setDialog("tasks")} />
+        <Composer store={store} session={side ?? main} newSide={!side} onTasks={() => setTasks(true)} />
       </div>
-      {side && dialog === "fork" ? (
-        <Modal title="重新分叉" onClose={() => setDialog(null)}>
-          <p className="help first">重新分叉会关掉现在这个侧边对话，记录还在，可以在已归档里找到。继续吗？</p>
-          <div className="actions end">
-            <button className="btn quiet" autoFocus onClick={() => setDialog(null)}>取消</button>
-            <button className="btn solid" onClick={() => store.archive(side)}>重新分叉</button>
-          </div>
-        </Modal>
-      ) : null}
-      {side && dialog === "tasks" ? (
-        <Modal title="后台任务" onClose={() => setDialog(null)}><TasksPane store={store} session={side} /></Modal>
-      ) : null}
+      {side && tasks ? <Modal title="后台任务" onClose={() => setTasks(false)}><TasksPane store={store} session={side} /></Modal> : null}
     </aside>
   );
 }
@@ -259,12 +249,9 @@ export function PaneView({ store, session }: { store: Store; session?: Session }
   const pane = store.pane;
   // 新会话页只显示不依赖会话的窗格。
   if (!pane || (!session && !GLOBAL_PANES.includes(pane))) return null;
-  if (session && pane === "side") {
-    const side = store.sideSession(session.id);
-    return <SidePane key={side?.id ?? session.id} store={store} main={session} side={side} />;
-  }
+  if (session && pane === "side") return <SidePane key={session.id} store={store} main={session} side={store.sideSession(session.id)} />;
   return (
-    <aside className="pane" aria-label={PANE_TITLES[pane]}>
+    <aside className={`pane${store.paneFresh ? " fresh" : ""}`} aria-label={PANE_TITLES[pane]}>
       <Resizer sizing={PANE_SIZING} target="parent" label="调整窗格宽度" />
       <header>
         <h3>{PANE_TITLES[pane]}</h3>
@@ -273,8 +260,6 @@ export function PaneView({ store, session }: { store: Store; session?: Session }
       <div className={`pane-body pane-${pane}`}>
         {session && pane === "changes" ? <ChangesPane session={session} /> : null}
         {session && pane === "tasks" ? <TasksPane store={store} session={session} /> : null}
-        {session && pane === "todos" ? <TodosPane session={session} /> : null}
-        {session && pane === "plan" ? <PlanPane session={session} /> : null}
         {session && pane === "info" ? <InfoPane store={store} session={session} /> : null}
         {session && pane === "images" ? <ImagesPane store={store} session={session} /> : null}
         {pane === "usage" ? <UsagePane store={store} /> : null}

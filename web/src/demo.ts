@@ -18,7 +18,8 @@ const scene = params.get("scene");
 localStorage.setItem("cchub.url", "ws://demo");
 if (params.get("theme")) localStorage.setItem("cchub.theme", params.get("theme")!);
 // `?pane=changes` 等：打开指定窗格，`?pane=` 关闭。
-if (params.has("pane")) localStorage.setItem("cchub.pane", params.get("pane")!);
+// 窗格每个会话各记各的：给 `?s=` 选中的那个会话打开；不带参数就都不开，免得上一张截图的带到下一张。
+localStorage.setItem("cchub.panes", JSON.stringify({ [params.get("s") ?? NEW_DRAFT]: params.get("pane") }));
 // `?sidew=<px>` `?panew=<px>`：会话栏、窗格宽度；`?collapsed=1|0`：会话栏收起（和拖动、收起后的存储一样，但每次加载不带参数就清掉）。
 // 截图用的无头浏览器会保留 localStorage，所以不写参数就回到默认，免得上一张的设置带到下一张。
 // `?device=<设备名>`：侧栏设备切换器选中的设备（同样不带就回到“全部设备”）。
@@ -199,12 +200,8 @@ const userWithImages = (text: string, images: { mediaType: string; data: string;
   });
 
 const rich = [
+  JSON.stringify({ type: "system", subtype: "init", session_id: "demo-rich" }),
   user("帮我修一下登录接口，并跑一遍相关测试。"),
-  assistant("m1", [{ type: "tool_use", id: "todo", name: "TodoWrite", input: { todos: [
-    { content: "定位登录接口", status: "completed" },
-    { content: "补充失败用例", status: "completed" },
-    { content: "运行完整测试并汇报", status: "in_progress", activeForm: "运行完整测试并汇报" },
-  ] } }]),
   assistant("m1", [{ type: "thinking", thinking: "账号不存在和密码错误应该返回同一条提示，避免泄露账号是否存在。" }]),
   assistant("m1", [{ type: "text", text: "我先看了现有实现。问题在于账号不存在和密码错误走了**两条分支**，返回的提示不一致，这会泄露账号是否存在。修改后在 `sign_in` 里返回同一条错误：\n\n```python\ndef sign_in(email, password):\n    account = users.find(email)\n    if not account or not verify(password, account.hash):\n        return {\"ok\": False, \"error\": \"账号或密码错误\"}\n    return create_session(account.id)\n```" }]),
   assistant("m1", [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/work/src/auth.py" } }]),
@@ -452,7 +449,7 @@ const askManyLines = [
   JSON.stringify({ type: "control_request", request_id: "am-r2", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "am2", input: askMany, requires_user_interaction: true } }),
 ];
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
-const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
+const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string; /** 多少秒前说过话，不写按排列先后。 */ ago?: number }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
   { id: "plan", title: "拆分账单模块", running: true, lines: [user("先出方案，确认后再写 hello.txt。"), ...until(plan, '"can_use_tool"')] },
   { id: "question", title: "选择登录入口", running: true, lines: [user("问我选哪个颜色。"), ...until(question, '"can_use_tool"')] },
@@ -499,6 +496,20 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
     assistant("side-answer", [{ type: "text", text: "可以写「账号或密码错误，请重新输入」。" }]),
     JSON.stringify({ type: "result", subtype: "success" }),
   ] },
+  // `?scene=sides`：主对话（整理认证测试）有几个侧边对话，看右上角的历史：一个在等你批准，一个是几天前关掉的。
+  ...(scene === "sides" ? [
+    { id: "sides-1", title: "覆盖率现在是多少", parent: "rich", running: true, ago: 1500, lines: [
+      demoInit("demo-sides-1"), user("覆盖率现在是多少？"),
+      assistant("sd1", [{ type: "text", text: "主对话最近一次量到的是认证分支 **86%**。它这会儿还在跑完整测试，跑完会有新的数。" }]),
+      JSON.stringify({ type: "result", subtype: "success" }),
+    ] },
+    { id: "sides-2", title: "写一份登录流程说明放到 docs", parent: "rich", running: true, ago: 5400, lines: [user("写一份登录流程说明，放到 docs。"), ...until(approval, '"can_use_tool"')] },
+    { id: "sides-3", title: "两条分支为什么会泄露账号是否存在，给新来的同事讲一遍", parent: "rich", running: false, archived: true, ago: 3 * 86400, lines: [
+      demoInit("demo-sides-3"), user("两条分支为什么会泄露账号是否存在？给新来的同事讲一遍。"),
+      assistant("sd3", [{ type: "text", text: "提示不一样，外人试几个邮箱就能看出哪些注册过。" }]),
+      JSON.stringify({ type: "result", subtype: "success" }),
+    ] },
+  ] : []),
 ];
 
 let emit: (event: UiEvent) => void = () => {};
@@ -702,7 +713,7 @@ export const demoHub: Hub = {
         type: "sessions",
         mem_available_mb: 412,
         // ?scene=devices：会话分到几台设备和服务器上，看侧栏的设备分段
-        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - i * 60, active: now - i * 60, archived: s.archived ?? false })),
+        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - (s.ago ?? i * 60), active: now - (s.ago ?? i * 60), archived: s.archived ?? false })),
         bots: demoBots(scene),
         // `?scene=side-old`：旧 hubd 不说支持分叉，侧边对话提示升级、发不出去。
         features: scene === "side-old" ? undefined : ["fork"],

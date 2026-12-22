@@ -589,7 +589,7 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 .mi-icon { color: var(--muted); }
 .mi-label { flex: 1; min-width: 0; white-space: nowrap; }
 .mi-hint { color: var(--faint); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.mi-check { color: var(--accent); }
+.mi-check { flex: none; width: 14px; color: var(--accent); }
 .mi.danger, .mi.danger .mi-icon { color: var(--del); }
 /* 模型菜单沿用原来的结构 */
 .model-wrap { position: relative; }
@@ -635,12 +635,6 @@ body.dragging-project, body.dragging-project * { cursor: grabbing !important; -w
 .column > .ask { content-visibility: visible; }
 /* 请示卡片点完会变矮（按钮换成一行字）、长回答展开会变高：同审批卡片，不用占位高度，免得贴底跳 */
 .column > .gc-msg { content-visibility: visible; }
-.todo { display: flex; flex: none; align-items: center; gap: 10px; width: min(var(--column), calc(100% - 48px)); margin: 0 auto 4px; padding: 7px 12px; border-radius: var(--r-md); background: var(--hover); color: var(--text-2); font-size: 12.5px; text-align: left; }
-.todo:hover { background: var(--active); }
-.todo .bar { flex: none; width: 44px; height: 3px; overflow: hidden; border-radius: 3px; background: var(--active); }
-.todo .bar i { display: block; height: 100%; background: var(--text-2); }
-.todo .now { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.todo .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .user { display: flex; justify-content: flex-end; margin: 28px 0 18px; }
 .user-text { max-width: 80%; padding: 8px 14px; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 带截图的消息：图片在上、文字气泡在下，都靠右。 */
@@ -960,8 +954,22 @@ a.link:hover { text-decoration-thickness: 2px; }
 .chip-btn svg { color: var(--muted); }
 /* 右侧窗格 */
 .side-dialog { --pane-w: var(--side-pane-w, 44vw); }
-.side-dialog-actions { display: flex; flex: none; }
-.pane { position: relative; display: flex; flex: none; flex-direction: column; width: clamp(300px, var(--pane-w), 60%); min-height: 0; border-left: 1px solid var(--line); background: var(--bg); animation: pane-in .18s var(--ease) both; }
+/* 顶栏：左边现在这个的标题、带着主对话多少内容，右边新开、历史、关闭 */
+.side-dialog > header { gap: 8px; height: 46px; }
+.side-dialog-head { flex: 1; min-width: 0; line-height: 1.45; }
+.side-dialog-head b, .side-dialog-head small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.side-dialog-head b { font-size: 13px; font-weight: 600; }
+.side-dialog-head small { color: var(--faint); font-size: 11.5px; }
+.side-dialog-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+.side-dialog-actions .icon:disabled { opacity: .4; }
+.side-history .dd-btn { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-md); color: var(--muted); }
+.side-history .dd-btn:hover, .side-history.open .dd-btn { background: var(--hover); color: var(--text); }
+.side-history .dd-btn i { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.side-history .mi-label { display: flex; align-items: center; gap: 8px; }
+.side-history .mi-label > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.pane { position: relative; display: flex; flex: none; flex-direction: column; width: clamp(300px, var(--pane-w), 60%); min-height: 0; border-left: 1px solid var(--line); background: var(--bg); }
+/* 点开时滑入一次；切会话带出来的窗格直接在那儿 */
+.pane.fresh { animation: pane-in .18s var(--ease) both; }
 .pane > header { display: flex; flex: none; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
 .pane:where(:not(.side-dialog)) h3 { margin: 0; font-size: 13px; font-weight: 500; }
 .pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 16px; }
@@ -1135,14 +1143,6 @@ button.proc-row:hover { background: var(--hover); }
 .kv code { font: 11.5px var(--mono); }
 .ok-dot, .bad-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
 .bad-dot { background: var(--del); }
-.todo-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
-.todo-list li { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; color: var(--text-2); line-height: 1.5; }
-.todo-list .box-mark { display: grid; flex: none; place-items: center; width: 14px; height: 14px; margin-top: 3px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line-2); }
-.todo-list li.done { color: var(--faint); text-decoration: line-through; }
-.todo-list li.done .box-mark { background: var(--active); box-shadow: none; color: var(--muted); }
-.todo-list li.doing { color: var(--text); font-weight: 500; }
-.todo-list li.doing .box-mark { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.pane-plan .reply { margin: 0; font-size: 14px; }
 .tasks { margin: 0 -8px; }
 .task + .task { border-top: 1px solid var(--line); }
 .task-head { display: flex; align-items: center; gap: 6px; padding-right: 4px; }
@@ -1300,7 +1300,7 @@ button.proc-row:hover { background: var(--hover); }
   .crumb .proj, .crumb .sep { display: none; }
   .crumb b { max-width: calc(100vw - 150px); }
   .stream { scrollbar-gutter: auto; }
-  .column, .todo, .dock, .notice, .welcome { width: calc(100% - 28px); }
+  .column, .dock, .notice, .welcome { width: calc(100% - 28px); }
   .dock { padding-bottom: 8px; }
   .welcome h1.greeting { font-size: 22px; }
     .turn-nav { display: none; }
