@@ -38,6 +38,7 @@ export const TONE: Record<ExecStatus, string> = {
   failed: "bad",
   blocked: "bad",
   cancelled: "quiet",
+  unsent: "quiet",
   unknown: "quiet",
 };
 

@@ -263,6 +263,15 @@ test("Claude 一段里开头的话、最后的话照常显示，中间跑的命�
   assert.equal(fold.live, null);
 });
 
+test("没写用哪个模型、没发出去的那次（12-22）只算 Claude 的一步：不算问过，也不算没成", () => {
+  const unsent = "Exit code 2\ncc-exec: 这次什么都没发出去：没写用哪个模型。用哪个由你按这次的任务挑。对象写成 server/antigravity:<模型>，重发。\nserver/antigravity 能选的：\n- gemini-helium-<low|high>：日常小活";
+  const answered = `讨论 ${TALK_ID} 第 1 轮：问 server/antigravity（按写的）\n\n==== server/antigravity（gemini-helium-high），用时 11 秒 ====\n用 ss。\n\n讨论编号 ${TALK_ID}。`;
+  const got = entries([user("u1", "问问"), ask("a0", "cc-exec ask gemini q.md", unsent, true), ask("a1", "cc-exec ask gemini:gemini-helium-high q.md", answered)]);
+  const fold = got.find((e) => e.kind === "process");
+  assert.ok(fold?.kind === "process");
+  assert.equal(fold.summary, "用了 1 个工具，问 Antigravity");
+});
+
 test("摘要：只问了一家写它的名字；派活写“派某家干活”；排队的单独计数；只有思考、进展的写“进展”", () => {
   const oneOut = `讨论 ${TALK_ID} 第 1 轮：问 server/antigravity（按写的）\n\n==== server/antigravity（默认模型），用时 11 秒 ====\n用 ss -tulpn。\n\n讨论编号 ${TALK_ID}。`;
   const one = entries([user("u1", "问问"), tool("w1", "Write", { file_path: "/x/q.md", content: "# 问题" }, "ok"), ask("a1", "cc-exec ask gemini q.md", oneOut)]);

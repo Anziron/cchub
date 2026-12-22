@@ -195,13 +195,17 @@ function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "te
 
 const FAILED = new Set(["failed", "declined", "cancelled"]);
 
-/** 收起那一行的摘要：用了几个工具；问别家、派活几次（只有一家写它的名字）；被拦下、没成、排队的几次。只有思考、进展的写“进展”。 */
+/**
+ * 收起那一行的摘要：用了几个工具；问别家、派活几次（只有一家写它的名字）；被拦下、没成、排队的几次。只有思考、进展的写“进展”。
+ * 没写用哪个模型、没发出去的那次（`unsent`）算一个工具。
+ */
 function summarize(parts: ProcessPart[]): string {
   let tools = 0;
   const talks: CallEntry[] = [];
   const runs: CallEntry[] = [];
   for (const p of parts) {
-    if (p.kind === "call") (p.call.kind === "talk" ? talks : runs).push(p);
+    if (p.kind === "call" && p.state.status === "unsent") tools += 1;
+    else if (p.kind === "call") (p.call.kind === "talk" ? talks : runs).push(p);
     else if (p.block.kind === "tools") tools += p.block.tools.length;
     else if (p.block.item.kind === "tool") tools += 1;
   }

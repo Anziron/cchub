@@ -193,6 +193,16 @@ test("前台跑完按退出码：0 做完 / 答了，3 核对有问题，4 排�
     { status: "failed", label: "失败", reason: "找不到任务文件 .cc/t.md（相对项目根目录）", output: "\n找不到任务文件 .cc/t.md（相对项目根目录）" });
 });
 
+// agent-config 的 server/lib/cc_models.py `menu`：Claude 没写用哪个模型，cc-exec 什么都没发，把能选的列给它。
+const UNSENT = "cc-exec: 这次什么都没发出去：没写用哪个模型。用哪个由你按这次的任务挑（用户定的：不自动用官方默认，要用它也得是你挑的）。在刚才的命令里写上 -m <模型>，重发。\nlaptop/codex 能选的：\n- m-big：难活\n- m-small：小活";
+
+test("没写用哪个模型、什么都没发的那次（12-22）不是失败：写缺什么；后面接了管道、转到后台的一样", () => {
+  assert.deepEqual(execState(RUN, { isError: true, result: `Exit code 2\n${UNSENT}` }), { status: "unsent", label: "没发", reason: "没写用哪个模型", output: UNSENT });
+  assert.equal(execState(ASK, { result: UNSENT }).status, "unsent");
+  const inBackground = { task: { status: "failed" as const, summary: 'Background command "派活" failed with exit code 2', backgrounded: true }, output: UNSENT };
+  assert.deepEqual(execState(RUN, { result: BG }, inBackground), { status: "unsent", label: "没发", outputPath: OUT_PATH });
+});
+
 test("转到后台跑的看后台任务：在跑读秒、结束了按 summary 里的退出码、停掉算中断；没有任务信息时（子任务记录）只说转到后台了", () => {
   assert.deepEqual(execState(RUN, { result: BG }, { live: true, task: { status: "running", startedAt: 2000, backgrounded: true } }),
     { status: "running", label: "在做", since: 2000, outputPath: OUT_PATH });

@@ -255,7 +255,7 @@ export function parseDispatch(output: string): DispatchOutput | null {
   };
 }
 
-export type ExecStatus = "approval" | "declined" | "blocked" | "running" | "background" | "queued" | "done" | "problems" | "cancelled" | "failed" | "unknown";
+export type ExecStatus = "approval" | "declined" | "blocked" | "running" | "background" | "queued" | "done" | "problems" | "cancelled" | "failed" | "unsent" | "unknown";
 
 /** 这一块现在怎样：一行上写的状态，展开时看什么。 */
 export interface ExecState {
@@ -309,6 +309,11 @@ const REPLY = new RegExp(`^${REPLY_PREFIX}`);
 const IN_BACKGROUND = /^Command (?:running in background with ID|did not complete within .*moved to the background)/;
 const OUTPUT_FILE = /\/tmp\/claude-[^\s"']+\/tasks\/[^\s"']+\.output/;
 const EXIT_LINE = /^Exit code (-?\d+)\n?/;
+/**
+ * Claude 没写用哪个模型（或写了没有的），cc-exec 什么都没发、把能选的列给它（12-22，agent-config 的 `lib/cc_models.py`）：
+ * 它看了再发一次，这次不算问过，也不算没成。冒号后面那句是缺什么。
+ */
+const UNSENT = /^cc-exec: 这次什么都没发出去：(.+?)。/m;
 
 /** 按退出码（见 cc-exec：3 核对有问题、4 排进队列、130 / 143 被停掉）。 */
 function byCode(call: ExecCall, code: number): Pick<ExecState, "status" | "label"> {
@@ -347,6 +352,7 @@ export function parseOutput(call: ExecCall, text: string): { talk: TalkOutput | 
  */
 function refine(call: ExecCall, state: Pick<ExecState, "status" | "label">, output: string | undefined): Pick<ExecState, "status" | "label"> {
   if (!output || (state.status !== "done" && state.status !== "failed")) return state;
+  if (UNSENT.test(output)) return { status: "unsent", label: "没发" };
   const { talk, run } = parseOutput(call, output);
   if (talk) return talk.answers.length && talk.answers.every((a) => a.error !== undefined) ? { status: "failed", label: "都没答出来" } : state;
   // 退出码是 0（接了管道）、输出却既不是讨论也不是派活的结果，也没有编号（开头被截掉的结果总留着编号那一行）：是 cc-exec 报错。
@@ -395,7 +401,8 @@ export function execState(call: ExecCall, tool: Pick<ToolItem, "result" | "isErr
   // 认不出的失败（用法错、找不到任务文件）写第一行原因；认得出的（讨论、派活的输出）展开看。
   const parsed = parseOutput(call, output);
   const known = parsed.talk ?? parsed.run;
-  return { ...state, ...(state.status === "failed" && !known ? { reason: firstLine(output) } : {}), output };
+  const reason = state.status === "unsent" ? UNSENT.exec(output)?.[1] : state.status === "failed" && !known ? firstLine(output) : undefined;
+  return { ...state, ...(reason !== undefined ? { reason } : {}), output };
 }
 
 /** 标题最长这么多字，再长截断。 */
