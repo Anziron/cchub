@@ -12,6 +12,29 @@ cu = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cu)
 
 
+# 官方价目页（https://platform.claude.com/docs/en/about-claude/pricing.md）的原文节选，2026-12-22。
+PRICE_PAGE = """\
+## Model pricing
+
+| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| Claude Fable 5.2 | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |
+| Claude Mythos 5.2 ([limited availability](https://support.claude.com/articles/14604842)) | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |
+| Claude Opus 5.6 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |
+| Claude Opus 5.5 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |
+| Claude Opus 4.1 ([retired, except on Claude Models on Google Cloud (Google managed) and Bedrock](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $15 / MTok | $18.75 / MTok | $30 / MTok | $1.50 / MTok | $75 / MTok |
+| Claude Sonnet 5 | $2 / MTok<sup>3</sup> | $2.50 / MTok | $4 / MTok | $0.20 / MTok | $10 / MTok<sup>3</sup> |
+| Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok |
+| Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok |
+
+### Batch processing
+
+| Model | Batch input | Batch output |
+| :---- | :---- | :---- |
+| Claude Opus 5.6 | $2 / MTok | $10 / MTok |
+"""
+
+
 def line(mid, ts="2026-11-10T08:00:00.000Z", model="claude-opus-5-5", cwd="/p", usage=None, **extra):
     if usage is None:
         usage = {"input_tokens": 1, "output_tokens": 10,
@@ -28,6 +51,7 @@ class Base(unittest.TestCase):
         self.root = os.path.join(self.tmp, "projects")
         os.makedirs(os.path.join(self.root, "proj"))
         self.cache = os.path.join(self.tmp, "cache", "c.json")
+        self.price_url = ""  # 默认不取价格；测试不联网
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -46,10 +70,86 @@ class Base(unittest.TestCase):
         import io
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            cu.main(["--root", self.root, "--cache", self.cache, "--tz", str(tz)])
+            cu.main(["--root", self.root, "--cache", self.cache, "--tz", str(tz), "--price-url", self.price_url])
         out = buf.getvalue()
         self.assertEqual(out.count("\n"), 1)
         return json.loads(out)
+
+
+class PriceTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.page = os.path.join(self.tmp, "pricing.md")
+        self.price_url = "file://" + self.page
+        self.write(self.page, PRICE_PAGE)
+        self.write(self.path("a.jsonl"), line("m1", model="claude-opus-5-6"))
+        self.now = 1_800_000_000
+        self.addCleanup(setattr, cu.time, "time", cu.time.time)
+        cu.time.time = lambda: self.now
+
+    def opus(self, hours=0):
+        """过 `hours` 小时再打开一次，返回 Opus 5.6 的输入价。"""
+        import contextlib
+        import io
+        self.now += hours * 3600
+        with contextlib.redirect_stderr(io.StringIO()):
+            return self.run_tool().get("prices", {}).get("claude-opus-5-6", [None])[0]
+
+    def test_prices_from_the_official_page(self):
+        # 每百万 token 的美元价：[输入, 输出, 1 小时缓存写入, 缓存读取]，顺序和用量的四项一致。
+        r = self.run_tool()
+        self.assertEqual(r["prices"], {
+            "claude-fable-5-2": [8, 40, 16, 0.2],
+            "claude-mythos-5-2": [8, 40, 16, 0.2],
+            "claude-opus-5-6": [4, 20, 8, 0.2],
+            "claude-opus-5-5": [4, 20, 8, 0.2],
+            "claude-opus-4-1": [15, 75, 30, 1.5],
+            "claude-sonnet-5": [2, 10, 4, 0.2],
+            "claude-haiku-5-5": [0.1, 0.5, 0.2, 0.01],  # 分档的取第一档（10 万 token 以内）
+        })
+        self.assertEqual(r["pricesAt"], self.now)
+
+    def test_page_is_read_once_a_day(self):
+        self.assertEqual(self.opus(), 4)
+        self.write(self.page, PRICE_PAGE.replace("| Claude Opus 5.6 | $4 ", "| Claude Opus 5.6 | $3 "))
+        self.assertEqual(self.opus(hours=23), 4)
+        self.assertEqual(self.opus(hours=2), 3)
+
+    def test_failure_keeps_last_prices(self):
+        self.assertEqual(self.opus(), 4)
+        at = self.now
+        self.write(self.page, "<html>改版了，没有价目表</html>")
+        self.assertEqual(self.opus(hours=25), 4)
+        os.unlink(self.page)
+        self.assertEqual(self.opus(hours=25), 4)
+        self.assertEqual(self.run_tool()["pricesAt"], at)
+
+    def test_failure_does_not_break_stats_and_retries_after_an_hour(self):
+        os.unlink(self.page)
+        self.assertIsNone(self.opus())
+        self.assertEqual(self.run_tool()["days"][0]["messages"], 1)
+        self.write(self.page, PRICE_PAGE)
+        self.assertIsNone(self.opus(hours=0.5))
+        self.assertEqual(self.opus(hours=1), 4)
+
+    def test_new_model_without_price_is_looked_up_within_an_hour(self):
+        # 新模型上线那天，价目页可能比模型晚更新：用到了没价格的模型就不等满一天。
+        self.write(self.page, "\n".join(x for x in PRICE_PAGE.splitlines() if "Opus 5.6" not in x))
+        self.assertIsNone(self.opus())
+        self.write(self.page, PRICE_PAGE)
+        self.assertIsNone(self.opus(hours=0.5))
+        self.assertEqual(self.opus(hours=1), 4)
+
+    def test_dated_model_id_counts_as_priced(self):
+        self.write(self.path("a.jsonl"), line("m1", model="claude-haiku-5-5-20261001"))
+        self.assertEqual(self.opus(), 4)
+        self.write(self.page, PRICE_PAGE.replace("| Claude Opus 5.6 | $4 ", "| Claude Opus 5.6 | $3 "))
+        self.assertEqual(self.opus(hours=2), 4)
+
+    def test_model_dropped_from_the_page_keeps_its_price(self):
+        self.assertEqual(self.opus(), 4)
+        self.write(self.page, "\n".join(x for x in PRICE_PAGE.splitlines() if "Opus 5.6" not in x))
+        self.assertEqual(self.opus(hours=25), 4)
 
 
 class UsageTest(Base):
@@ -80,6 +180,42 @@ class UsageTest(Base):
             "/a": {"claude-opus-5-5": [1, 10, 100, 1000]},
             "/b": {"claude-opus-5-5": [2, 20, 200, 2000]},
         })
+
+    def session(self, folder, *parts):
+        """CLI 按会话打开时的目录存记录：目录名是路径里字母数字以外的字符都换成 `-`。"""
+        p = os.path.join(self.root, folder, *parts)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        return p
+
+    def test_subfolders_belong_to_the_project_the_session_was_opened_in(self):
+        # 会话中途 cd 进子文件夹（含中文名），仍算打开时的项目，不单独冒出一个“项目”。
+        self.write(self.session("-mnt-pc-d-demo", "a.jsonl"),
+                   line("m1", cwd="/mnt/pc/d/demo") + line("m2", cwd="/mnt/pc/d/demo/方案/v2 新")
+                   + line("m3", cwd="/mnt/pc/d/demo/web"))
+        d = self.run_tool()["days"][0]
+        self.assertEqual(d["projects"], {"/mnt/pc/d/demo": 3})
+        self.assertEqual(d["projectTokens"], {"/mnt/pc/d/demo": {"claude-opus-5-5": [3, 30, 300, 3000]}})
+
+    def test_folder_outside_the_project_belongs_to_the_session_project(self):
+        # 会话里去改了项目外面的目录；子代理的记录里只有外面的目录，跟着同一个项目的会话走。
+        self.write(self.session("-mnt-pc-d-demo", "a.jsonl"),
+                   line("m1", cwd="/mnt/pc/d/demo") + line("m2", cwd="/root/config"))
+        self.write(self.session("-mnt-pc-d-demo", "a", "subagents", "agent-1.jsonl"), line("m3", cwd="/root/config"))
+        self.assertEqual(self.run_tool()["days"][0]["projects"], {"/mnt/pc/d/demo": 3})
+
+    def test_projects_whose_folder_names_collide_stay_apart(self):
+        # 两个中文目录换成 `-` 后同名，记录落在同一个文件夹里：各算各的；只有外面目录的认不出是谁的，保留原样。
+        self.write(self.session("-d---", "a.jsonl"), line("m1", cwd="/d/文档"))
+        self.write(self.session("-d---", "b.jsonl"), line("m2", cwd="/d/方案/子目录") + line("m3", cwd="/d/方案"))
+        self.write(self.session("-d---", "c.jsonl"), line("m4", cwd="/root/config"))
+        self.assertEqual(self.run_tool()["days"][0]["projects"], {"/d/文档": 1, "/d/方案": 2, "/root/config": 1})
+
+    def test_deleted_sessions_are_regrouped_too(self):
+        p = self.session("-mnt-pc-d-demo", "a.jsonl")
+        self.write(p, line("m1", cwd="/mnt/pc/d/demo/web"))
+        self.run_tool()
+        os.unlink(p)
+        self.assertEqual(self.run_tool()["days"][0]["projects"], {"/mnt/pc/d/demo": 1})
 
     def test_subagent_counts_tokens_not_sessions(self):
         self.write(self.path("a.jsonl"), line("m1"))

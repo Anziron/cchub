@@ -41,6 +41,9 @@ export interface UsageStats {
   generatedAt: number;
   tzOffset: number;
   days: UsageDay[];
+  /** 服务器从官方价目页取的标价和取到的时刻（秒）；旧版统计命令、或还没取到过时没有。 */
+  prices?: Prices;
+  pricesAt?: number;
 }
 
 export type UsageRange = "today" | "7d" | "30d" | "all";
@@ -85,37 +88,41 @@ function projectLabel(cwd: string): string {
   return cwd.split("/").filter(Boolean).pop() ?? (cwd ? "/" : "未知");
 }
 
+/** 每百万 token 的美元标价，顺序同 `TokenQuad`。 */
+export type Prices = Record<string, TokenQuad>;
+
 /**
- * API 标价（美元 / 百万 token）：输入、输出、缓存读取。缓存写入按 1 小时 TTL 算（输入价的 2 倍）：
- * CLI 的会话记录里缓存写入几乎都是 1 小时的。订阅用户实际不按这个付费，只是折算参考。
- * 价格来自 2026-11 的官方价目，新模型上线要补。
+ * 内置标价，2026-12 的官方价目。平时用服务器每天从官方价目页取的（`UsageStats.prices`），
+ * 旧版统计命令不带价格、或服务器一直取不到时才用它。缓存写入是 1 小时 TTL 的价：
+ * CLI 的会话记录里缓存写入几乎都是 1 小时的。订阅用户实际不按标价付费，只是折算参考。
  */
-const PRICES: Record<string, [input: number, output: number, cacheRead: number]> = {
-  "claude-fable-5-2": [8, 40, 0.2],
-  "claude-mythos-5-2": [8, 40, 0.2],
-  "claude-fable-5-1": [10, 50, 0.25],
-  "claude-mythos-5-1": [10, 50, 0.25],
-  "claude-fable-5": [10, 50, 1],
-  "claude-opus-5-5": [4, 20, 0.2],
-  "claude-opus-5": [5, 25, 0.5],
-  "claude-opus-4-8": [5, 25, 0.5],
-  "claude-opus-4-7": [5, 25, 0.5],
-  "claude-opus-4-6": [5, 25, 0.5],
-  "claude-opus-4-5": [5, 25, 0.5],
-  "claude-sonnet-5-5": [2, 10, 0.1],
-  "claude-sonnet-5": [2, 10, 0.2],
-  "claude-sonnet-4-6": [3, 15, 0.3],
-  "claude-sonnet-4-5": [3, 15, 0.3],
-  "claude-haiku-5-5": [0.1, 0.5, 0.01],
-  "claude-haiku-4-5": [1, 5, 0.1],
+const PRICES: Prices = {
+  "claude-fable-5-2": [8, 40, 16, 0.2],
+  "claude-mythos-5-2": [8, 40, 16, 0.2],
+  "claude-fable-5-1": [10, 50, 20, 0.25],
+  "claude-mythos-5-1": [10, 50, 20, 0.25],
+  "claude-fable-5": [10, 50, 20, 1],
+  "claude-opus-5-6": [4, 20, 8, 0.2],
+  "claude-opus-5-5": [4, 20, 8, 0.2],
+  "claude-opus-5": [5, 25, 10, 0.5],
+  "claude-opus-4-8": [5, 25, 10, 0.5],
+  "claude-opus-4-7": [5, 25, 10, 0.5],
+  "claude-opus-4-6": [5, 25, 10, 0.5],
+  "claude-opus-4-5": [5, 25, 10, 0.5],
+  "claude-sonnet-5-6": [2, 10, 4, 0.1],
+  "claude-sonnet-5-5": [2, 10, 4, 0.1],
+  "claude-sonnet-5": [2, 10, 4, 0.2],
+  "claude-sonnet-4-6": [3, 15, 6, 0.3],
+  "claude-sonnet-4-5": [3, 15, 6, 0.3],
+  "claude-haiku-5-5": [0.1, 0.5, 0.2, 0.01],
+  "claude-haiku-4-5": [1, 5, 2, 0.1],
 };
 
 /** 按标价折算的费用（美元）；不认识的模型返回 null。带日期后缀的 ID 去掉日期再查。 */
-export function modelCost(id: string, quad: TokenQuad): number | null {
-  const price = PRICES[id] ?? PRICES[id.replace(/-\d{8}$/, "")];
-  if (!price) return null;
-  const [input, output, cacheRead] = price;
-  return (quad[0] * input + quad[1] * output + quad[2] * input * 2 + quad[3] * cacheRead) / 1_000_000;
+export function modelCost(id: string, quad: TokenQuad, prices: Prices = {}): number | null {
+  const base = id.replace(/-\d{8}$/, "");
+  const price = prices[base] ?? PRICES[base];
+  return price ? quad.reduce((sum, n, i) => sum + n * price[i], 0) / 1_000_000 : null;
 }
 
 /** 四项合计，含缓存读取。 */
@@ -182,12 +189,13 @@ export interface UsageSummary {
   models: (Ranked & { tokens: number; cost: number | null })[];
   /**
    * 有 `projectTokens` 时按 token 排，`share` 是 token 占比；否则按回复数排（`tokens` 为 0、`models` 为空）。
-   * `cost`：各模型折算费用之和，全是不认识的模型时为 null；`models`：各模型 token，多到少。
+   * `cost`：各模型折算费用之和，全是不认识的模型时为 null；`unpriced`：有模型没有标价，`cost` 没算全；
+   * `models`：各模型 token，多到少。
    */
-  projects: (Ranked & { messages: number; tokens: number; cost: number | null; models: [string, number][] })[];
+  projects: (Ranked & { messages: number; tokens: number; cost: number | null; unpriced: boolean; models: [string, number][] })[];
 }
 
-function projectUsage(list: UsageDay[]): UsageSummary["projects"] {
+function projectUsage(list: UsageDay[], prices?: Prices): UsageSummary["projects"] {
   const messages = sumBy(list, "projects");
   const quads = new Map<string, Map<string, TokenQuad>>();
   for (const d of list) {
@@ -202,16 +210,17 @@ function projectUsage(list: UsageDay[]): UsageSummary["projects"] {
     }
   }
   const base = (key: string, share: number) => ({ key, name: projectLabel(key), share, messages: messages.get(key) ?? 0 });
-  if (!quads.size) return ranked(messages).map(([key, , share]) => ({ ...base(key, share), tokens: 0, cost: null, models: [] }));
+  if (!quads.size) return ranked(messages).map(([key, , share]) => ({ ...base(key, share), tokens: 0, cost: null, unpriced: false, models: [] }));
   const tokens = new Map([...quads].map(([cwd, byModel]) => [cwd, [...byModel.values()].reduce((sum, q) => sum + quadTotal(q), 0)]));
   return ranked(tokens).filter(([, n]) => n > 0).map(([key, n, share]) => {
-    const byModel = [...quads.get(key)!];
-    const costs = byModel.map(([model, q]) => modelCost(model, q)).filter((c): c is number => c != null);
+    const byModel = [...quads.get(key)!].filter(([, q]) => quadTotal(q) > 0);
+    const costs = byModel.map(([model, q]) => modelCost(model, q, prices)).filter((c): c is number => c != null);
     return {
       ...base(key, share),
       tokens: n,
       cost: costs.length ? costs.reduce((a, b) => a + b, 0) : null,
-      models: byModel.map(([model, q]): [string, number] => [model, quadTotal(q)]).filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1]),
+      unpriced: costs.length < byModel.length,
+      models: byModel.map(([model, q]): [string, number] => [model, quadTotal(q)]).sort((a, b) => b[1] - a[1]),
     };
   });
 }
@@ -233,7 +242,7 @@ function ranked(map: Map<string, number>): [string, number, number][] {
   return [...map].sort((a, b) => b[1] - a[1]).map(([key, value]) => [key, value, total ? value / total : 0]);
 }
 
-export function summarize(days: UsageDay[], range: UsageRange, today: string): UsageSummary {
+export function summarize(days: UsageDay[], range: UsageRange, today: string, prices?: Prices): UsageSummary {
   const list = pick(days, range, today);
   const hours = Array.from({ length: 24 }, (_, h) => list.reduce((sum, d) => sum + (d.hours[h] ?? 0), 0));
   const peak = Math.max(...hours);
@@ -261,8 +270,8 @@ export function summarize(days: UsageDay[], range: UsageRange, today: string): U
     activeDays: list.filter((d) => d.messages > 0).length,
     streak,
     peakHour: peak > 0 ? hours.indexOf(peak) : null,
-    models: ranked(sumBy(list, "models")).filter(([, tokens]) => tokens > 0).map(([key, tokens, share]) => ({ key, name: modelLabel(key), tokens, share, cost: modelCost(key, quads.get(key) ?? [0, 0, 0, 0]) })),
-    projects: projectUsage(list),
+    models: ranked(sumBy(list, "models")).filter(([, tokens]) => tokens > 0).map(([key, tokens, share]) => ({ key, name: modelLabel(key), tokens, share, cost: modelCost(key, quads.get(key) ?? [0, 0, 0, 0], prices) })),
+    projects: projectUsage(list, prices),
   };
 }
 

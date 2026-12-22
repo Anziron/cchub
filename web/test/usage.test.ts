@@ -1,7 +1,7 @@
 // 使用情况窗格的统计：解析、按范围截取、汇总、连续天数、排行、每日序列、热力图。运行：node --test web/test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, dailySeries, dayTokens, heatmap, hourlySeries, modelCost, modelLabel, parseUsage, quotaPace, REQUESTS, summarize, type UsageDay } from "../src/usage.ts";
+import { addDays, dailySeries, dayTokens, heatmap, hourlySeries, modelCost, modelLabel, parseUsage, quotaPace, REQUESTS, summarize, type UsageDay, type UsageStats } from "../src/usage.ts";
 
 test("费用：按 API 标价估算，缓存写入按 1 小时价（输入的 2 倍）；带日期的 ID 也认；不认识的模型返回 null", () => {
   const M = 1_000_000;
@@ -10,6 +10,27 @@ test("费用：按 API 标价估算，缓存写入按 1 小时价（输入的 2 
   assert.equal(modelCost("claude-sonnet-5-5", [0, 0, 0, 10 * M]), 1);
   assert.equal(modelCost("claude-haiku-4-5-20251001", [M, 0, 0, 0]), 1);
   assert.equal(modelCost("claude-unknown-9", [M, M, M, M]), null);
+});
+
+test("费用：服务器取到的官方价优先，没取到的模型用内置价；模型和项目都按它算", () => {
+  const M = 1_000_000;
+  const prices = { "claude-opus-5-5": [3, 15, 7, 0.1], "claude-nova-7-1": [1, 2, 3, 4] } as UsageStats["prices"];
+  assert.equal(modelCost("claude-opus-5-5", [M, M, M, M], prices), 3 + 15 + 7 + 0.1);
+  assert.equal(modelCost("claude-nova-7-1-20270101", [M, M, M, M], prices), 10);
+  assert.equal(modelCost("claude-sonnet-5-5", [M, 0, 0, 0], prices), 2);
+  const models: UsageDay["models"] = { "claude-nova-7-1": [M, 0, 0, 0], "claude-sonnet-5-5": [M, 0, 0, 0] };
+  const days = [day("2026-11-11", 1, { models, projectTokens: { "/mnt/pc/d/a": models } })];
+  const s = summarize(days, "all", "2026-11-11", prices);
+  assert.deepEqual(s.models.map((m) => m.cost), [1, 2]);
+  assert.deepEqual(s.projects.map((p) => [p.cost, p.unpriced]), [[3, false]]);
+  // 没有价格的模型：项目费用只加得上有价的部分，要标出来没算全。
+  assert.deepEqual(summarize(days, "all", "2026-11-11").projects.map((p) => [p.cost, p.unpriced]), [[2, true]]);
+});
+
+test("费用：5.6 有内置价，旧版统计命令不带价格时也能算", () => {
+  const M = 1_000_000;
+  assert.equal(modelCost("claude-opus-5-6", [M, M, M, M]), 4 + 20 + 8 + 0.2);
+  assert.equal(modelCost("claude-sonnet-5-6", [M, M, M, M]), 2 + 10 + 4 + 0.1);
 });
 
 const day = (date: string, messages: number, extra: Partial<UsageDay> = {}): UsageDay => ({

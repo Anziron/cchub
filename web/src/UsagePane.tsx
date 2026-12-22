@@ -235,6 +235,8 @@ type ModelView = "tokens" | "cost";
 /** 美元金额：小额多留两位小数。 */
 const dollars = (n: number) => `$${n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3)}`;
 
+const NO_PRICE = "暂无标价";
+
 interface ViewProps {
   view: ModelView;
   setView: (value: ModelView) => void;
@@ -254,17 +256,18 @@ function ViewToggle({ view, setView }: Pick<ViewProps, "view" | "setView">) {
 }
 
 /** 常用模型：可切换 token 和按 API 标价折算的费用。 */
-function ModelRanking({ models, view, setView, colors: color }: { models: UsageSummary["models"] } & ViewProps) {
+function ModelRanking({ models, pricesAt, view, setView, colors: color }: { models: UsageSummary["models"]; pricesAt?: number } & ViewProps) {
   if (!models.length) return null;
   const totalCost = models.reduce((sum, m) => sum + (m.cost ?? 0), 0);
   const rows = view === "tokens"
     ? models.slice(0, 5).map((m) => ({ key: m.key, name: m.name, share: m.share, value: formatTokens(m.tokens) }))
     : [...models].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1)).slice(0, 5).map((m) => ({
-      key: m.key, name: m.name, share: totalCost && m.cost ? m.cost / totalCost : 0, value: m.cost == null ? "—" : dollars(m.cost),
+      key: m.key, name: m.name, share: totalCost && m.cost ? m.cost / totalCost : 0, value: m.cost == null ? NO_PRICE : dollars(m.cost),
     }));
   const top = rows[0]?.share || 1;
   const totalTokens = models.reduce((sum, m) => sum + m.tokens, 0);
   const unpriced = models.filter((m) => m.cost == null).length;
+  const source = pricesAt ? `标价来自官方价目页，${shortDate(localDate(new Date(pricesAt * 1000)))} 更新` : "用的是内置标价：服务器还没取到官方价目";
   return (
     <>
       <h4 className="rank-head">
@@ -286,7 +289,7 @@ function ModelRanking({ models, view, setView, colors: color }: { models: UsageS
       <div className="rank-total">
         <span>{models.length > rows.length ? `全部 ${models.length} 个模型合计` : "合计"}</span>
         {view === "cost" ? (
-          <span className="rank-note" title="缓存写入按 1 小时价计；订阅用户实际不按这个付费">
+          <span className="rank-note" title={`${source}\n缓存写入按 1 小时价计；订阅用户实际不按这个付费`}>
             按 API 标价折算{unpriced ? `，${unpriced} 个模型没有标价未计入` : ""}
           </span>
         ) : null}
@@ -308,11 +311,11 @@ function ProjectRanking({ projects, view, setView, colors }: { projects: UsageSu
   const rows = (cost ? [...projects].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1)) : projects).slice(0, 5).map((p) => ({
     ...p,
     share: cost ? (totalCost && p.cost ? p.cost / totalCost : 0) : p.share,
-    value: !hasTokens ? `${p.messages} 次回复` : cost ? (p.cost == null ? "—" : dollars(p.cost)) : formatTokens(p.tokens),
+    value: !hasTokens ? `${p.messages} 次回复` : cost ? (p.cost == null ? NO_PRICE : `${p.unpriced ? "≥ " : ""}${dollars(p.cost)}`) : formatTokens(p.tokens),
   }));
   const top = rows[0]?.share || 1;
   const breakdown = (p: (typeof rows)[number]) =>
-    [p.key || "未知目录", ...p.models.map(([model, n]) => `${modelLabel(model)}  ${formatTokens(n)}`)].join("\n");
+    [p.key || "未知目录", ...p.models.map(([model, n]) => `${modelLabel(model)}  ${formatTokens(n)}`), ...(cost && p.unpriced ? ["有模型暂无标价，费用没算全"] : [])].join("\n");
   return (
     <>
       <h4 className="rank-head">
@@ -359,7 +362,7 @@ export function UsagePane({ store }: { store: Store }) {
   const { fiveHour, sevenDay, fable } = store.limits;
   const now = new Date();
   const today = localDate(now);
-  const summary = stats ? summarize(stats.days, range, today) : null;
+  const summary = stats ? summarize(stats.days, range, today, stats.prices) : null;
   const [view, setViewState] = useState<ModelView>(() => (localStorage.getItem(VIEW_KEY) === "cost" ? "cost" : "tokens"));
   const setView = (value: ModelView) => {
     setViewState(value);
@@ -409,7 +412,7 @@ export function UsagePane({ store }: { store: Store }) {
           {!summary.messages ? <p className="empty">这段时间没有使用。</p> : <Bars days={stats.days} range={range} today={today} metric={metric} />}
           <h4>活跃</h4>
           <Heatmap days={stats.days} today={today} />
-          <ModelRanking models={summary.models} view={view} setView={setView} colors={colors} />
+          <ModelRanking models={summary.models} pricesAt={stats.pricesAt} view={view} setView={setView} colors={colors} />
           <ProjectRanking projects={summary.projects} view={view} setView={setView} colors={colors} />
         </>
       )}
