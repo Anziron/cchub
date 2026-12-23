@@ -23,6 +23,9 @@ import type { Store } from "./store.ts";
 /** 开着时多久再读一次待批准、派活记录；有正在添加的，登记表多久读一次（进度要跟得上）。 */
 const REFRESH = 20_000, ADDING_REFRESH = 5000;
 
+/** 有正在添加的（卡住没动静的不算）：登记表一直在重读，顶上的图标不跟着转。 */
+const addingNow = (store: Store): boolean => store.agents.adding.some((a) => !addingFlag(a).stale);
+
 /**
  * 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。
  * 待批准和派活记录另外每 20 秒读一次：终端里派的请示只有这里看得到（客户端认不出它们的派活，不弹通知），别处批了也要跟上；
@@ -42,7 +45,7 @@ function useOpen(store: Store): void {
       store.agents.setOpen(false);
     };
   }, [store]);
-  const adding = store.agents.adding.some((a) => !addingFlag(a).stale);
+  const adding = addingNow(store);
   useEffect(() => {
     if (!adding) return;
     const timer = setInterval(() => { if (pageVisible()) store.agents.refreshList(); }, ADDING_REFRESH);
@@ -317,14 +320,15 @@ export function AgentsMain({ store }: { store: Store }) {
   const agent = data?.agents.find((x) => x.key === sel);
   const adding = agent ? undefined : a.adding.find((x) => x.key === sel);
   const key = agent?.key ?? adding?.key;
+  const reading = a.list.loading && !addingNow(store);
   return (
     <>
       <header className="top">
         <button className="icon drawer-open" aria-label="设备列表" onClick={() => store.openDrawer()}><Icon name="back" /></button>
         <Crumbs store={store} agent={key} />
         <div className="top-right">
-          <button type="button" className="icon" aria-label="重新读取" title="重新读取" disabled={a.unsupported || a.list.loading} onClick={() => a.refresh()}>
-            <Icon name="reset" size={15} className={a.list.loading ? "spin" : undefined} />
+          <button type="button" className="icon" aria-label="重新读取" title="重新读取" disabled={a.unsupported || reading} onClick={() => a.refresh()}>
+            <Icon name="reset" size={15} className={reading ? "spin" : undefined} />
           </button>
         </div>
       </header>

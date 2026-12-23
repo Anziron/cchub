@@ -63,9 +63,9 @@ export function pageStatus(a: AgentInfo, now: { answering: boolean; doing?: LogR
   return still("空着，随时可以叫它");
 }
 
-/** 输入框上面的建议句：最多三句，正好一行，换来换去输入框不会跳。`null` 是还在添加的（`stale` 停了很久）。 */
-export function suggestions(a: AgentInfo | null, stale = false): string[] {
-  if (!a) return [stale ? "接着装" : "装到哪一步了？", "先不装了"];
+/** 输入框上面的建议句：最多三句，正好一行，换来换去输入框不会跳。`null` 是还在添加的（`stopped` 没在动手，比如你说了晚点登录）。 */
+export function suggestions(a: AgentInfo | null, stopped = false): string[] {
+  if (!a) return [stopped ? "接着装" : "装到哪一步了？", "先不装了"];
   if (!a.enabled) return ["重新用它", "它能干什么？"];
   if (a.login === "未登录") return ["重新登录", "先别用它"];
   // 电脑上只能讨论的、自检没过的：权限调不了，不提改代码。

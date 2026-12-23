@@ -1106,6 +1106,16 @@ test("点了“添加”：在它自己的专属对话里说第一句，停在�
   assert.deepEqual(hub.of("agents").filter((m) => m.op === "adding-session").map((m) => JSON.parse(m.body as string)), [{ device: "laptop", kind: "grok", session: chat.id }]);
 });
 
+test("刚说过“先不装了”又点添加：接着用还开着的那个对话，不另开一个（另开的话，旧的再也没人关）", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" }, { type: "sessions", sessions: [sessionInfo(OWN, true, { cwd: "/home" })] });
+  hub.emit(registry(["server/grok"]));
+  store.addAgent("laptop/codex", "ChatGPT");
+  assert.deepEqual([...store.sessions.keys()], ["s1", OWN]);
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[OWN, "把 ChatGPT 加到 laptop 上"]]);
+  assert.equal(JSON.parse(hub.of("agents").find((m) => m.op === "adding-session")!.body as string).session, OWN);
+});
+
 test("登记表里没有它，但正在添加、或对话还开着（移除它的就是这个对话，还没说完）：先不关", () => {
   const { hub } = setup();
   hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true), sessionInfo(OWN, true, { cwd: "/home" })] });

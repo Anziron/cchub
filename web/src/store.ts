@@ -1167,16 +1167,17 @@ export class Store {
 
   /** 添加一家：活由 Claude 在它自己的专属对话里做，停在它那一页看进度。 */
   addAgent(key: string, shown: string): void {
-    this.agents.add(key, shown, this.openOwnChat(key, addText(key.slice(0, key.indexOf("/")), shown)));
+    this.agents.add(key, shown, this.tellAgent(key, addText(key.slice(0, key.indexOf("/")), shown)));
     this.openAgents(key);
   }
 
-  /** 替你在它的专属对话里说一句（建议句、“从服务器上移除”）：还没说过话就开一个，正忙就排着。 */
-  tellAgent(agent: string, text: string): void {
+  /** 替你在它的专属对话里说一句（添加、建议句、“从服务器上移除”），返回对话编号：还没说过话就开一个，正忙就排着。 */
+  tellAgent(agent: string, text: string): string {
     const chat = this.ownChats().get(agent);
-    if (!chat) this.openOwnChat(agent, text);
-    else if (chat.thread.phase === "idle") this.sendText(chat, text);
+    if (!chat) return this.openOwnChat(agent, text);
+    if (chat.thread.phase === "idle") this.sendText(chat, text);
     else this.enqueue(chat, text, "wait");
+    return chat.id;
   }
 
   private startSession(

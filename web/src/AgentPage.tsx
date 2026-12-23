@@ -114,13 +114,15 @@ function OwnChat({ store, id, agent, adding, chat }: { store: Store; id: string;
   const session = chat ?? blank;
   // 有卡片等你点时先看卡片：建议句看不见，位置留着，输入框不跳。
   const waiting = !session.syncing && !!firstAsk(session.thread);
+  // 正在添加的：叫你登录的卡片一出来，左边走到哪一步马上跟着换，不等下一次重读。
+  useEffect(() => { if (waiting && adding) store.agents.refreshList(); }, [store, waiting, !!adding]);
   return (
     <aside className="ag-side" aria-label={`和 ${name} 对话`} data-chat-session={session.id}>
       <header><b>和 {name} 对话</b></header>
       <SideChat key={session.id} store={store} session={session} hint={agent ? `问 ${name}，或者说想怎么调整它…` : "有话直接说…"}
         start={chat ? undefined : { key: blank.id, send: (text, images) => { store.openOwnChat(id, text, images); } }}
         intro={<div className="ag-intro"><ClaudeHead /><p>{agent ? "想怎么调整它，直接跟我说；不想要了，说一声就改回来。想问它事情，也可以直接在这里问。" : "正在添加它：想接着装、不装了，都直接跟我说。"}</p></div>}
-        tips={<div className={`ag-tips${waiting ? " away" : ""}`}>{suggestions(agent ?? null, adding && addingFlag(adding).stale).map((s) => <button key={s} type="button" onClick={() => store.tellAgent(id, s)}>{s}</button>)}</div>} />
+        tips={<div className={`ag-tips${waiting ? " away" : ""}`}>{suggestions(agent ?? null, session.thread.phase === "idle").map((s) => <button key={s} type="button" onClick={() => store.tellAgent(id, s)}>{s}</button>)}</div>} />
       <small className="ag-side-foot">{agent ? `提问由 ${name} 回答，调整由 Claude 来改；` : "由 Claude 来装，你只管登录；"}<span>不进会话列表。</span></small>
     </aside>
   );
