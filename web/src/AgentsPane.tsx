@@ -4,11 +4,11 @@
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath, withServerGroup,
-  type AgentInfo, type QueueItem,
+  addingFlag, agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath,
+  type AddingItem, type AgentInfo, type QueueItem,
 } from "./agents.ts";
 import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
-import { AddAgent, AddingLines } from "./AgentsAdd.tsx";
+import { AddAgent } from "./AgentsAdd.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { AgentPage } from "./AgentPage.tsx";
 import { LogView, QueueLines } from "./AgentsLog.tsx";
@@ -20,8 +20,8 @@ import { Icon } from "./Icon.tsx";
 import { pageVisible } from "./platform.ts";
 import type { Store } from "./store.ts";
 
-/** 开着时多久再读一次待批准、派活记录。 */
-const REFRESH = 20_000;
+/** 开着时多久再读一次待批准、派活记录；有正在添加的，登记表多久读一次（进度要跟得上）。 */
+const REFRESH = 20_000, ADDING_REFRESH = 5000;
 
 /**
  * 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。
@@ -42,6 +42,12 @@ function useOpen(store: Store): void {
       store.agents.setOpen(false);
     };
   }, [store]);
+  const adding = store.agents.adding.some((a) => !addingFlag(a).stale);
+  useEffect(() => {
+    if (!adding) return;
+    const timer = setInterval(() => { if (pageVisible()) store.agents.refreshList(); }, ADDING_REFRESH);
+    return () => clearInterval(timer);
+  }, [store, adding]);
 }
 
 // ---- 左栏 ----
@@ -50,7 +56,7 @@ function AgentRow({ store, agent, current }: { store: Store; agent: AgentInfo; c
   const online = onlineView(agent.online);
   const flags = agentFlags(agent);
   return (
-    <button type="button" className={`row ag-row${current ? " current" : ""}${agent.enabled ? "" : " off"}`} title={`${agent.key} · ${online.text} · ${agent.login}`} onClick={() => store.agents.select(agent.key)}>
+    <button type="button" className={`row ag-row${current ? " current" : ""}${agent.enabled ? "" : " off"}`} title={`${agent.key} · ${online.text} · ${agent.login}`} onClick={() => store.openAgents(agent.key)}>
       <span className="ag-row-icon">
         <AgentIcon kind={agent.exec} size={18} />
         <i className={`dot ${online.dot}`} aria-label={online.text} />
@@ -63,13 +69,25 @@ function AgentRow({ store, agent, current }: { store: Store; agent: AgentInfo; c
   );
 }
 
+/** 正在添加的一行：走到哪一步。在它自己的对话里加的（或终端里加的）点开是它那一页，在普通对话里加的（“其他…”）去那个对话。 */
+function AddingRow({ store, item, current }: { store: Store; item: AddingItem; current: boolean }) {
+  const flag = addingFlag(item);
+  return (
+    <button type="button" className={`row ag-row${current ? " current" : ""}`} title={`${item.key} · 正在添加`} onClick={() => (item.session ? store.select(item.session) : store.openAgents(item.key))}>
+      <span className="ag-row-icon"><AgentIcon kind={item.key} size={18} /></span>
+      <span className="name"><span className="title">{item.shown}</span></span>
+      <span className="ag-flag">{flag.text}</span>
+    </button>
+  );
+}
+
 /** 设备视图的会话栏：总览、派活记录，下面按设备列执行器（只写名字，模型在详情里；用户 12-15 定）。 */
 export function AgentsSide({ store }: { store: Store }) {
   useOpen(store);
   const a = store.agents;
   const data = a.list.data;
   const sel = a.current;
-  const groups = withServerGroup(groupByDevice(data?.agents ?? []), data?.adding ?? []);
+  const groups = groupByDevice(data?.agents ?? [], a.adding);
   const colors = useColors(store, groups.map((g) => g.device));
   const queued = a.queue.data?.length ?? 0;
   const running = (a.log.data ?? []).filter((r) => isRunning(r, Date.now())).length;
@@ -79,18 +97,18 @@ export function AgentsSide({ store }: { store: Store }) {
       {a.unsupported ? <p className="side-warn"><Icon name="alert" size={13} />服务器版本较旧，升级 hubd 后可用</p> : null}
       {data?.settings.broken ? <p className="side-warn"><Icon name="alert" size={13} />登记表读不出来</p> : null}
       <div className="side-scroll">
-        <button type="button" className={`row ag-nav${sel === "auto" ? " current" : ""}`} onClick={() => a.select("auto")}>
+        <button type="button" className={`row ag-nav${sel === "auto" ? " current" : ""}`} onClick={() => store.openAgents()}>
           <Icon name="grid" size={15} />
           <span className="name">总览</span>
           {data ? <span className={`ag-pill${data.settings.auto ? " on" : ""}`} title={`新对话默认${data.settings.auto ? "开" : "关"}「协同」（每个对话能单独改）`}>协同{data.settings.auto ? "开" : "关"}</span> : null}
         </button>
-        <button type="button" className={`row ag-nav${sel === "log" ? " current" : ""}`} onClick={() => a.select("log")}>
+        <button type="button" className={`row ag-nav${sel === "log" ? " current" : ""}`} onClick={() => store.openAgents("log")}>
           <Icon name="history" size={15} />
           <span className="name">派活记录</span>
           {running ? <span className="ag-pill busy" title={`${running} 个活在进行`}>{running} 进行</span> : null}
           {queued ? <span className="ag-pill wait" title={`${queued} 个活在排队`}>{queued} 排队</span> : null}
         </button>
-        <button type="button" className={`row ag-nav${sel === "changes" ? " current" : ""}`} onClick={() => a.select("changes")}>
+        <button type="button" className={`row ag-nav${sel === "changes" ? " current" : ""}`} onClick={() => store.openAgents("changes")}>
           <Icon name="shield" size={15} />
           <span className="name">托管记录</span>
         </button>
@@ -100,11 +118,11 @@ export function AgentsSide({ store }: { store: Store }) {
               <span>{deviceName(g.device)}{g.online === false ? <small>离线</small> : null}</span>
             </div>
             {g.agents.map((agent) => <AgentRow key={agent.key} store={store} agent={agent} current={sel === agent.key} />)}
-            {g.device === "server" && data ? <AddingLines store={store} data={data} /> : null}
+            {g.adding.map((item) => <AddingRow key={item.key} store={store} item={item} current={sel === item.key} />)}
           </div>
         ))}
-        <AddAgent store={store} data={data} />
-        {data && !data.agents.length ? <p className="side-empty">还没有登记执行器。</p> : null}
+        <AddAgent store={store} />
+        {data && !data.agents.length ? <p className="side-empty">还没有智能体。</p> : null}
         {!data && !a.unsupported ? <p className="side-empty">{a.list.error ? "读取失败，见右边。" : store.connection === "connected" ? "正在读取…" : "正在连接服务器…"}</p> : null}
       </div>
     </>
@@ -212,7 +230,7 @@ function OverviewView({ store }: { store: Store }) {
           </div>
         </div>
       ) : (
-        <div className="ag-card ag-empty"><Icon name="devices" size={20} /><p>登记表里还没有智能体。在服务器上运行 <code>cc-exec detect</code> 后会自动登记。</p></div>
+        <div className="ag-card ag-empty"><Icon name="devices" size={20} /><p>还没有智能体，在左栏“添加智能体”里加一个。</p></div>
       )}
       {todos.length ? <ul className="ag-card ag-todos">{todos.map((t) => <TodoRow key={t.key} store={store} todo={t} />)}</ul> : null}
 
@@ -247,12 +265,12 @@ function OverviewView({ store }: { store: Store }) {
 
 // ---- 主区域 ----
 
-/** 顶上的路径：设备 / 总览、派活记录、托管记录或“laptop 的 codex” / 第二层；前面的能点回去（用户 12-15 认可）。 */
-function Crumbs({ store, agent }: { store: Store; agent: AgentInfo | undefined }) {
+/** 顶上的路径：设备 / 总览、派活记录、托管记录或“laptop 的 codex” / 第二层；前面的能点回去（用户 12-15 认可）。`agent` 是智能体的键。 */
+function Crumbs({ store, agent }: { store: Store; agent?: string }) {
   const a = store.agents;
   const sel = a.current;
   const layer = a.layer;
-  const page = agent ? agentText(agent.key) : sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览";
+  const page = agent ? agentText(agent) : sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览";
   const layerTitle = layer ? (agent ? "模型和额度" : "派活规矩") : null;
   const parts: { label: string; go?: () => void }[] = [
     { label: "设备", go: sel !== "auto" || layer ? () => a.select("auto") : undefined },
@@ -297,11 +315,13 @@ export function AgentsMain({ store }: { store: Store }) {
   const data = a.list.data;
   const blocked = statusBlock({ store, list: a.list });
   const agent = data?.agents.find((x) => x.key === sel);
+  const adding = agent ? undefined : a.adding.find((x) => x.key === sel);
+  const key = agent?.key ?? adding?.key;
   return (
     <>
       <header className="top">
         <button className="icon drawer-open" aria-label="设备列表" onClick={() => store.openDrawer()}><Icon name="back" /></button>
-        <Crumbs store={store} agent={agent} />
+        <Crumbs store={store} agent={key} />
         <div className="top-right">
           <button type="button" className="icon" aria-label="重新读取" title="重新读取" disabled={a.unsupported || a.list.loading} onClick={() => a.refresh()}>
             <Icon name="reset" size={15} className={a.list.loading ? "spin" : undefined} />
@@ -317,7 +337,7 @@ export function AgentsMain({ store }: { store: Store }) {
         <div className="notice on" role="alert"><Icon name="alert" /><span>{store.error}</span><button onClick={() => store.dismissError()}>知道了</button></div>
       ) : null}
       <div className="main-body">
-        {agent && !blocked ? <AgentPage key={agent.key} store={store} agent={agent} /> : (
+        {key && !blocked ? <AgentPage key={key} store={store} id={key} agent={agent} adding={adding} /> : (
           <div className="ag-scroll">
             <div className="ag-column">
               {blocked ?? (sel === "log" ? <LogView store={store} /> : sel === "changes" ? <ChangesView store={store} /> : a.layer === "rules" ? <RulesLayer store={store} /> : <OverviewView store={store} />)}

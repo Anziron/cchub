@@ -31,9 +31,9 @@ import {
   talkBody,
   undoBody,
   addingSessionBody,
-  parseOk,
   unlockBody,
   validSel,
+  type AddingItem,
   type AgentList,
   type AgentSel,
   type Approval,
@@ -101,6 +101,8 @@ export class AgentsStore {
   unsupported = false;
   /** 配置页里选中的一项（只在内存里）。 */
   selected: AgentSel = "auto";
+  /** 刚点了“添加”、服务器还没回的那一家。 */
+  private starting: AddingItem | null = null;
   /** 两个记录页只看这一个智能体的（从它的页面进来）；null 是全部。 */
   only: string | null = null;
   /** 第二层（右边原地打开）：开在哪一项里、是哪一页（智能体的 model，总览的 rules）。 */
@@ -141,7 +143,19 @@ export class AgentsStore {
 
   /** 选中项：登记表变了、选中的执行器没了就回到自动指派。 */
   get current(): AgentSel {
-    return validSel(this.selected, this.list.data?.agents ?? []);
+    return validSel(this.selected, [...(this.list.data?.agents ?? []), ...this.adding]);
+  }
+
+  /** 正在添加的：登记表里记着的，加上刚点了、服务器还没回的那一个（页面和它的对话不会一闪就没）。 */
+  get adding(): AddingItem[] {
+    const known = this.list.data?.adding ?? [];
+    return this.starting && !known.some((a) => a.key === this.starting!.key) ? [...known, this.starting] : known;
+  }
+
+  /** 开始添加一家：`session` 是它的专属对话（`store.addAgent` 刚开的）。保存状态的键是 `adding`。 */
+  add(key: string, shown: string, session: string): void {
+    this.starting = { key, shown, session, started: new Date().toISOString(), step: "install" };
+    this.write("adding-session", "adding", addingSessionBody(key, session));
   }
 
   /**
@@ -249,11 +263,6 @@ export class AgentsStore {
   /** 交回托管：去掉某一项的锁定，下一趟探测接管。保存状态的键是 `unlock:<执行器>.<字段>`。 */
   unlock(agent: string, field: string): void {
     this.write("unlock", `unlock:${agent}.${field}`, unlockBody(agent, field));
-  }
-
-  /** 把添加对话的会话编号记到某一家的“添加中”上（服务器上还没有这条就新建）；成功后重读登记表，“看过程”才有得点。保存状态的键是 `adding:<种类>`。 */
-  addingSession(kind: string, session: string): void {
-    this.write("adding-session", `adding:${kind}`, addingSessionBody(kind, session));
   }
 
   private write(op: WriteOp, key: string, body: string): void {
@@ -454,19 +463,18 @@ export class AgentsStore {
         break;
       case "set":
       case "undo":
-      case "unlock": {
+      case "unlock":
+      case "adding-session": {
         const parsed = this.reply(json, error, parseAgentList);
         if (parsed.error === null) {
           this.list = { data: parsed.value, loading: this.list.loading, error: null };
           setServerNames(parsed.value.names);
         }
         this.finishWrite(op, parsed.error);
-        break;
-      }
-      case "adding-session": {
-        const parsed = this.reply(json, error, parseOk);
-        this.finishWrite(op, parsed.error);
-        if (parsed.error === null) this.read("list", true);
+        if (op !== "adding-session") break;
+        this.starting = null;
+        // 没加成多半是登记表变了（刚在别处加上）：读一次最新的。
+        if (parsed.error !== null) this.read("list", true);
         break;
       }
       case "participants":

@@ -6,7 +6,7 @@ import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
 import { ownChatOf } from "./agentPage.ts";
 import { REPLY_PREFIX, SKIPPED } from "./answers.ts";
-import { demoAgents, demoTune, GROUP_RUN } from "./demoAgents.ts";
+import { demoAdding, demoAgents, demoTune, GROUP_RUN } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -473,8 +473,28 @@ const ownLines = [
     JSON.stringify({ type: "control_request", request_id: "own-r7", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "o7", input: ownConfirm, requires_user_interaction: true } }),
   ] : []),
 ];
+/** 添加一家的四段：装 → 问登录 → 你答了去检查 → 加好了；`?scene=agents-adding` 停在一段上，点“添加”的按秒走（`addReply`）。 */
+const ADD_PARTS = ["install", "login", "check", "done"] as const;
+const addPart = (part: (typeof ADD_PARTS)[number], key: string): string[] => {
+  const [device, kind] = key.split("/"), run = (op: string) => `cc-exec agent ${op} ${kind}${device === "server" ? "" : ` --on ${device}`}`;
+  if (part === "install") return [...ownTool("ad1", run("begin"), "开始添加"), ...ownTool("ad2", run("install"))];
+  if (part === "login") return [collabResult("ad2", "装好了：2.0.25"), askUse("ad3", askLogin), JSON.stringify({ type: "control_request", request_id: "own-add", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "ad3", input: askLogin, requires_user_interaction: true } })];
+  if (part === "check") return [askAnswered("ad3", askLogin, "我登好了"), ...ownTool("ad4", run("finish"))];
+  return [collabResult("ad4", `登记好了：${key}`), ...ownText("ad5", "Grok 擅长出主意、挑毛病，在任何对话里 @Grok 就能用。\n\n先给它定的是只能讨论，公司的项目你点名才问它，想改直接跟我说。")];
+};
+function addReply(session: string, key: string, parts: readonly (typeof ADD_PARTS)[number][]): void {
+  parts.forEach((part, i) => setTimeout(() => {
+    demoAdding(key, part === "done" ? null : part);
+    addPart(part, key).forEach((payload) => emit({ type: "event", session, class: "durable", seq: 0, payload }));
+  }, 500 + i * 7000));
+}
 function ownReply(session: string, line: string): void {
   const text = String(JSON.parse(line).message.content), agent = ownChatOf(session)!, id = crypto.randomUUID();
+  if (/^把 .+ 加到/.test(text)) {
+    emit({ type: "event", session, class: "durable", seq: 0, payload: line });
+    addReply(session, agent, ["install", "login"]);
+    return;
+  }
   const value = /别|不/.test(text) ? "read" : "write";
   const reply = text.includes("改代码")
     ? () => [...ownTool(id, `cc-agents set agents.${agent}.tier '"${value}"'`, demoTune(agent, "tier", value, text)), ...ownText(`${id}t`, "改好了。")]
@@ -520,6 +540,9 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
   ...(params.get("s") === "group" ? [{ id: "group", title: "重试逻辑交给 Antigravity", running: true, cwd: COLLAB_DIR, lines: groupLines }] : []),
   { id: "ag_laptop_codex_demo", title: "和 ChatGPT 对话", running: true, cwd: "/home", lines: ownLines },
+  ...(scene === "agents-adding" ? [{ id: "ag_studio_grok_demo", title: "和 studio 的 Grok 对话", running: true, cwd: "/home", lines: [
+    demoInit("demo-add"), user("把 Grok 加到 studio 上"), ...ADD_PARTS.slice(0, ADD_PARTS.indexOf((params.get("step") ?? "login") as "login") + 1).flatMap((part) => addPart(part, "studio/grok")),
+  ] }] : []),
   // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
   ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
     user("把重试逻辑抽成一个函数，改代码交给 codex。"),
@@ -719,6 +742,7 @@ export const demoHub: Hub = {
       // 和 hubd 一样对每条 input 回执，不然界面一直“发送中”。
       queueMicrotask(() => emit({ type: "ack", session: msg.session, id: msg.id, error: null }));
       if (request.type === "user" && ownChatOf(msg.session)) ownReply(msg.session, msg.line);
+      if (request.response?.request_id === "own-add") addReply(msg.session, ownChatOf(msg.session)!, ["check", "done"]);
       if (request.request?.subtype === "initialize") {
         const models = [
           { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },

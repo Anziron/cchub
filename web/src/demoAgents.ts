@@ -5,7 +5,8 @@
 // `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
 // `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
 // `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model，总览的 rules）。
-// `?scene=agents-old-add` 服务器没给 addable / adding（没有“添加智能体”）。
+// `?scene=agents-old-add` 服务器没给 addable_on / adding（没有“添加智能体”）。
+// 添加（12-23）：点左栏的“添加智能体”选 studio，按秒走完整条；`?scene=agents-adding&agent=studio/grok` 停在一步上（`&step=install|login|check`，缺省 login）。
 // 智能体页（12-22）：laptop/codex 记忆 12 条、调整 4 项、说过话；server/antigravity 刚加好；desktop/grok 停用；
 // `?scene=agents-problem` 自检没过；`?scene=agents-old-page` 旧服务器没给这几样；`agents-asking` 它正在回答你、`agents-confirm`
 // 等你点确认（这两个的对话在 demo.ts）。
@@ -136,6 +137,7 @@ const devices: Obj[] = [
   { name: "desktop", os: "windows", online: false, probed_at: iso(300), error: "", found: [] },
   { name: "laptop", os: "windows", online: true, probed_at: iso(4), error: "", found: [] },
   { name: "server", os: "linux", online: true, probed_at: iso(6), error: "", found: [] },
+  { name: "studio", os: "macos", online: true, probed_at: iso(4), error: "", found: [] },
 ];
 
 const SUMMARY = `**结论**：登录失败的根因是令牌刷新那一步没带上租户。
@@ -248,12 +250,30 @@ let resumed = false;
 const DEMO_NAMES = {"antigravity": {"shown": "Antigravity", "aliases": ["antigravity", "gemini", "反重力", "agy"]}, "codex": {"shown": "ChatGPT", "aliases": ["codex", "chatgpt"]}, "grok": {"shown": "Grok", "aliases": ["grok"]}};
 const DEMO_RULES = [{"key": "read", "title": "只读调查", "text": "自动派。任一额度窗口用到 80% 出审批卡片，恢复后接着派（12-17 起没有每天上限）"}, {"key": "talk", "title": "讨论", "text": "自动问，算只读，一次最多 3 家；对方只看得到发过去的文字，服务器上的能上网、能只读看当前项目"}, {"key": "edit", "title": "改代码", "text": "派给服务器上的：判官看你的原话和任务单，同意就派、不同意不派、拿不准问你，干活时每条命令把关；派给设备上的每次出审批卡片（设备上还没有逐条把关）。派活前后都存快照，改坏了能一条命令退回"}, {"key": "project", "title": "按项目", "text": "每个项目设别家能改 / 只能看 / 不碰；没设过的项目，改代码前先问你一次并记住；你点名的照派，提醒一句"}, {"key": "company", "title": "公司项目", "text": "只给你在设备页放行了「公司项目」的那家；你点名的照派"}, {"key": "send", "title": "往外发、用凭据连别的系统", "text": "别家干活时要做这两类事，一律出卡片问你"}, {"key": "metered", "title": "按量计费、暂停中", "text": "按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派"}, {"key": "never", "title": "碰钱、账号、对外发消息", "text": "任务单碰到就不自动派（你点名的照常）", "tone": "bad"}, {"key": "named", "title": "你点名或「协同」手动选的", "text": "照常派，只放行点到的那几家，“别用 X”不算点名；「协同」关着的对话，没点名的都不派"}];
 
-const ADDABLE = [
-  { kind: "grok", shown: "Grok", ready: true, note: "" },
-  { kind: "codex", shown: "ChatGPT", ready: false, note: "第 2 轮做完才能加" },
+// 一个没见过的种类，在普通对话里加的（演示里没有那个对话）；`agents-adding` 时再加一个在它自己的对话里加的。
+const adding: Obj[] = [
+  { key: "server/demo-agent", kind: "demo-agent", shown: "Demo Agent", session: "adding-demo", started: iso(12), step: "install" },
+  ...(params().get("scene") === "agents-adding" ? [{ key: "studio/grok", kind: "grok", shown: "Grok", session: "ag_studio_grok_demo", started: iso(3), step: params().get("step") ?? "login" }] : []),
 ];
-// 一个没见过的种类，正在添加（带添加对话的会话编号；演示里对话不存在，点了什么都不会发生）
-const ADDING = [{ kind: "demo-agent", shown: "Demo Agent", session: "adding-demo", started: iso(12) }];
+const shownOf = (kind: string) => ({ codex: "ChatGPT", grok: "Grok", antigravity: "Antigravity" })[kind] ?? kind;
+/** 能装在哪、还能加哪几家（同服务器 lib/cc_agents_adding.py）。 */
+const addableOn = () => devices.map((d) => d.name as string).sort((a, b) => Number(b === "server") - Number(a === "server")).map((device) => ({
+  device, online: device !== "desktop",
+  kinds: (device === "server" ? ["grok", "antigravity", "codex"] : ["codex", "grok"]).filter((kind) => ![...agents, ...adding].some((a) => a.key === `${device}/${kind}`)).map((kind) => ({
+    kind, shown: shownOf(kind), ready: device !== "server" || kind !== "codex",
+    note: device === "server" ? (kind === "codex" ? "服务器上还装不了，可以装到电脑上" : "") : kind === "grok" ? "在电脑上只能讨论，不能做项目" : "",
+  })),
+}));
+
+/** 演示里正在添加的走到哪一步；`null` 是加好了，登记进来。 */
+export function demoAdding(key: string, step: string | null): void {
+  const i = adding.findIndex((a) => a.key === key), [device, kind] = key.split("/");
+  if (step) adding[i]!.step = step;
+  else {
+    adding.splice(i, 1);
+    agents.push({ ...agents.find((a) => a.exec === kind)!, key, device, removable: device === "server", enabled: true, online: true, locked: [], pause: null, notes: "", stats: stats(0, 0, 0) });
+  }
+}
 
 const listJson = (scene: string | null) =>
   JSON.stringify({
@@ -264,8 +284,7 @@ const listJson = (scene: string | null) =>
     // 演示用：照服务器 lib/cc_names.py、lib/cc_policy.py 的输出抄的（叫法 12-17、规矩 12-18）；正式数据由服务器给
     names: DEMO_NAMES,
     rules: DEMO_RULES,
-    // 添加 / 移除（12-21 起服务器给）：Grok 能加、codex 要等第 2 轮；`?scene=agents-old-add` 模拟没有这两项的旧服务器
-    ...(scene === "agents-old-add" ? {} : { addable: ADDABLE, adding: ADDING }),
+    ...(scene === "agents-old-add" ? {} : { addable_on: addableOn(), adding }),
   });
 
 const changesJson = (scene: string | null) => {
@@ -411,7 +430,11 @@ export function demoAgents(op: string, body: string, scene: string | null, emit:
       });
       break;
     case "adding-session":
-      reply({ ok: true });
+      write(() => {
+        const { device, kind, session } = input as Record<string, string>;
+        adding.push({ key: `${device}/${kind}`, kind, shown: shownOf(kind!), session, started: iso(0), step: "install" });
+        return null;
+      });
       break;
     case "unlock":
       write(() => unlock(String(input.agent), String(input.field)));
