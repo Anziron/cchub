@@ -2,7 +2,7 @@
 import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answering, ownActivity, ownChatId, ownChatOf, ownChats, pageRows, pageStatus, suggestions } from "../src/agentPage.ts";
+import { addingRows, answering, ownActivity, ownChatId, ownChatOf, ownChats, pageRows, pageStatus, suggestions } from "../src/agentPage.ts";
 import { parseAgentList, type AgentInfo } from "../src/agents.ts";
 import { newThread, type ToolItem } from "../src/model.ts";
 
@@ -66,6 +66,17 @@ test("建议句：照它现在的样子给，最多三句（正好一行）；�
   assert.deepEqual(suggestions(agent({ key: "laptop/grok", exec: "grok", works: false })), ["它能干什么？", "先别用它"], "电脑上的只能讨论");
   assert.deepEqual(suggestions(agent({ tier: "research", works: false, problem: "一句话都没答" })), ["它能干什么？", "先别用它"], "自检没过的不劝你放宽");
   assert.deepEqual(suggestions(agent({ enabled: false })), ["重新用它", "它能干什么？"]);
+  assert.deepEqual(suggestions(agent({ login: "未登录" })), ["重新登录", "先别用它"], "没登录的先帮你登");
+  assert.deepEqual([suggestions(null), suggestions(null, true)], [["装到哪一步了？", "先不装了"], ["接着装", "先不装了"]], "还在添加的");
+});
+
+test("正在添加的三行：走到的那步在做，前面的做好了，后面的说什么时候轮到；检查完了三步都好", () => {
+  const look = (step: string) => addingRows(step).map((r) => `${r.icon} ${r.label} ${r.first.text}${r.none ? "（还没到）" : ""}`);
+  assert.deepEqual(look("install"), ["clock 安装 正在装，一般几分钟", "minus 登录 装好了叫你（还没到）", "minus 检查 登录好了自动做（还没到）"]);
+  assert.deepEqual(look("login"), ["check 安装 装好了", "clock 登录 等你，照对话里说的做", "minus 检查 登录好了自动做（还没到）"]);
+  assert.deepEqual(look("check"), ["check 安装 装好了", "check 登录 登录好了", "clock 检查 正在检查，一般几分钟"]);
+  assert.deepEqual(look("done").map((t) => t[0]), ["c", "c", "c"]);
+  assert.deepEqual(addingRows("install").map((r) => [r.more.length, r.count]), [[0, false], [0, false], [0, false]], "点不开");
 });
 
 test("五行：前三行一句话列全、点开每件事带说明；记忆、调整只露最新一条，其余写还有几条", () => {

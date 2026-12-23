@@ -405,23 +405,31 @@ test("读到过还在等你点的请示记下来（seen），定了以后也算�
   assert.equal(agents.seen(A1), true, "定了以后照样算看到过");
 });
 
-test("adding-session：发 {kind, session}；回 ok 后重读登记表；失败记在 adding:<种类> 上", async () => {
+test("刚点了“添加”：马上算在添加，服务器记上之前读回来没有它、页面也不跳走；记上后照服务器的；登记好了还在这一页", async () => {
+  const { hub, agents } = await setup();
+  agents.refresh();
+  agents.select("laptop/grok");
+  agents.add("laptop/grok", "Grok", "ag_laptop_grok_x1");
+  const here = () => [agents.current, agents.adding.map((a) => [a.key, a.step]), agents.saveState("adding").saving];
+  assert.deepEqual(here(), ["laptop/grok", [["laptop/grok", "install"]], true]);
+  assert.deepEqual(JSON.parse(hub.of("agents").at(-1)!.body as string), { device: "laptop", kind: "grok", session: "ag_laptop_grok_x1" });
+  hub.emit(reply("list", list()));
+  assert.deepEqual(here(), ["laptop/grok", [["laptop/grok", "install"]], true]);
+  hub.emit(reply("adding-session", JSON.stringify({ ok: true, ...JSON.parse(list()), adding: [{ key: "laptop/grok", kind: "grok", step: "login" }] })));
+  assert.deepEqual(here(), ["laptop/grok", [["laptop/grok", "login"]], false]);
+  agents.refreshList();
+  hub.emit(reply("list", list({}, [agent(), agent({ key: "laptop/grok", exec: "grok" })])));
+  assert.deepEqual(here(), ["laptop/grok", [], false]);
+});
+
+test("没加成（比如刚在别处登记了）：不再算在添加，原因记在 adding 上，登记表重读一次", async () => {
   const { hub, agents } = await setup();
   agents.refresh();
   hub.emit(reply("list", list()));
-  agents.addingSession("grok", "s1");
-  const sent = hub.of("agents").filter((m) => m.op === "adding-session");
-  assert.equal(sent.length, 1);
-  assert.deepEqual(JSON.parse(sent[0]!.body as string), { kind: "grok", session: "s1" });
-  assert.ok(agents.saveState("adding:grok").saving);
-  hub.emit(reply("adding-session", JSON.stringify({ ok: true })));
-  assert.ok(!agents.saveState("adding:grok").saving && agents.saveState("adding:grok").error === null);
-  assert.ok(agents.list.loading, "成功后重读登记表");
-  hub.emit(reply("list", JSON.stringify({ ...JSON.parse(list()), adding: [{ kind: "grok", shown: "Grok", session: "s1", started: "2026-12-19T10:00:00Z" }] })));
-  assert.equal(agents.list.data!.adding[0]!.session, "s1");
-  agents.addingSession("grok", "s2");
-  hub.emit(reply("adding-session", null, "cc-agents: 不认识的操作 adding-session"));
-  assert.match(agents.saveState("adding:grok").error!, /不认识的操作/);
+  agents.select("laptop/grok");
+  agents.add("laptop/grok", "Grok", "ag_laptop_grok_x1");
+  hub.emit(reply("adding-session", null, "cc-agents: grok 已经在 laptop 上了"));
+  assert.deepEqual([agents.current, agents.adding, agents.saveState("adding").error, hub.of("agents").at(-1)!.op], ["auto", [], "cc-agents: grok 已经在 laptop 上了", "list"]);
 });
 
 test("记录页：从智能体页的“看历史记录”进去只看它的，从左栏进去看全部；对话里改好了一项，页面开着才重读，正在读的回来后再读一次", async () => {

@@ -1039,10 +1039,10 @@ test("后台输出的缓存最多留 16 份，先读的先丢；读不到时记�
 // ---- 智能体的专属对话（设备页点开一个智能体，右边和它的对话；设计仓库 plans/agent-tune.md） ----
 
 const OWN = "ag_laptop_codex_mjgv8jk0";
-const registry = (keys: string[], settings: object = {}) => ({
+const registry = (keys: string[], settings: object = {}, adding: object[] = []) => ({
   type: "agents", op: "list", error: null,
   json: JSON.stringify({
-    version: 1, settings: { auto: false, tz: "Asia/Shanghai", gate_model: "haiku", ...settings },
+    version: 1, settings: { auto: false, tz: "Asia/Shanghai", gate_model: "haiku", ...settings }, adding,
     agents: keys.map((key) => ({
       key, device: key.split("/")[0], exec: key.split("/")[1], enabled: true, model: "", effort: "", efforts: [], models: [], notes: "", scratch: "", online: true, login: "已登录",
       tier: "write", company: true, works: true, stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 },
@@ -1093,6 +1093,70 @@ test("智能体移除了：读到的登记表里没有它，它的专属对话�
   assert.equal(store.ownChats().size, 0);
   hub.emit(registry(["server/grok"]));
   assert.equal(hub.of("archive").length, 1);
+});
+
+test("点了“添加”：在它自己的专属对话里说第一句，停在它那一页（手机上盖着的列表收起来），服务器记下是哪个对话在加", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" }, registry(["laptop/codex"]));
+  store.openDrawer();
+  store.addAgent("laptop/grok", "Grok");
+  const chat = store.ownChats().get("laptop/grok")!;
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[chat.id, "把 Grok 加到 laptop 上"]]);
+  assert.deepEqual([store.view, store.agents.current, store.showDrawer, store.selected], ["agents", "laptop/grok", false, null]);
+  assert.deepEqual(hub.of("agents").filter((m) => m.op === "adding-session").map((m) => JSON.parse(m.body as string)), [{ device: "laptop", kind: "grok", session: chat.id }]);
+});
+
+test("刚说过“先不装了”又点添加：接着用还开着的那个对话，不另开一个（另开的话，旧的再也没人关）", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" }, { type: "sessions", sessions: [sessionInfo(OWN, true, { cwd: "/home" })] });
+  hub.emit(registry(["server/grok"]));
+  store.addAgent("laptop/codex", "ChatGPT");
+  assert.deepEqual([...store.sessions.keys()], ["s1", OWN]);
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[OWN, "把 ChatGPT 加到 laptop 上"]]);
+  assert.equal(JSON.parse(hub.of("agents").find((m) => m.op === "adding-session")!.body as string).session, OWN);
+});
+
+test("登记表里没有它，但正在添加、或对话还开着（移除它的就是这个对话，还没说完）：先不关", () => {
+  const { hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true), sessionInfo(OWN, true, { cwd: "/home" })] });
+  hub.emit(registry(["server/grok"]));
+  assert.deepEqual(hub.of("archive"), []);
+  hub.emit({ type: "status", session: OWN, running: false });
+  hub.emit(registry(["server/grok"], {}, [{ key: "laptop/codex", kind: "codex" }]));
+  assert.deepEqual(hub.of("archive"), []);
+  hub.emit(registry(["server/grok"]));
+  assert.equal(hub.of("archive").length, 1);
+});
+
+test("替你在它的专属对话里说一句（建议句、移除）：还没说过话就开一个；闲着直接说；正忙就排着", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" });
+  store.tellAgent("laptop/codex", "它能干什么？");
+  const chat = store.ownChats().get("laptop/codex")!;
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[chat.id, "它能干什么？"]]);
+  store.tellAgent("laptop/codex", "别让它改代码");
+  assert.deepEqual(chat.queue.map((q) => [q.text, q.mode]), [["别让它改代码", "wait"]]);
+  chat.queue = [];
+  hub.emit(event(chat.id, 1, JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 9, num_turns: 1 })));
+  store.tellAgent("laptop/codex", "换个更强的模型");
+  assert.equal(hub.users().at(-1)!.body.message.content, "换个更强的模型");
+  assert.equal(hub.of("start").length, 1);
+});
+
+test("专属对话里说完一轮，设备页开着就重读登记表（移除了、不加了，左边跟着变）；普通对话、回放历史不读", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" }, { type: "sessions", sessions: [sessionInfo("s1", true), sessionInfo(OWN, true, { cwd: "/home" })] });
+  store.agents.setOpen(true);
+  const turn = (session: string, seq: number) => [
+    event(session, seq, JSON.stringify({ type: "assistant", message: { id: `m${seq}`, content: [{ type: "text", text: "移除好了" }] } })),
+    event(session, seq + 1, JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 9, num_turns: 1 })),
+  ];
+  hub.emit(...turn("s1", 1), { type: "attached", session: OWN, live: 10 }, ...turn(OWN, 1));
+  assert.deepEqual(hub.of("agents"), []);
+  hub.emit({ type: "synced", session: OWN }, turn(OWN, 11)[0]);
+  assert.deepEqual(hub.of("agents"), [], "还没说完");
+  hub.emit(turn(OWN, 11)[1]);
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes"]);
 });
 
 test("对话里改好了智能体的一项（命令输出里有 said）：设备页开着就重读登记表和托管记录，左边马上跟着变；回放历史时不重读", () => {

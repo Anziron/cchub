@@ -63,9 +63,11 @@ export function pageStatus(a: AgentInfo, now: { answering: boolean; doing?: LogR
   return still("空着，随时可以叫它");
 }
 
-/** 输入框上面的建议句：最多三句，正好一行，换来换去输入框不会跳。 */
-export function suggestions(a: AgentInfo): string[] {
+/** 输入框上面的建议句：最多三句，正好一行，换来换去输入框不会跳。`null` 是还在添加的（`stopped` 没在动手，比如你说了晚点登录）。 */
+export function suggestions(a: AgentInfo | null, stopped = false): string[] {
+  if (!a) return [stopped ? "接着装" : "装到哪一步了？", "先不装了"];
   if (!a.enabled) return ["重新用它", "它能干什么？"];
+  if (a.login === "未登录") return ["重新登录", "先别用它"];
   // 电脑上只能讨论的、自检没过的：权限调不了，不提改代码。
   if (a.problem || (!a.works && a.tier !== "research")) return ["它能干什么？", "先别用它"];
   const edits = a.tier === "write" || a.tier === "full";
@@ -103,4 +105,17 @@ export function pageRows(a: AgentInfo): PageRow[] {
     latest("pin", "记忆", a.memory.map((m) => ({ text: m.text, ...(m.from === "review" ? { note: "Claude 审查时记的" } : {}) })), "还没有，你交代的话会记在这里"),
     latest("edit", "调整", a.adjusted.map((c) => ({ text: c.text, note: `原来：${c.was}` })), "还没调整过"),
   ];
+}
+
+/** 正在添加时中间的三行，点不开：走到的那步在做（`step` 由服务器给，检查完了是 done），前面的做好了，后面的写什么时候轮到。 */
+export function addingRows(step: string): PageRow[] {
+  const at = ["install", "login", "check"].indexOf(step), now = at < 0 ? 3 : at;
+  return [
+    ["安装", "装好了", "正在装，一般几分钟", ""],
+    ["登录", "登录好了", "等你，照对话里说的做", "装好了叫你"],
+    ["检查", "检查好了", "正在检查，一般几分钟", "登录好了自动做"],
+  ].map(([label, done, doing, next], i) => {
+    const [icon, text] = i < now ? ["check", done] : i === now ? ["clock", doing] : ["minus", next];
+    return { icon: icon!, label: label!, first: { text: text! }, none: i > now, more: [], count: false };
+  });
 }

@@ -16,7 +16,7 @@ import { fitImages, imageBudget, type PastedImage } from "./images.ts";
 import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
-import type { Collab } from "./agents.ts";
+import { addText, type Collab } from "./agents.ts";
 import { asPanes, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { defaultCollab } from "./collab.ts";
 import { BotStore } from "./botStore.ts";
@@ -477,7 +477,7 @@ export class Store {
           this.takeInit(event.payload);
           this.takeCancel(event.payload);
           this.takeLimits(session, event.seq, event.payload);
-          const interrupting = session.thread.interruptAt != null;
+          const interrupting = session.thread.interruptAt != null, busy = session.thread.phase !== "idle";
           apply(session.thread, event.payload, this.models, event.seq);
           applyPending(session.thread, this.pending[session.id]);
           this.stampTasks(session, event.payload);
@@ -485,8 +485,10 @@ export class Store {
           // 不改 active：事件到达不能影响侧边栏顺序。
           session.updated = Math.floor(Date.now() / 1000);
           if (session.queue.length) this.settleQueue(session, interrupting);
-          // 对话里改好了智能体的一项（`cc-agents` 的输出里有 said，在结果里是转义过的）；回放的历史不算。
-          if (!session.syncing && event.payload.includes('\\"said\\"')) this.agents.tuned();
+          // 对话里改好了智能体的一项（`cc-agents` 的输出里有 said，在结果里是转义过的），或专属对话说完了一轮（可能刚移除、不加了）；
+          // 回放的历史不算。
+          const ended = busy && session.thread.phase === "idle" && !!ownChatOf(session.id);
+          if (!session.syncing && (ended || event.payload.includes('\\"said\\"'))) this.agents.tuned();
         }
         break;
       }
@@ -604,13 +606,17 @@ export class Store {
     }
   }
 
-  /** 智能体移除了（登记表里没有它了）：它的专属对话跟着关掉。登记表读坏了、是空的不算。 */
+  /**
+   * 智能体移除了（登记表里没有它了，也没在添加）：它的专属对话跟着关掉。登记表读坏了、是空的不算；对话还开着的先不关
+   * （移除它的就是这个对话，关早了活只做一半），下次读登记表时再关。
+   */
   private closeRemoved(): void {
     const list = this.agents.list.data;
     if (!list?.agents.length || list.settings.broken) return;
+    const keys = new Set([...list.agents, ...this.agents.adding].map((a) => a.key));
     for (const s of this.sessions.values()) {
-      const agent = s.archived ? null : ownChatOf(s.id);
-      if (agent && !list.agents.some((a) => a.key === agent)) this.archiveOne(s);
+      const agent = s.archived || s.running ? null : ownChatOf(s.id);
+      if (agent && !keys.has(agent)) this.archiveOne(s);
     }
   }
 
@@ -852,7 +858,7 @@ export class Store {
     this.changed();
   }
 
-  /** 打开「设备」页（「协同」面板里点参与者、“去设备页管理”）：选中那个智能体，不带就是总览；打开的是第一层。 */
+  /** 打开「设备」页的一项（左栏、「协同」面板里点参与者）：选中那个智能体，不带就是总览；打开的是第一层，手机上收起列表。 */
   openAgents(sel?: string): void {
     this.setView("agents");
     this.agents.select(sel ?? "auto");
@@ -1138,9 +1144,9 @@ export class Store {
     if (!isDraftKey(key)) this.agents.loadSession(key);
   }
 
-  /** 开一个新对话并切过去；返回它的会话编号（设备页“添加智能体”要把编号记到服务器上）。 */
-  newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): string {
-    return this.startSession(text, cwd, model, effort, images);
+  /** 开一个新对话并切过去。 */
+  newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
+    this.startSession(text, cwd, model, effort, images);
   }
 
   forkSession(parent: Session, text: string, images: MessageImage[] = [], model = parent.thread.model, effort: string | null | undefined = parent.thread.effort): void {
@@ -1155,8 +1161,23 @@ export class Store {
   }
 
   /** 和一个智能体说第一句：开它的专属对话（听懂、改设置、替你问它的是 Claude，照技能 `tune-agent`；「协同」由服务器固定成只用它）。 */
-  openOwnChat(agent: string, text: string, images: MessageImage[] = []): void {
-    this.startSession(text, "/home", "sonnet", undefined, images, { agent });
+  openOwnChat(agent: string, text: string, images: MessageImage[] = []): string {
+    return this.startSession(text, "/home", "sonnet", undefined, images, { agent });
+  }
+
+  /** 添加一家：活由 Claude 在它自己的专属对话里做，停在它那一页看进度。 */
+  addAgent(key: string, shown: string): void {
+    this.agents.add(key, shown, this.tellAgent(key, addText(key.slice(0, key.indexOf("/")), shown)));
+    this.openAgents(key);
+  }
+
+  /** 替你在它的专属对话里说一句（添加、建议句、“从服务器上移除”），返回对话编号：还没说过话就开一个，正忙就排着。 */
+  tellAgent(agent: string, text: string): string {
+    const chat = this.ownChats().get(agent);
+    if (!chat) return this.openOwnChat(agent, text);
+    if (chat.thread.phase === "idle") this.sendText(chat, text);
+    else this.enqueue(chat, text, "wait");
+    return chat.id;
   }
 
   private startSession(

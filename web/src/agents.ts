@@ -176,21 +176,32 @@ export interface AgentList {
   names: Record<string, AgentName>;
   /** “派活规矩”的说明（12-17 起服务器给，文字只在服务器 lib/cc_policy.py 写一份）；旧服务器没有，是空列表。 */
   rules: RuleText[];
-  /** 正在添加到服务器上的（12-21 起服务器给）；旧服务器没有，是空列表。 */
+  /** 正在添加的（12-21 起服务器给）；旧服务器没有，是空列表。界面用 `AgentsStore.adding`，它还算上刚点了的那一个。 */
   adding: AddingItem[];
-  /** 添加菜单里列的种类；旧服务器没给是 null（界面不显示“添加智能体”）。 */
-  addable: AddableItem[] | null;
+  /** 添加菜单：能装在哪、那里还能加哪几家；旧服务器没给是 null（界面不显示“添加智能体”）。 */
+  places: AddPlace[] | null;
 }
 
-/** 正在添加的一家：`session` 是添加对话的会话编号（可能是空串），`started` 是 ISO 时间。 */
+/**
+ * 正在添加的一家：`key` 是 `<设备>/<种类>`，`step` 是走到哪一步（install、login、check、done，服务器的 cc_agents_adding.py），
+ * `session` 是添加它的对话（可能是空串），`started` 是 ISO 时间。
+ */
 export interface AddingItem {
-  kind: string;
+  key: string;
   shown: string;
   session: string;
   started: string;
+  step: string;
 }
 
-/** 添加菜单里的一家：`ready` 为假时灰着，`note` 写原因（例如“第 2 轮做完才能加”）。 */
+/** 能装的一处：`device` 是 `server` 或电脑名，`online` 为 null 是不知道；`kinds` 不含已经有的、正在加的。 */
+export interface AddPlace {
+  device: string;
+  online: boolean | null;
+  kinds: AddableItem[];
+}
+
+/** 添加菜单里的一家：`ready` 为假时灰着，`note` 是名字下面的小字（为什么加不了、装在这里有什么不同）。 */
 export interface AddableItem {
   kind: string;
   shown: string;
@@ -598,29 +609,28 @@ export function parseAgentList(text: string): Parsed<AgentList> {
       names: o.names === undefined || o.names === null ? {} : agentNames(o.names),
       rules: o.rules === undefined || o.rules === null ? [] : list(o, "rules", "登记表").map(ruleText),
       adding: o.adding === undefined || o.adding === null ? [] : list(o, "adding", "登记表").map(addingItem),
-      addable: o.addable === undefined || o.addable === null ? null : list(o, "addable", "登记表").map(addableItem),
+      places: o.addable_on === undefined || o.addable_on === null ? null : list(o, "addable_on", "登记表").map(addPlace),
     };
   });
 }
 
 function addingItem(x: unknown): AddingItem {
-  const o = object(x, "添加中的智能体");
-  const kind = str(o, "kind", "添加中的智能体");
-  return { kind, shown: optionalText(o, "shown", "添加中的智能体") || kind, session: optionalText(o, "session", "添加中的智能体"), started: optionalText(o, "started", "添加中的智能体") };
+  const what = "添加中的智能体";
+  const o = object(x, what);
+  const kind = str(o, "kind", what);
+  // 12-23 以前只能加在服务器上，没有 key、step。
+  return { key: optionalText(o, "key", what) || `server/${kind}`, shown: optionalText(o, "shown", what) || kind, session: optionalText(o, "session", what), started: optionalText(o, "started", what), step: optionalText(o, "step", what) || "install" };
+}
+
+function addPlace(x: unknown): AddPlace {
+  const o = object(x, "能加的地方");
+  return { device: str(o, "device", "能加的地方"), online: maybeBool(o, "online", "能加的地方"), kinds: list(o, "kinds", "能加的地方").map(addableItem) };
 }
 
 function addableItem(x: unknown): AddableItem {
   const o = object(x, "可添加的智能体");
   const kind = str(o, "kind", "可添加的智能体");
   return { kind, shown: optionalText(o, "shown", "可添加的智能体") || kind, ready: optional<boolean>(o, "ready", "可添加的智能体", isBool, "布尔值") ?? false, note: optionalText(o, "note", "可添加的智能体") };
-}
-
-/** `adding-session` 的回复 `{"ok": true}`。 */
-export function parseOk(text: string): Parsed<true> {
-  return parse(text, "添加记录", (o) => {
-    if (o.ok !== true) throw new Bad("服务器没有确认记下添加的对话");
-    return true as const;
-  }, true);
 }
 
 function agentNames(x: unknown): Record<string, AgentName> {
@@ -858,7 +868,7 @@ export const agentPath = (key: string, name: "enabled" | "model" | "effort") => 
 export const setBody = (path: string, value: unknown) => JSON.stringify({ path, value });
 export const participantsBody = (session: string) => JSON.stringify({ session });
 export const talkBody = (id: string) => JSON.stringify({ id });
-export const addingSessionBody = (kind: string, session: string) => JSON.stringify({ kind, session });
+export const addingSessionBody = (key: string, session: string) => JSON.stringify({ device: key.slice(0, key.indexOf("/")), kind: key.slice(key.indexOf("/") + 1), session });
 export const undoBody = (id: string) => JSON.stringify({ id });
 export const unlockBody = (agent: string, field: string) => JSON.stringify({ agent, field });
 /** 点了待批准的卡片（by 由服务器记成 ui）。 */
@@ -1032,40 +1042,18 @@ export function agentInitial(ref: string): string {
   return first ? first.toUpperCase() : "?";
 }
 
-/** 添加超过一天还没收尾的：可能已经放弃了。 */
-export const ADDING_STALE_MS = 24 * 60 * 60 * 1000;
+const ADDING_STEPS: Record<string, string> = { install: "正在装", login: "等你登录" };
+const DAY = 24 * 60 * 60 * 1000;
 
-/** 左栏服务器那一组下面的“添加中”一行：`stale` 超过一天（时间读不懂的不算）；有会话编号才能点“看过程”。 */
-export interface AddingRow {
-  kind: string;
-  shown: string;
-  session: string;
-  stale: boolean;
-  text: string;
-}
+/** 左栏“添加中”那行右边的标签：走到哪一步；停了超过一天的说一声（时间读不懂的不算）。 */
+export const addingFlag = (a: Pick<AddingItem, "started" | "step">, now: number = Date.now()): { text: string; stale: boolean } =>
+  (now - Date.parse(a.started) > DAY ? { text: "停了一天多", stale: true } : { text: ADDING_STEPS[a.step] ?? "正在检查", stale: false });
 
-export function addingRows(adding: AddingItem[], now: number = Date.now()): AddingRow[] {
-  return adding.map((a) => {
-    const started = Date.parse(a.started);
-    const stale = !Number.isNaN(started) && now - started > ADDING_STALE_MS;
-    const state = stale ? "添加中（可能已放弃）" : "添加中";
-    return { kind: a.kind, shown: a.shown || agentName(a.kind), session: a.session, stale, text: a.session ? `${state} · 看过程` : state };
-  });
-}
-
-/** 添加菜单里的各项：服务器给的顺序；已经在服务器上的（登记表里有 `server/<种类>`）不列；`ready` 为假的灰着、旁边写原因。 */
-export interface AddMenuItem {
-  kind: string;
-  shown: string;
-  disabled: boolean;
-  note: string;
-}
-
-export function addMenuItems(addable: AddableItem[] | null, agents: Pick<AgentInfo, "device" | "exec">[]): AddMenuItem[] {
-  const onServer = new Set(agents.filter((a) => a.device === "server").map((a) => a.exec));
-  return (addable ?? [])
-    .filter((a) => !onServer.has(a.kind))
-    .map((a) => ({ kind: a.kind, shown: a.shown || agentName(a.kind), disabled: !a.ready, note: a.ready ? "" : a.note }));
+/** 添加菜单第一层的一行：装在哪；离线的、都有了的灰着。 */
+export function placeRow({ device, online, kinds }: AddPlace): { label: string; hint: string; disabled: boolean } {
+  if (device === "server") return { label: deviceName(device), hint: "装这里，哪台电脑的项目都能做", disabled: false };
+  if (!kinds.length) return { label: device, hint: "都装好了", disabled: true };
+  return online === false ? { label: device, hint: "离线，开机后再加", disabled: true } : { label: device, hint: kinds.map((k) => k.shown).join("、"), disabled: false };
 }
 
 /** 其他智能体的名字最长写多少字。 */
@@ -1080,9 +1068,10 @@ export function otherNameProblem(raw: string): string | null {
   return null;
 }
 
-/** 开“添加”对话时写的第一句；移除同理（技能 add-agent）。 */
-export const addSessionText = (shown: string): string => `把 ${shown.trim()} 加到服务器上（技能 add-agent）`;
-export const removeSessionText = (shown: string): string => `把 ${shown} 从服务器上移除（技能 add-agent）`;
+/** 添加、移除都是在对话里说这么一句，由 Claude 照技能 `add-agent` 做。 */
+export const addText = (device: string, shown: string): string => zh("把", shown.trim(), toPlace(device));
+export const toPlace = (device: string): string => zh("加到", deviceName(device), "上");
+export const removeText = (shown: string): string => zh("把", shown, "从服务器上移除");
 
 /** 只写时分（按天分组的记录行用）；读不懂写空。 */
 export function clockText(iso: string | undefined): string {
@@ -1150,27 +1139,20 @@ export const taskTitle = (r: Pick<LogRecord, "task" | "id">): string => r.task?.
 export interface DeviceGroup {
   device: string;
   agents: AgentInfo[];
+  /** 正在往这台上加的。 */
+  adding: AddingItem[];
   /** 设备在线状态：执行器里有一个在线就算在线，全是离线算离线，其余不知道。 */
   online: boolean | null;
 }
 
-/** 按设备分组：设备按名字排序，组内按种类排序。 */
-export function groupByDevice(agents: AgentInfo[]): DeviceGroup[] {
-  const groups = new Map<string, AgentInfo[]>();
-  for (const a of agents) groups.set(a.device, [...(groups.get(a.device) ?? []), a]);
-  return [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([device, items]) => {
-      const sorted = [...items].sort((a, b) => a.exec.localeCompare(b.exec));
-      const online = sorted.some((a) => a.online === true) ? true : sorted.every((a) => a.online === false) ? false : null;
-      return { device, agents: sorted, online };
-    });
-}
-
-/** 服务器上一家都还没有、第一家正在添加：左栏也要有“服务器”这一组，“添加中”才有地方放。 */
-export function withServerGroup(groups: DeviceGroup[], adding: AddingItem[]): DeviceGroup[] {
-  if (!adding.length || groups.some((g) => g.device === "server")) return groups;
-  return [...groups, { device: "server", agents: [], online: true }].sort((a, b) => a.device.localeCompare(b.device));
+/** 按设备分组：设备按名字排序，组内按种类排序；一家都还没有、正在加第一家的设备也有一组。 */
+export function groupByDevice(agents: AgentInfo[], adding: AddingItem[] = []): DeviceGroup[] {
+  const at = (key: string) => key.slice(0, key.indexOf("/"));
+  return [...new Set([...agents.map((a) => a.device), ...adding.map((a) => at(a.key))])].sort((a, b) => a.localeCompare(b)).map((device) => {
+    const here = agents.filter((a) => a.device === device).sort((a, b) => a.exec.localeCompare(b.exec));
+    const online = here.some((a) => a.online === true) ? true : here.length > 0 && here.every((a) => a.online === false) ? false : null;
+    return { device, agents: here, adding: adding.filter((a) => at(a.key) === device), online };
+  });
 }
 
 /** 派活记录的筛选：全部、进行中、排队、完成、失败，其余（过期、撤销、不认识的）算“其他”。 */
@@ -1197,7 +1179,7 @@ export function agentFilters(keys: string[], only: string | null): { key: string
   return [{ key: "", label: "全部智能体", count: keys.length }, ...[...counts].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, label: agentText(key), count }))];
 }
 
-/** 当前选中项还在不在（登记表变了，选中的执行器可能没了）：没了回到自动指派。 */
-export function validSel(sel: AgentSel, agents: AgentInfo[]): AgentSel {
+/** 当前选中项还在不在（登记表变了，选中的执行器可能没了；正在添加的也算在）：没了回到自动指派。 */
+export function validSel(sel: AgentSel, agents: { key: string }[]): AgentSel {
   return sel === "auto" || sel === "log" || sel === "changes" || agents.some((a) => a.key === sel) ? sel : "auto";
 }
