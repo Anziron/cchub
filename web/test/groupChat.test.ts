@@ -61,15 +61,17 @@ function shape(entries: GroupEntry[]): string[] {
         return `result ${e.agent}`;
       case "request":
         return `request ${e.approval.id}`;
+      case "change":
+        return `${e.head ? "Claude> " : ""}✓ ${e.said}${e.undone ? "（已改回）" : ""}`;
     }
   });
 }
 
-function entries(items: Item[], extra: { approvals?: Approval[]; output?: (path: string) => string | undefined; phase?: "idle" | "tool" } = {}) {
+function entries(items: Item[], extra: { approvals?: Approval[]; output?: (path: string) => string | undefined; phase?: "idle" | "tool"; quiet?: boolean } = {}) {
   const thread = newThread();
   thread.items.push(...items);
   thread.phase = extra.phase ?? "idle";
-  return groupEntries(groupTools(thread.items), { thread, approvals: extra.approvals ?? [], output: extra.output });
+  return groupEntries(groupTools(thread.items), { thread, approvals: extra.approvals ?? [], output: extra.output, quiet: extra.quiet });
 }
 
 test("有一次认得出的派活或讨论才算群聊；普通对话、只在文字里提到 cc-exec 的不算", () => {
@@ -365,4 +367,46 @@ test("还在跑的派活：这台客户端看到过在等你点的请示，定�
   assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked] })), ["u1", "Claude> fold(run)"], "没看到过在等的照旧按开始时间筛");
   thread.tasks.clear();
   assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked], seen })), ["u1", "Claude> fold(run)", "request a-20261216-062130-0f1e2d"], "没有开始时间也留着");
+});
+
+test("改智能体的那一步画成“✓”小条：不收进过程、放在它后面；后来又改回去的（撤最近那次）、记了又忘掉的标出来；只回一个“。”的不显示", () => {
+  const set = (id: string, tier: string, said: string, verb = "set") =>
+    bash(id, verb === "set" ? `cc-agents set agents.laptop/codex.tier '"${tier}"'` : "cc-agents revert laptop/codex", JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", value: tier, said }));
+  const memory = (id: string, verb: string, said: string) => bash(id, `cc-agents memory laptop/codex ${verb} '改接口要改文档'`, JSON.stringify({ ok: true, key: "laptop/codex", memory: [], said }));
+  const items: Item[] = [
+    user("u1", "别让它改代码"),
+    bash("b1", "cc-agents list --json", "{}"),
+    set("s1", "read", "项目只能看，不能改"),
+    text("t1", "以后它只看、不动手。"),
+    { kind: "turn", id: "r1", durationMs: 1000 },
+    user("u2", "只让它查资料，再记住改接口要改文档"),
+    set("s2", "research", "只查资料，不接项目里的活"),
+    memory("m1", "add", "记住：改接口要改文档"),
+    user("u3", "这两个都不要了"),
+    set("s3", "read", "项目只能看，不能改", "revert"),
+    memory("m2", "drop", "忘掉：改接口要改文档"),
+    user("u4", "它怎么看？"),
+    bash("ask", "cc-exec ask laptop/codex q.md", talkOut),
+    text("t2", "。"),
+  ];
+  assert.deepEqual(shape(entries(items)), [
+    "u1", "Claude> fold(b1)", "✓ 项目只能看，不能改", "t1", "r1",
+    "u2", "Claude> ✓ 只查资料，不接项目里的活（已改回）", "✓ 记住：改接口要改文档（已改回）",
+    "u3", "Claude> ✓ 项目只能看，不能改", "✓ 忘掉：改接口要改文档",
+    "u4", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity",
+  ]);
+});
+
+test("智能体的专属对话（quiet）：过程不摆出来，标志留给后面看得见的那一条；别家的话前面不留空的 Claude", () => {
+  const items: Item[] = [
+    user("u1", "别让它改代码"),
+    bash("b1", "cc-agents list --json", "{}"),
+    bash("s1", `cc-agents set agents.laptop/codex.tier '"read"'`, JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", value: "read", said: "项目只能看，不能改" })),
+    text("t1", "以后它只看、不动手。"),
+    user("u2", "它怎么看？"),
+    bash("ask", "cc-exec ask laptop/codex q.md", talkOut),
+    text("t2", "。"),
+  ];
+  const shown = entries(items, { quiet: true }).filter((e) => !(e.kind === "process" && e.quiet));
+  assert.deepEqual(shape(shown), ["u1", "Claude> ✓ 项目只能看，不能改", "t1", "u2", "answer laptop/codex", "answer server/antigravity"]);
 });

@@ -4,8 +4,11 @@
 // `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置、撤销总是失败；`?scene=agents-broken` 登记表读不出（带提示）；
 // `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
 // `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
-// `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model|effort|version|notes|log|changes，总览的 rules）。
+// `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model，总览的 rules）。
 // `?scene=agents-old-add` 服务器没给 addable / adding（没有“添加智能体”）。
+// 智能体页（12-22）：laptop/codex 记忆 12 条、调整 4 项、说过话；server/antigravity 刚加好；desktop/grok 停用；
+// `?scene=agents-problem` 自检没过；`?scene=agents-old-page` 旧服务器没给这几样；`agents-asking` 它正在回答你、`agents-confirm`
+// 等你点确认（这两个的对话在 demo.ts）。
 // 输入框「协同」：`?collab=only|model|none` 每个对话一开始的样子（model 是手动选了 codex 和模型），`?autoassign=off` 新对话
 // 默认关（默认开，和正式登记表一样）；
 // `?people=1|2|3` 是参与者回复里带几个（3 个时 codex 在跑；选单不再显示）。
@@ -33,7 +36,7 @@ const stats = (total: number, done: number, failed: number, pass = 0, fail = 0) 
 
 const agents: Obj[] = [
   {
-    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "", efforts, locked: [], version: "0.177.4", billing: "subscription", pause: null, talk: true,
+    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "high", efforts, locked: ["effort", "model"], version: "0.177.4", billing: "subscription", pause: null, talk: true,
     tier: "write", company: true, works: true,
     models: [
       official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择" }),
@@ -81,6 +84,53 @@ const agents: Obj[] = [
     stats: stats(2, 1, 0),
   },
 ];
+
+// ---- 智能体页：能做什么、记忆、调整（文字照服务器的 lib/cc_policy.py 的 can、lib/cc_agents_page.py 的 said 抄） ----
+
+const CAN_NOTES: Record<string, string> = {
+  看项目: "只看你让它做的那个项目", 改代码: "改完由 Claude 检查一遍", 跑测试: "跑项目自己的测试", 上网查资料: "只查，不替你发东西", 回答问题: "在这里问，或者在别的对话里 @ 它",
+  出主意: "Claude 拿不准时会问它的看法", 装软件: "会动到电脑上项目以外的东西", 往外发东西: "发出去就收不回来", 提交代码: "由 Claude 检查过再提交", 看电脑上的密码: "读密钥、登录文件一律拒",
+  公司的项目: "代码会发到它那家公司的服务器上",
+};
+const ABOUT: Record<string, string> = { codex: "改代码、找代码里的问题", grok: "出主意、挑毛病", antigravity: "读很长的资料、讲清楚整个项目" };
+const MEMORY: Record<string, string[]> = {
+  "laptop/codex": [
+    "你喜欢先看方案，再让它动手", "demo-api 的测试要先把数据库起起来", "改界面前先截一张现在的图", "提交说明用中文写", "blog 的图片放在 static 目录", "接口改了要同时改文档", "别动自动生成的文件",
+    "报错先给原文，再讲原因", "demo-api 的登录有两套，改一套要看另一套", "能用现成的库就不自己写", "一次只改一件事", "跑完测试把失败的列出来",
+  ],
+};
+/** 刚装好时和默认不一样的；“调整”拿现在的和它比。 */
+const FIRST: Record<string, Obj> = { "laptop/codex": { tier: "read", company: false } };
+const said = (field: string, value: unknown): string =>
+  field === "tier" ? (value === "read" ? "项目只能看，不能改" : "可以改代码") : field === "company" ? (value ? "可以做公司的项目" : "公司的项目你点名才做") : field === "model" ? `模型用 ${String(value)}` : `思考深度 ${String(value)}`;
+
+function pageOf(a: Obj, scene: string | null): Obj {
+  if (scene === "agents-old-page") return {};
+  const key = String(a.key), write = a.tier === "write";
+  const problem = scene === "agents-problem" && key === "laptop/codex" ? "没拦住它读项目外的文件" : "";
+  const [go, ask, no] = a.works && !problem
+    ? [["看项目", ...(write ? ["改代码", "跑测试"] : []), "上网查资料"], ["装软件", "往外发东西"], [...(write ? [] : ["改代码"]), "提交代码", "看电脑上的密码"]]
+    : [["回答问题", "出主意"], [], ["看项目", "改代码", "上网查资料"]];
+  if (a.works && !problem) (a.company ? go : no)!.push(a.company ? "公司的项目" : "公司的项目（除非你点名）");
+  const first: Obj = { tier: "write", company: a.company, ...FIRST[key] };
+  return {
+    about: ABOUT[String(a.exec)], problem,
+    can: [["go", go], ["ask", ask], ["no", no]].map(([k, texts]) => ({ key: k, items: (texts as string[]).map((text) => ({ text, note: CAN_NOTES[text.replace(/（.*/, "")] })) })),
+    memory: (MEMORY[key] ?? []).map((text, i) => ({ text, from: i % 4 === 1 ? "review" : "user" })),
+    adjusted: [
+      ...["tier", "company"].filter((f) => a[f] !== first[f]).map((f) => ({ field: f, text: said(f, a[f]), was: said(f, first[f]) })),
+      ...["model", "effort"].filter((f) => a[f] && (a.locked as string[]).includes(f)).map((f) => ({ field: f, text: said(f, a[f]), was: "Claude 自己选" })),
+    ],
+  };
+}
+
+/** 在专属对话里改一项（demo.ts 的假回话）：返回 `cc-agents set` 那样的一行。 */
+export function demoTune(key: string, field: string, value: unknown, why: string): string {
+  const agent = agents.find((a) => a.key === key)!;
+  changes.unshift({ id: `c-demo-${changes.length}`, at: iso(0), path: `agents.${key}.${field}`, old: agent[field], new: value, by: "cli", session: "demo", why });
+  agent[field] = value;
+  return JSON.stringify({ ok: true, path: `agents.${key}.${field}`, value, said: said(field, value) });
+}
 
 const devices: Obj[] = [
   { name: "desktop", os: "windows", online: false, probed_at: iso(300), error: "", found: [] },
@@ -160,6 +210,8 @@ const queue: Obj[] = [
 const managedChange = (id: string, ago: number, path: string, old: unknown, value: unknown, source: string, reason: string): Obj => ({ id, at: iso(ago), path, old, new: value, by: "managed", source, reason });
 const ids = (list: Obj[]) => list.map((m) => ({ id: m.id }));
 const changes: Obj[] = [
+  { id: "c20261214-08", at: iso(8), path: "agents.laptop/codex.tier", old: "read", new: "write", by: "cli", session: "demo", why: "让它可以改代码" },
+  { id: "c20261214-07", at: iso(9), path: "agents.laptop/codex.memory", old: null, new: "你喜欢先看方案，再让它动手", by: "cli", session: "demo", why: "记住：我喜欢先看方案，再让它动手" },
   managedChange("c20261214-06", 12, "agents.laptop/codex.model", "gpt-6-codex", "gpt-6.1-sol", "codex model/list", "跟官方推荐的默认模型（原来是 gpt-6-codex）"),
   managedChange("c20261214-05", 12, "agents.laptop/codex.models", [...ids((agents[0]!.models as Obj[]).slice(1)), { id: "gpt-6-luna" }], agents[0]!.models, "codex model/list", "按官方模型清单同步：新增 gpt-6.1-sol，去掉 gpt-6-luna"),
   managedChange("c20261214-04", 40, "agents.laptop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
@@ -207,7 +259,7 @@ const listJson = (scene: string | null) =>
   JSON.stringify({
     version: 1,
     settings: scene === "agents-broken" ? { ...settings, broken: "registry.json 第 12 行不是合法的 JSON" } : settings,
-    agents: sceneAgents(scene),
+    agents: sceneAgents(scene).map((a) => ({ ...a, ...pageOf(a, scene) })),
     devices: scene === "agents-empty" ? [] : devices,
     // 演示用：照服务器 lib/cc_names.py、lib/cc_policy.py 的输出抄的（叫法 12-17、规矩 12-18）；正式数据由服务器给
     names: DEMO_NAMES,
@@ -230,12 +282,10 @@ function apply(path: string, value: unknown): string | null {
     settings.auto = value;
     return null;
   }
-  const m = /^agents\.(.+)\.(enabled|notes|model|effort|tier|company)$/.exec(path);
+  const m = /^agents\.(.+)\.(enabled|model|effort)$/.exec(path);
   const agent = m && agents.find((a) => a.key === m[1]);
   if (!m || !agent) return `cc-agents: 不能改 ${path}`;
-  if ((m[2] === "enabled" || m[2] === "company") && typeof value !== "boolean") return `cc-agents: ${path} 要是 true 或 false`;
-  if (m[2] === "tier" && !["research", "read", "write", "full"].includes(String(value))) return `cc-agents: ${path} 只能是 research / read / write / full`;
-  if (m[2] !== "enabled" && m[2] !== "company" && typeof value !== "string") return `cc-agents: ${path} 要是字符串`;
+  if (typeof value !== (m[2] === "enabled" ? "boolean" : "string")) return `cc-agents: ${path} 的值不对`;
   changes.unshift({ id: `c-demo-${changes.length}`, at: iso(0), path, old: agent[m[2]], new: value, by: "ui" });
   agent[m[2]] = value;
   agent.locked = [...new Set([...(agent.locked as string[]), m[2]])];

@@ -8,6 +8,8 @@ import { recallImage, rememberImage } from "../src/imageCache.ts";
 import { ackReason, firstAsk, userState } from "../src/model.ts";
 import { sidebarStatusSource } from "../src/sidebar.ts";
 import { Store, type Session } from "../src/store.ts";
+import type { Collab } from "../src/agents.ts";
+import { NEW_DRAFT } from "../src/nav.ts";
 
 const recording = (name: string) => readFileSync(new URL(`../../testdata/recordings/${name}/stream.jsonl`, import.meta.url), "utf8").trim().split("\n");
 const INIT = recording("approval")[0];
@@ -1032,4 +1034,74 @@ test("后台输出的缓存最多留 16 份，先读的先丢；读不到时记�
   assert.equal(store.execOutputs.has("/tmp/claude-0/-w/s/tasks/b0.output"), false);
   hub.emit({ type: "task_output", path: "/tmp/claude-0/-w/s/tasks/b16.output", text: null, error: "输出文件读取失败，可能已被清理" });
   assert.deepEqual(store.execOutputs.get("/tmp/claude-0/-w/s/tasks/b16.output"), { text: null, error: "输出文件读取失败，可能已被清理" });
+});
+
+// ---- 智能体的专属对话（设备页点开一个智能体，右边和它的对话；设计仓库 plans/agent-tune.md） ----
+
+const OWN = "ag_laptop_codex_mjgv8jk0";
+const registry = (keys: string[], settings: object = {}) => ({
+  type: "agents", op: "list", error: null,
+  json: JSON.stringify({
+    version: 1, settings: { auto: false, tz: "Asia/Shanghai", gate_model: "haiku", ...settings },
+    agents: keys.map((key) => ({
+      key, device: key.split("/")[0], exec: key.split("/")[1], enabled: true, model: "", effort: "", efforts: [], models: [], notes: "", scratch: "", online: true, login: "已登录",
+      tier: "write", company: true, works: true, stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 },
+    })),
+  }),
+});
+
+test("专属对话不进侧栏、找回列表、最近工作区；它等你时算在设备图标的角标里，点通知打开的是设备页里的那个智能体", () => {
+  const { store, hub } = setup();
+  const active = Date.now() / 1000;
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true, { active }), sessionInfo(OWN, true, { cwd: "/home", active }), sessionInfo("ag_laptop_codex_mjgv8jjz", false, { cwd: "/home", active, archived: true })] });
+  assert.deepEqual(store.mainSessions().map((s) => s.id), ["s1"]);
+  assert.deepEqual(store.archivedSessions(), []);
+  assert.deepEqual(store.recentWorkspaces(), ["/work"]);
+  assert.equal(store.ownChats().get("laptop/codex")?.id, OWN);
+  assert.equal(store.agentsWaiting(), 0);
+  hub.emit(event(OWN, 1, recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!));
+  assert.equal(store.agentsWaiting(), 1);
+  store.select(OWN);
+  assert.deepEqual([store.view, store.agents.selected, store.selected], ["agents", "laptop/codex", null]);
+});
+
+test("和智能体说第一句：编号里写着是谁、什么时候开的，标题现成（不用起）；在 /home、默认 Sonnet；不切走，不拿新会话页选的「协同」", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" });
+  store.setCollab(NEW_DRAFT, { mode: "off" } as Collab);
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_766_390_400_000 });
+  store.openOwnChat("laptop/codex", "别让它改代码");
+  const [start] = hub.of("start");
+  assert.deepEqual(start, { type: "start", session: OWN, cwd: "/home", title: "和 laptop 的 ChatGPT 对话", prompt: undefined, model: "sonnet" });
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[OWN, "别让它改代码"]]);
+  assert.equal(store.ownChats().get("laptop/codex")?.id, OWN);
+  assert.deepEqual([store.selected, store.canGo(-1)], [null, false], "不切走，也不进后退历史");
+  assert.deepEqual(hub.of("agents").filter((m) => m.op === "session-set"), []);
+  assert.deepEqual(store.collab(NEW_DRAFT), { mode: "off" }, "选的还在，给真的新会话用");
+});
+
+test("智能体移除了：读到的登记表里没有它，它的专属对话就收起来；登记表读坏了、一个都没有时不动", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true), sessionInfo(OWN, false, { cwd: "/home" })] });
+  hub.emit(registry(["laptop/codex", "server/grok"]));
+  hub.emit(registry([]));
+  hub.emit(registry(["server/grok"], { broken: "第 3 行不是 JSON" }));
+  assert.deepEqual(hub.of("archive"), []);
+  hub.emit(registry(["server/grok"]));
+  assert.deepEqual(hub.of("archive"), [{ type: "archive", session: OWN, archived: true }]);
+  assert.equal(store.ownChats().size, 0);
+  hub.emit(registry(["server/grok"]));
+  assert.equal(hub.of("archive").length, 1);
+});
+
+test("对话里改好了智能体的一项（命令输出里有 said）：设备页开着就重读登记表和托管记录，左边马上跟着变；回放历史时不重读", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" });
+  store.agents.setOpen(true);
+  const line = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: '{"ok": true, "path": "agents.laptop/codex.tier", "value": "read", "said": "项目只能看，不能改"}' }] } });
+  hub.emit({ type: "attached", session: "s1", live: 10 }, event("s1", 3, line));
+  assert.deepEqual(hub.of("agents"), []);
+  hub.emit({ type: "synced", session: "s1" }, event("s1", 11, line));
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes"]);
 });

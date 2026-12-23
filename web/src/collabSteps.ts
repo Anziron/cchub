@@ -463,6 +463,40 @@ export function execOf(tool: Pick<ToolItem, "name" | "input">): ExecCall | null 
   return call;
 }
 
+/** 改好了智能体的一项（设置、一条记忆）：智能体页的对话里显示成“✓ …”（`plans/agent-tune.md`）。 */
+export interface AgentChange {
+  /** 改成了什么，服务器写好的那句。 */
+  said: string;
+  /** 是哪一项、哪条记忆：后面又把它改回去、忘掉的，前面那条划掉。 */
+  what: string;
+  /** 这一步就是改回去、忘掉。 */
+  undo: boolean;
+}
+
+function parseChanges(output: string): AgentChange[] {
+  return output.split("\n").flatMap((line) => {
+    try {
+      const { said, path, dry } = JSON.parse(line);
+      if (typeof said !== "string" || dry) return [];
+      const note = /^(记住|忘掉)：(.*)$/.exec(said);
+      return [{ said, what: note ? `记忆：${note[2]}` : String(path ?? said), undo: note?.[1] === "忘掉" }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const changeCache = new Map<string, AgentChange[]>();
+
+/** 这一步改好了哪几项：`cc-agents set / memory / unlock / revert` 的输出，一行一项，带 `said`；试算（`--dry-run`）的不算。 */
+export function changesOf(tool: Pick<ToolItem, "name" | "input" | "result">): AgentChange[] {
+  const { command } = tool.input;
+  if (tool.name !== "Bash" || typeof command !== "string" || !command.includes("cc-agents") || !tool.result?.includes('"said"')) return [];
+  const changes = cached(changeCache, tool.result, parseChanges);
+  // `revert` 的输出和 `set` 一样，只能看命令。
+  return command.includes("cc-agents revert") ? changes.map((c) => ({ ...c, undo: true })) : changes;
+}
+
 /** 一行上写的“问了什么 / 派了什么活”：任务单、问题文件的第一行（去掉标题的 #），找不到用文件名；追问前面加“追问：”。 */
 export function execTitle(items: readonly Item[], tool: ToolItem, call: ExecCall): string {
   const text = writtenText(items, tool, call.file);

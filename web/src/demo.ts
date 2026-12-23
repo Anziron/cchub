@@ -4,8 +4,9 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
+import { ownChatOf } from "./agentPage.ts";
 import { REPLY_PREFIX, SKIPPED } from "./answers.ts";
-import { demoAgents, GROUP_RUN } from "./demoAgents.ts";
+import { demoAgents, demoTune, GROUP_RUN } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -451,6 +452,37 @@ const askManyLines = [
   assistant("m-am2", [{ type: "tool_use", id: "am2", name: "AskUserQuestion", input: askMany }]),
   JSON.stringify({ type: "control_request", request_id: "am-r2", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "am2", input: askMany, requires_user_interaction: true } }),
 ];
+/**
+ * 智能体的专属对话（12-22，`?view=agents&agent=laptop/codex`；别的几个没说过话）：改了一项、又不要了、问它一句。
+ * `?scene=agents-asking` 它还在答，`?scene=agents-confirm` 放宽等你确认。`ownReply` 是演示里的假回话：句子里有“改代码”就真的
+ * 改这一项（左边跟着变），别的都当问它的。
+ */
+const ownTool = (id: string, command: string, output?: string) => [collabTool(id, "Bash", { command, description: "" }), ...(output === undefined ? [] : [collabResult(id, output)])];
+const ownSaid = (said: string) => JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", said });
+const ownAsk = (id: string, agent: string, answer?: string) => ownTool(id, `cc-exec ask ${agent}:gpt-6.1-sol /tmp/q-${id}.md`, answer && `讨论 ${TALK_ID} 第 1 轮：问 ${agent}\n\n==== ${agent}（gpt-6.1-sol / medium），用时 12 秒 ====\n${answer}\n\n讨论编号 ${TALK_ID}。`);
+const ownText = (id: string, text: string) => [assistant(`m-${id}`, [{ type: "text", text }]), JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 9000, num_turns: 2 })];
+const ownConfirm = askInput("让 ChatGPT 改代码", "让它能改代码？它能改项目里的代码、跑测试；装软件、往外发东西还是会先问你。", ["可以改代码", "先不改"]);
+const ownLines = [
+  demoInit("demo-own"),
+  user("别让它改代码"), ...ownTool("o1", `cc-agents set agents.laptop/codex.tier '"read"' --why '别让它改代码'`, ownSaid("项目只能看，不能改")), ...ownText("o2", "改好了，它能看项目，不能改。"),
+  user("刚才那个不要了"), ...ownTool("o3", "cc-agents revert laptop/codex --why '刚才那个不要了'", ownSaid("可以改代码")), ...ownText("o4", "改回去了。"),
+  user("登录失败一般从哪查起？"),
+  ...(scene === "agents-asking" ? ownAsk("o5", "laptop/codex") : [...ownAsk("o5", "laptop/codex", "先看**令牌刷新**那一步：\n\n1. 服务端日志里有没有 401\n2. 请求带没带当前租户\n3. 重试时用的是不是旧令牌"), ...ownText("o6", "。")]),
+  ...(scene === "agents-confirm" ? [
+    user("让它做什么都不用问我"), askUse("o7", ownConfirm),
+    JSON.stringify({ type: "control_request", request_id: "own-r7", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "o7", input: ownConfirm, requires_user_interaction: true } }),
+  ] : []),
+];
+function ownReply(session: string, line: string): void {
+  const text = String(JSON.parse(line).message.content), agent = ownChatOf(session)!, id = crypto.randomUUID();
+  const value = /别|不/.test(text) ? "read" : "write";
+  const reply = text.includes("改代码")
+    ? () => [...ownTool(id, `cc-agents set agents.${agent}.tier '"${value}"'`, demoTune(agent, "tier", value, text)), ...ownText(`${id}t`, "改好了。")]
+    : () => [...ownAsk(id, agent, "这是演示版，正式版里这句由我自己回答。"), ...ownText(`${id}t`, "。")];
+  const send = (payload: string) => emit({ type: "event", session, class: "durable", seq: 0, payload });
+  send(line);
+  setTimeout(() => reply().forEach((payload, i) => setTimeout(() => send(payload), i * 200)), 300);
+}
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
 const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string; /** 多少秒前说过话，不写按排列先后。 */ ago?: number }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
@@ -487,6 +519,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
   ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
   ...(params.get("s") === "group" ? [{ id: "group", title: "重试逻辑交给 Antigravity", running: true, cwd: COLLAB_DIR, lines: groupLines }] : []),
+  { id: "ag_laptop_codex_demo", title: "和 ChatGPT 对话", running: true, cwd: "/home", lines: ownLines },
   // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
   ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
     user("把重试逻辑抽成一个函数，改代码交给 codex。"),
@@ -685,6 +718,7 @@ export const demoHub: Hub = {
       const request = JSON.parse(msg.line);
       // 和 hubd 一样对每条 input 回执，不然界面一直“发送中”。
       queueMicrotask(() => emit({ type: "ack", session: msg.session, id: msg.id, error: null }));
+      if (request.type === "user" && ownChatOf(msg.session)) ownReply(msg.session, msg.line);
       if (request.request?.subtype === "initialize") {
         const models = [
           { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },

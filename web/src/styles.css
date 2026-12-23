@@ -1489,10 +1489,6 @@ button.proc-row:hover { background: var(--hover); }
 .ag-aside .link-btn { font-size: 12px; }
 .ag-card { border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 
-/* 设置的名字和说明（“派活规矩”里的每天上限）、开关、输入框、按钮 */
-.ag-setting-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ag-setting-text b { font-size: 13.5px; font-weight: 500; }
-.ag-setting-text small { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .ag-switch { position: relative; flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--line-2); transition: background .16s var(--ease); }
 .ag-switch i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .16s var(--ease); }
 .ag-switch.on { background: var(--ok); }
@@ -1510,7 +1506,7 @@ button.proc-row:hover { background: var(--hover); }
 .ag-todo + .ag-todo { border-top: 1px solid var(--line); }
 .ag-todo-line { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
 .ag-todo-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
-.ag-todo-approval .ag-todo-icon, .ag-todo-request .ag-todo-icon { background: var(--accent-soft); color: var(--accent); }
+.ag-todo-approval .ag-todo-icon, .ag-todo-request .ag-todo-icon, .ag-todo-chat .ag-todo-icon { background: var(--accent-soft); color: var(--accent); }
 .ag-todo-agent .ag-todo-icon { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
 .ag-todo-text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .ag-todo-text small { color: var(--muted); font-size: 12px; }
@@ -1546,26 +1542,95 @@ button.proc-row:hover { background: var(--hover); }
 .ag-rule b { font-weight: 500; }
 .ag-rule > span:last-child { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 
-/* 设备名：显示器图标 + 设备颜色的字（和会话栏的设备分隔线同一套颜色）；不用圆点，免得和在线状态的点混淆。 */
-.ag-dev { display: inline-flex; align-items: center; gap: 6px; color: light-dark(hsl(var(--chip-h) var(--chip-s) 38%), hsl(var(--chip-h) var(--chip-s) 70%)); font-size: 13px; font-weight: 600; }
-.ag-dev svg { flex: none; }
 .ag-empty { display: flex; align-items: center; gap: 12px; margin: 0 0 22px; padding: 16px 18px; color: var(--muted); }
 .ag-empty p { margin: 0; font-size: 13px; line-height: 1.6; }
 .ag-empty code, .ag-state code { font: 12px var(--mono); }
 
-/* 执行器详情：页头（设备颜色的图标、名字、设备 · 在线 · 登录、启用开关） */
-.ag-hero { display: flex; align-items: center; gap: 14px; margin: 2px 0 0; }
-.ag-hero-icon { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
-.ag-hero-text { flex: 1; min-width: 0; }
-.ag-hero-text h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 600; }
-.ag-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 4px; color: var(--muted); font-size: 12.5px; }
-.ag-hero-meta > span { display: inline-flex; align-items: center; gap: 6px; }
-.ag-hero-meta .ag-dev { font-size: 12.5px; font-weight: 500; }
-.ag-hero-switch { display: flex; flex: none; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
-.ag-hero-note { display: flex; flex-wrap: wrap; gap: 8px; min-height: 18px; margin: 4px 0 14px 58px; color: var(--muted); font-size: 12px; }
+/* 智能体页（AgentPage.tsx，用户 12-22 定）：左边像一个角色（头像区、五行），右边是它自己的对话 */
+.ag-page { display: flex; flex: 1; min-width: 0; min-height: 0; }
+/* 展开长了出现滚动条，整列不左移 */
+.ag-page > .ag-scroll { scrollbar-gutter: stable; }
+.ag-page .ag-column { width: min(540px, calc(100% - 64px)); padding: 44px 0 56px; }
+/* 颜色只有它自己的那层淡色（内联的 --tint，AgentIcon.tsx 的 agentTint） */
+.ag-hero { --tint: #7a8699; position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.ag-hero::before { content: ""; position: absolute; top: -44px; left: 50%; width: min(400px, 100%); height: 156px; background: radial-gradient(closest-side, color-mix(in srgb, var(--tint) 15%, transparent), color-mix(in srgb, var(--tint) 9%, transparent) 40%, color-mix(in srgb, var(--tint) 3%, transparent) 72%, transparent); transform: translateX(-50%); pointer-events: none; }
+.ag-hero > * { position: relative; }
+.ag-face { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tint) 26%, transparent), 0 8px 24px -8px color-mix(in srgb, var(--tint) 45%, transparent); }
+.ag-hero.live .ag-face::after { content: ""; position: absolute; inset: -5px; border: 1.5px solid transparent; border-top-color: var(--tint); border-radius: 50%; animation: spin 2.4s linear infinite; }
+.ag-hero.off .ag-face { opacity: .55; }
+.ag-hero h2 { margin: 16px 0 0; font-size: 22px; font-weight: 600; line-height: 1.3; }
+.ag-hero p { margin: 6px 0 0; color: var(--text-2); font-size: 14.5px; line-height: 1.6; }
+.ag-hero small { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin-top: 12px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.ag-hero small span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ag-hero small i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--tint) 75%, var(--surface)); }
+.ag-hero.live small i { animation: breathe 1.8s ease-in-out infinite; }
+.ag-runs { display: flex; gap: 16px; margin-top: 6px; color: var(--faint); font-size: 12.5px; line-height: 1.6; }
+.ag-runs:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.ag-hero > .ag-corner { position: absolute; top: -20px; right: 0; display: flex; align-items: center; gap: 6px; height: 28px; }
+.ag-corner .ag-row-more { margin-right: -6px; }
+.ag-hero .ag-save { margin-top: 8px; }
+.ag-hero + .ag-pause { margin: 22px 0 -8px; }
+/* 一类事一行：平时只有一句，点开往下展开（高度用全局 details 那条动画，放慢一点、内容淡入）；间距都用内边距，外边距会弹一下 */
+.ag-folds { --fold: .3s cubic-bezier(.4, 0, .2, 1); margin-top: 28px; }
+.ag-fold { border-top: 1px solid var(--line); }
+.ag-fold:first-child { border-top-color: transparent; }
+.ag-fold summary { display: flex; align-items: center; gap: 10px; min-height: 48px; font-size: 14px; list-style: none; cursor: pointer; }
+.ag-fold.still summary { cursor: default; pointer-events: none; }
+.ag-fold summary > svg, .ag-fold summary > small { flex: none; color: var(--muted); }
+.ag-fold b { flex: none; width: 48px; font-weight: 500; }
+.ag-fold em { flex: 1; min-width: 0; overflow: hidden; color: var(--text-2); font-style: normal; white-space: nowrap; text-overflow: ellipsis; }
+.ag-fold em.none { color: var(--faint); }
+.ag-fold em.lit { animation: ag-lit 2.4s ease-out; }
+@keyframes ag-lit { 12%, 45% { color: var(--accent); } }
+.ag-fold small { color: var(--faint); font-size: 12.5px; }
+.ag-fold em small, .ag-fold li small { margin-left: 12px; }
+.ag-fold summary > small { display: inline-flex; align-items: center; gap: 4px; }
+.ag-fold summary:hover > small { color: var(--text); }
+.ag-fold summary > small span { transition: opacity .2s; }
+.ag-fold summary > small svg { transition: transform var(--fold); }
+.ag-fold[open] summary > small span { opacity: 0; }
+.ag-fold[open] summary > small svg { transform: rotate(180deg); }
+.ag-fold::details-content { opacity: 0; transition: block-size var(--fold), opacity var(--fold), content-visibility .3s allow-discrete; }
+.ag-fold[open]::details-content { opacity: 1; }
+.ag-fold ul { margin: 0; padding: 0 0 12px 82px; list-style: none; }
+.ag-fold li { padding: 5px 0; color: var(--text-2); font-size: 14px; line-height: 1.6; }
+.ag-fold li:first-child { padding-top: 0; }
+.ag-fold li button { color: var(--muted); font-size: 12.5px; }
+.ag-fold li button:hover { color: var(--text); }
+/* 右边：它的专属对话。没有模型、「协同」这些按钮，输入框和发送键排一行；状态行、建议句一直占着位置（没有时只是看不见），
+   不然它一说完整段对话会往回掉一截（scripts/fold-check.mjs 查） */
+.ag-side { display: flex; flex: none; flex-direction: column; width: clamp(300px, 40%, 400px); min-height: 0; border-left: 1px solid var(--line); }
+.ag-side > header { flex: none; padding: 12px 16px 8px; font-size: 13px; }
+.ag-side .dock { width: calc(100% - 32px); padding-bottom: 0; }
+.ag-side .activity { height: 26px; }
+/* 说话人只留图标，放在文字左边（用户认可的第一版）；消息区两边各让了 10px 滚动条的位置 */
+.ag-side .column { width: calc(100% - 12px); padding-left: 26px; }
+.ag-side .gc-head { height: 24px; margin: 12px 0 -24px -26px; }
+.ag-side .gc-head > :not(.agent-icon), .ag-side .turn, .ag-side .turn-nav { display: none; }
+.ag-side .gc-head + * { margin-top: 0; }
+.ag-side .user { margin: 16px 0 12px; }
+.ag-side .reply { font-size: calc(var(--reply-size) - 1px); line-height: 1.7; }
+.ag-side .box { flex-flow: row wrap; align-items: flex-end; gap: 0 8px; padding: 9px 9px 9px 14px; }
+.ag-side .box textarea { flex: 1; align-self: center; width: auto; min-width: 0; min-height: 26px; padding-top: 3px; }
+.ag-side .box textarea:placeholder-shown { overflow: hidden; }
+.ag-side .box textarea::placeholder { white-space: nowrap; }
+.ag-side .box .file-chips { width: 100%; }
+.ag-side .box .tools { margin: 0; container-type: normal; }
+.ag-intro { padding: 0 16px 0 42px; font-size: 14px; line-height: 1.7; }
+.ag-tips { display: flex; flex-wrap: wrap; gap: 6px; height: 30px; margin: 0 -1px 8px; padding: 1px; overflow: hidden; }
+.ag-tips.away, .ag-side .activity:has(+ .away) { visibility: hidden; }
+.ag-tips button { height: 28px; padding: 0 12px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+.ag-tips button:hover { background: var(--hover); color: var(--text); }
+.ag-side-foot { flex: none; padding: 6px 14px 10px; color: var(--faint); font-size: 11.5px; line-height: 1.5; text-align: center; }
+.ag-side-foot span { white-space: nowrap; }
+/* 对话里改好了一项 */
+.ag-said { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; margin: 6px 0; padding: 6px 12px; border-radius: var(--r-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line); font-size: 13px; line-height: 1.5; }
+.ag-said > svg { flex: none; color: var(--ok); }
+.ag-said small { flex: none; color: var(--faint); font-size: 12px; }
+.ag-said.undone > svg { color: var(--faint); }
+.ag-said.undone span { color: var(--faint); text-decoration: line-through; }
 
-/* 智能体详情第一层（12-15 减负）：额度和近 30 天各一句话（额度条在句子下面），几行“名字 … 当前值 >”，只标手动改过的 */
-.ag-summary { margin: 0 0 14px; }
+/* 卡片里的事实（名字、内容），总览里进第二层的行 */
 .ag-fact { display: flex; align-items: flex-start; gap: 16px; padding: 12px 16px; }
 .ag-fact + .ag-fact { border-top: 1px solid var(--line); }
 .ag-fact-label { flex: none; width: 6.5em; padding-top: 1px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
@@ -1573,21 +1638,16 @@ button.proc-row:hover { background: var(--hover); }
 .ag-fact-value small { color: var(--faint); font-size: 11.5px; }
 .ag-brief { color: var(--text); font-size: 13.5px; font-weight: 500; }
 .ag-mono { font: 12.5px var(--mono); overflow-wrap: anywhere; }
-.ag-items { margin: 0 0 14px; overflow: hidden; }
 .ag-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px 0 16px; text-align: left; }
-.ag-item + .ag-item { border-top: 1px solid var(--line); }
 .ag-item:hover { background: var(--hover); }
 .ag-item-label { flex: none; font-size: 13.5px; }
 .ag-item-value { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; text-overflow: ellipsis; }
-.ag-item-value.muted { color: var(--faint); }
 .ag-item > svg { flex: none; color: var(--faint); }
-.ag-manual { flex: none; padding: 0 6px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); font-size: 11px; line-height: 18px; }
 
-/* 第二层（右边原地打开）：标题和一句说明，下面是卡片；顶上的路径能点回去 */
+/* 第二层（原地打开）：标题和一句说明，下面是卡片；顶上的路径能点回去 */
 .ag-layer-head { margin: 4px 2px 16px; }
 .ag-layer-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .ag-layer-head p { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
-.ag-layer-foot { margin-top: 12px; }
 .ag-crumb { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ag-crumb > :first-child { margin-left: -6px; }
 .ag-crumb-link { flex: none; height: 28px; padding: 0 6px; border-radius: var(--r-sm); color: var(--muted); white-space: nowrap; }
@@ -1595,7 +1655,7 @@ button.proc-row:hover { background: var(--hover); }
 .ag-crumb-sep { flex: none; color: var(--faint); }
 .ag-crumb-here { flex: none; padding: 0 6px; color: var(--muted); white-space: nowrap; }
 .ag-crumb > b { min-width: 0; padding: 0 6px; }
-/* 单选的一行（默认模型、推理强度） */
+/* 单选的一行（模型、思考深度） */
 .ag-choices { overflow: hidden; }
 .ag-choice { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 11px 16px; text-align: left; }
 .ag-choice + .ag-choice { border-top: 1px solid var(--line); }
@@ -1609,24 +1669,12 @@ button.proc-row:hover { background: var(--hover); }
 .ag-choice-text b.mono { font: 500 12.5px var(--mono); }
 .ag-choice-text small { color: var(--muted); font-size: 12px; line-height: 1.55; }
 .ag-choice .ag-tag { margin-top: 1px; }
-/* 这一项归谁管（第二层顶上一句）：托管着的淡绿，你改过的淡灰，带“交回托管” */
+/* 可用模型、版本归谁管：托管着的淡绿，你改过的淡灰，带“交回托管” */
 .ag-managed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; padding: 9px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--ok) 8%, transparent); color: var(--text-2); font-size: 12.5px; line-height: 1.6; }
 .ag-managed > svg { flex: none; color: var(--ok); }
 .ag-managed > span:first-of-type { flex: 1; min-width: 12em; }
 .ag-managed.manual { background: var(--hover); }
 .ag-managed.manual > svg { color: var(--muted); }
-.ag-layer-foot .ag-managed { margin: 0; padding: 0 2px; background: none; color: var(--muted); font-size: 12px; }
-.ag-layer-foot.ag-none { margin: 12px 2px 0; }
-
-/* 执行器详情：说明（看着像一段文字，改了才出取消、保存） */
-.ag-card:has(.ag-notes textarea:focus) { box-shadow: 0 0 0 1.5px var(--accent); }
-.ag-notes textarea { display: block; width: 100%; min-height: 64px; padding: 12px 16px 2px; border: 0; outline: 0; background: none; color: var(--text); font: 13px/1.7 var(--sans); resize: vertical; }
-.ag-notes textarea::placeholder { color: var(--faint); }
-.ag-notes-foot { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px 8px 16px; }
-.ag-notes-actions { display: flex; gap: 6px; margin-left: auto; }
-.ag-notes-actions .btn { height: 28px; padding: 0 11px; font-size: 12.5px; }
-.ag-count { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.ag-count.bad { color: var(--del); }
 
 /* 标签：审查结果、作废时间、已停用 */
 .ag-tag { flex: none; padding: 0 7px; border-radius: 6px; background: var(--hover); color: var(--muted); font-size: 11.5px; font-weight: 400; line-height: 19px; white-space: nowrap; }
@@ -1676,7 +1724,8 @@ button.proc-row:hover { background: var(--hover); }
 .ag-lines li + li { border-top: 1px dashed var(--line); }
 .ag-lines .ag-status { margin-top: 0; }
 /* 筛选下拉框、标题旁的 ⓘ 说明 */
-.ag-aside:has(.ag-filter) { margin-left: auto; overflow: visible; }
+.ag-aside:has(.ag-filter) { display: flex; gap: 8px; margin-left: auto; overflow: visible; }
+.ag-section-head:has(.ag-filter) { flex-wrap: wrap; }
 .dd.ag-filter .dd-btn { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 11px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: 12.5px; }
 .dd.ag-filter .dd-btn:hover, .dd.ag-filter.open .dd-btn { background: var(--hover); }
 .dd.ag-filter .dd-btn small { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
@@ -1728,12 +1777,23 @@ button.proc-row:hover { background: var(--hover); }
 .ag-talk-a .reply { margin: 0; font-size: 13.5px; }
 .ag-talk-foot { margin: 10px 0 0; color: var(--faint); font-size: 11.5px; }
 
+/* 放不下左右两块：它的样子在上，对话在下；有卡片等你点、手机上键盘弹起来时给对话多一些 */
+@media (max-width: 1000px) {
+  .ag-page { flex-direction: column; }
+  .ag-side { width: auto; height: 46%; border-top: 1px solid var(--line); border-left: 0; }
+  .ag-side:has(.ag-tips.away) { height: 75%; }
+  .ag-side .ag-tips.away, .ag-side .activity:has(+ .away) { display: none; }
+}
+@media (max-width: 1000px) and (max-height: 560px) {
+  .ag-side { height: 75%; }
+  .ag-side .dock { padding-bottom: 8px; }
+  .ag-side-foot { display: none; }
+}
 @media (max-width: 860px) {
-  .ag-column { width: calc(100% - 28px); }
+  .ag-column, .ag-page .ag-column, .ag-side .column { width: calc(100% - 28px); }
   .ag-rule { grid-template-columns: 28px 1fr; }
   .ag-rule > span:last-child { grid-column: 2; }
   .ag-rec-body { padding-left: 14px; }
-  .ag-hero-note { margin-left: 0; }
   .ag-fact { flex-direction: column; align-items: stretch; gap: 4px; }
   .ag-fact-label { width: auto; }
   .ag-todo-line { flex-wrap: wrap; }

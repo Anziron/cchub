@@ -15,10 +15,12 @@
  *   对不上编号的放在最后一个还在跑的派活或讨论后面（等你点的、这台客户端看到过在等你点的，和它开始之后定了的：开始时间
  *   是第一次看到这次派活的时间，晚打开时比请示还晚，只按它筛的话点了批准卡片就不见了）；没有在跑的，还在等你点的放在
  *   最后一次派活或讨论后面（输出认不出、派活被停掉时不至于看不见）；别的不显示（旧的、看不到的那次）。
+ * - 改智能体的那一步（`cc-agents set`…，12-22 智能体页）画成“✓ 改成了什么”小条，同提醒一样不收；后来又改回去的划掉。替你问完
+ *   别家，Claude 只回一个“。”（技能 `tune-agent`），不显示。
  */
 import { agentName, agentText, requestText, type Approval } from "./agents.ts";
 import { questionRecord } from "./answers.ts";
-import { execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
+import { changesOf, execContext, execOf, execState, execTitle, parseOutput, type DispatchOutput, type ExecCall, type ExecState, type TalkOutput } from "./collabSteps.ts";
 import type { Item, RenderBlock, Thread, ToolItem } from "./model.ts";
 
 /** 整个对话（不只是画出来的那几轮）里有没有一次认得出的派活或讨论：有就整段按群聊显示，翻上去也不变样。 */
@@ -42,6 +44,13 @@ export interface CallEntry {
   note?: string;
 }
 
+interface ChangeEntry {
+  kind: "change";
+  key: string;
+  said: string;
+  undone: boolean;
+}
+
 /** 收起的那一行里的一样东西：原来的块（文字、工具、思考、回答过的卡片），或派活、讨论那一行。 */
 export type ProcessPart = { kind: "block"; key: string; block: RenderBlock } | CallEntry;
 
@@ -51,8 +60,10 @@ export type ProcessLive = { kind: "call"; entry: CallEntry } | { kind: "tool"; t
 export type GroupEntry =
   /** 照常显示的：Claude 开头和最后的话、用户消息、系统行、等你批准的卡片、提醒；`head`：前面标 Claude。 */
   | { kind: "block"; key: string; block: RenderBlock; head: boolean }
-  /** Claude 一段里收起来的过程。 */
-  | { kind: "process"; key: string; head: boolean; parts: ProcessPart[]; summary: string; live: ProcessLive | null }
+  /** 改好了智能体的一项（“✓ …”）；`undone`：后来又改回去了。 */
+  | (ChangeEntry & { head: boolean })
+  /** Claude 一段里收起来的过程；`quiet`：不画（照样读它的后台输出）。 */
+  | { kind: "process"; key: string; head: boolean; parts: ProcessPart[]; summary: string; live: ProcessLive | null; quiet?: boolean }
   /** 讨论里一家的回答。`cont`（别家的三种都有）：和上一条是同一家接连说的，不再出名字行。 */
   | { kind: "answer"; key: string; agent: string; model: string; seconds?: number; error?: string; text: string; talk?: string; cont?: boolean }
   /** 派活的结论（它的汇报、把关统计）和自动核对。 */
@@ -68,6 +79,8 @@ export interface GroupContext {
   approvals?: readonly Approval[];
   /** 这台客户端读到过它还在等你点（`agentsStore.ts` 的 `seen`）。 */
   seen?: (id: string) => boolean;
+  /** 智能体的专属对话：过程那一行不摆出来（用户认可的样子里没有），在做什么看状态行。 */
+  quiet?: boolean;
 }
 
 /** 一轮结束、本地提示、中断、出错：不标 Claude，也不打断 Claude 那一段。 */
@@ -141,9 +154,9 @@ function placeRequests(calls: Parsed[], approvals: readonly Approval[], seen: (i
 type AgentEntry = Extract<GroupEntry, { kind: "answer" | "result" | "request" }>;
 /** 别家的一条是谁说的（`<设备>/<种类>`）。 */
 const speaker = (e: AgentEntry): string => (e.kind === "request" ? e.approval.agent : e.agent);
-type RawEntry = { kind: "block"; key: string; block: RenderBlock } | CallEntry | AgentEntry;
+type RawEntry = { kind: "block"; key: string; block: RenderBlock } | CallEntry | ChangeEntry | AgentEntry;
 
-/** 按顺序排出来：原来的块、派活和讨论那一行，后面跟它的请示、各家的回答、结论。 */
+/** 按顺序排出来：原来的块、改好的几项、派活和讨论那一行，后面跟它的请示、各家的回答、结论。 */
 function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry[] {
   const calls = new Map<RenderBlock, Parsed>();
   for (const block of blocks) {
@@ -153,7 +166,21 @@ function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry
   }
   const requests = placeRequests([...calls.values()], ctx.approvals ?? [], ctx.seen);
   const out: RawEntry[] = [];
+  // 每一项改过、还算数的那几次：改回去一次，划掉最近的一次。
+  const made = new Map<string, ChangeEntry[]>();
   for (const block of blocks) {
+    const item = block.kind === "item" ? block.item : null;
+    if (item?.kind === "text" && item.text.trim() === "。") continue;
+    const changes = item?.kind === "tool" ? changesOf(item) : [];
+    changes.forEach(({ said, what, undo }, i) => {
+      const entry: ChangeEntry = { kind: "change", key: `${item!.id}:c${i}`, said, undone: false };
+      const steps = made.get(what) ?? [];
+      const last = undo ? steps.pop() : undefined;
+      if (last) last.undone = true;
+      made.set(what, undo ? steps : [...steps, entry]);
+      out.push(entry);
+    });
+    if (changes.length) continue;
     const parsed = calls.get(block);
     if (!parsed) {
       out.push({ kind: "block", key: block.kind === "tools" ? block.id : block.item.id, block });
@@ -180,6 +207,7 @@ function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry
  */
 function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "text" | "keep" | "part" {
   if (e.kind === "answer" || e.kind === "result" || e.kind === "request") return "agent";
+  if (e.kind === "change") return "keep";
   if (e.kind === "call" || e.block.kind === "tools") return "part";
   const item = e.block.item;
   if (item.kind === "user" || (item.kind === "tool" && questionRecord(item))) return "user";
@@ -256,8 +284,8 @@ export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext):
   let head = true;
   let segment: RawEntry[] = [];
   const show = (e: RawEntry) => {
-    if (e.kind !== "block") return;
-    out.push({ kind: "block", key: e.key, block: e.block, head });
+    if (e.kind !== "block" && e.kind !== "change") return;
+    out.push({ ...e, head });
     head = false;
   };
   const flush = () => {
@@ -269,8 +297,9 @@ export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext):
       segment.slice(0, first).forEach(show);
       const middle = segment.slice(first, last + 1);
       const parts = middle.filter((_, i) => roles[first + i] === "part" || roles[first + i] === "text") as ProcessPart[];
-      out.push({ kind: "process", key: `fold:${firstId(parts[0]!)}`, head, parts, summary: summarize(parts), live: liveOf(parts, ctx) });
-      head = false;
+      const { quiet } = ctx;
+      out.push({ kind: "process", key: `fold:${firstId(parts[0]!)}`, head: head && !quiet, parts, summary: summarize(parts), live: liveOf(parts, ctx), quiet });
+      if (!quiet) head = false;
       middle.filter((_, i) => roles[first + i] === "keep").forEach(show);
       segment.slice(last + 1).forEach(show);
     }

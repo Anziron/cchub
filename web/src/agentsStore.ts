@@ -101,7 +101,9 @@ export class AgentsStore {
   unsupported = false;
   /** 配置页里选中的一项（只在内存里）。 */
   selected: AgentSel = "auto";
-  /** 第二层（右边原地打开）：开在哪一项里、是哪一页（智能体的 model / effort / version / notes / log / changes，总览的 rules）。 */
+  /** 两个记录页只看这一个智能体的（从它的页面进来）；null 是全部。 */
+  only: string | null = null;
+  /** 第二层（右边原地打开）：开在哪一项里、是哪一页（智能体的 model，总览的 rules）。 */
   private opened: { sel: AgentSel; item: string } | null = null;
   /** 保存状态，按键：`set` 是路径，撤销是 `undo:<编号>`，交回托管是 `unlock:<执行器>.<字段>`。 */
   private saves = new Map<string, SaveState>();
@@ -129,9 +131,10 @@ export class AgentsStore {
     this.open = open;
   }
 
-  /** 选中一项（左栏、顶上的路径）：打开的是它的第一层。 */
-  select(sel: AgentSel): void {
+  /** 选中一项（左栏、顶上的路径）：打开的是它的第一层。`only`：记录页只看这一个智能体的。 */
+  select(sel: AgentSel, only: string | null = null): void {
     this.selected = sel;
+    this.only = only;
     this.opened = null;
     this.host.changed();
   }
@@ -169,6 +172,18 @@ export class AgentsStore {
     // 总览“要你处理”里有等你批准的请示（12-17）。
     if (!this.approvalsGone) this.read("approvals");
     this.host.changed();
+  }
+
+  /** 对话里刚改好了智能体的一项（`store.ts` 从命令结果里认出来的）：页面开着就重读，左边马上跟着变；没开着，打开时会读。 */
+  tuned(): void {
+    if (!this.open || this.unsupported) return;
+    this.read("list", true);
+    this.read("changes", true);
+  }
+
+  /** 只重读派活记录：智能体页写着它现在在做什么。 */
+  readLog(): void {
+    if (!this.unsupported) this.read("log", true);
   }
 
   /** 「协同」面板要登记表：还没有、也没在读时读一次（不连带派活记录和排队）。 */

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, type AgentInfo, type Change } from "../src/agents.ts";
 import {
-  accountText, changeFilters, changeSentence, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, recentChanges, talkRound, undoPreview, undoState,
+  byText, changeAgent, changeFilters, changeSentence, filterChanges, managedMark, pauseChange, pauseView, probeText, quotaView, talkRound, undoPreview, undoState,
 } from "../src/managed.ts";
 
 // 恢复时间按本地时间写：用本地时间造数据，测试不受时区影响（同 agents.test.ts）。
@@ -86,26 +86,15 @@ test("马上恢复要撤销的是设下这次暂停的那条托管改动", () =>
   assert.equal(pauseChange(changes, agent()), null, "没暂停");
 });
 
-test("账号（详情顶上一行）：账号登录写套餐，API key 写中转（按量计费写在额度那行），没登录、没装标红", () => {
-  assert.deepEqual(accountText(agent()), { text: "已登录（Plus）", tone: "ok" });
-  assert.deepEqual(accountText(agent({ billing: "metered" }, { login: "apikey", plan: "", provider: "relay-a" })), { text: "API key（中转 relay-a）", tone: "ok" });
-  assert.deepEqual(accountText(agent({ billing: "metered" }, { login: "apikey", plan: "", provider: "" })), { text: "API key", tone: "ok" });
-  assert.deepEqual(accountText(agent({ billing: null }, { login: "none" })), { text: "未登录", tone: "bad" });
-  assert.deepEqual(accountText(agent({ billing: null }, { installed: false })), { text: "没装", tone: "bad" });
-  assert.deepEqual(accountText(agent({ billing: null, login: "没检测过" }, null)), { text: "没检测过", tone: "muted" });
-  assert.equal(accountText(agent({}, { plan: "", ...quota([], { plan: "Free" }) })).text, "已登录（Free）", "套餐也可能只在额度里");
-});
-
 test("上次检查（跟在“上次检查”后面）：多久以前，或失败原因", () => {
   assert.deepEqual(probeText({ probed_at: ago(5), error: "" }, NOW), { text: "5 分钟前", tone: "muted" });
   assert.deepEqual(probeText({ probed_at: ago(5), error: "ssh 超时" }, NOW), { text: "失败：ssh 超时", tone: "bad" });
   assert.deepEqual(probeText({ probed_at: "", error: "" }, NOW), { text: "还没检查过", tone: "muted" });
 });
 
-test("托管 / 手动标记：默认模型、可用模型托管；手动改过的锁定、能交回托管；版本只管 npm 装的 ChatGPT", () => {
-  assert.deepEqual(managedMark(agent(), "model"), { managed: true, label: "托管", hint: "跟官方推荐的默认模型，接中转的只换成中转有的", unlock: false });
+test("托管 / 手动标记：可用模型托管；手动改过的锁定、能交回托管；版本只管 npm 装的 ChatGPT", () => {
   assert.deepEqual(managedMark(agent(), "models"), { managed: true, label: "托管", hint: "按官方模型清单同步，6 小时一次", unlock: false });
-  assert.deepEqual(managedMark(agent({ locked: ["model"] }), "model"), { managed: false, label: "手动改过", hint: "托管不再动它；交回托管后按官方推荐的默认", unlock: true });
+  assert.deepEqual(managedMark(agent({ locked: ["models"] }), "models"), { managed: false, label: "手动改过", hint: "托管不再同步；交回托管后按官方清单", unlock: true });
   assert.deepEqual(managedMark(agent({ version: "0.177.4" }), "version"), { managed: true, label: "托管", hint: "新版本发布满 1 天、设备上没在用时自动升级", unlock: false });
   assert.deepEqual(managedMark(agent({ version: "0.169.1", locked: ["version"] }), "version"), { managed: false, label: "固定在 0.169.1", hint: "托管不再升级；交回托管后接着自动升", unlock: true });
   assert.equal(managedMark(agent({}, { install: "" }), "version"), null, "不是 npm 装的不升级");
@@ -113,7 +102,7 @@ test("托管 / 手动标记：默认模型、可用模型托管；手动改过�
 });
 
 function change(extra: Partial<Change>): Change {
-  return { id: "c1", at: ago(30), path: "agents.laptop/codex.model", old: "", new: "", by: "managed", source: "", reason: "", undo: "", ...extra };
+  return { id: "c1", at: ago(30), path: "agents.laptop/codex.model", old: "", new: "", by: "managed", source: "", reason: "", undo: "", revert: "", session: "", why: "", ...extra };
 }
 
 test("托管记录一行一句：谁把哪个智能体的哪一项改成了什么；智能体自己的记录里不写是谁的", () => {
@@ -121,8 +110,8 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
     [{ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }, "托管把 laptop 的 ChatGPT 的默认模型换成 gpt-6.3-astra"],
     [{ old: "gpt-6.2-sol", new: "", by: "ui" }, "你把 laptop 的 ChatGPT 的默认模型换成设备上的默认"],
     [{ old: "gpt-6.3-astra", new: "gpt-6.2-sol", by: "ui", undo: "c0" }, "你把 laptop 的 ChatGPT 的默认模型换成 gpt-6.2-sol（撤销托管的改动）"],
-    [{ path: "agents.laptop/codex.effort", old: "", new: "high", by: "ui" }, "你把 laptop 的 ChatGPT 的推理强度换成 high"],
-    [{ path: "agents.laptop/codex.effort", old: "high", new: "", by: "ui" }, "你把 laptop 的 ChatGPT 的推理强度换成默认"],
+    [{ path: "agents.laptop/codex.effort", old: "", new: "high", by: "ui" }, "你把 laptop 的 ChatGPT 的思考深度换成 high"],
+    [{ path: "agents.laptop/codex.effort", old: "high", new: "", by: "ui" }, "你把 laptop 的 ChatGPT 的思考深度换成默认"],
     [{ path: "agents.laptop/codex.enabled", old: true, new: false, by: "ui" }, "你停用了 laptop 的 ChatGPT"],
     [{ path: "agents.laptop/codex.enabled", old: false, new: true, by: "cli" }, "命令行启用了 laptop 的 ChatGPT"],
     [{ path: "agents.laptop/codex.notes", old: "", new: "适合只读调查", by: "ui" }, "你改了 laptop 的 ChatGPT 的备注"],
@@ -136,6 +125,7 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
     [{ path: "agents.laptop/codex.pause", old: { kind: "failures" }, new: null, by: "ui", undo: "c0" }, "你撤销了暂停，laptop 的 ChatGPT 马上恢复"],
     [{ path: "agents.laptop/codex.locked", old: ["enabled", "version"], new: ["enabled"], by: "ui" }, "你把 laptop 的 ChatGPT 的版本交回托管"],
     [{ path: "agents.laptop/codex.locked", old: [], new: ["model"], by: "cli" }, "命令行锁定了 laptop 的 ChatGPT 的默认模型"],
+    [{ path: "agents.laptop/codex.locked", old: ["effort", "version"], new: ["version"], by: "ui" }, "你把 laptop 的 ChatGPT 的思考深度交给 Claude 自己选"],
     [{ path: "agents.laptop/codex", old: null, new: "added", by: "managed" }, "托管登记了 laptop 的 ChatGPT"],
     [{ path: "agents.desktop/cursor", old: "registered", new: "removed", by: "cli" }, "命令行从登记表删掉了 desktop 的 cursor"],
     [{ path: "agents", old: null, new: { synced: ["laptop/codex", "desktop/codex"] }, by: "cli" }, "命令行同步了登记表：laptop/codex、desktop/codex"],
@@ -146,6 +136,16 @@ test("托管记录一行一句：谁把哪个智能体的哪一项改成了什�
     [{ path: "agents.server/antigravity.tier", old: "write", new: "read", by: "ui" }, "你把服务器的 Antigravity 的权限改成只读"],
     [{ path: "agents.server/antigravity.company", old: false, new: true, by: "ui" }, "你给服务器的 Antigravity 放行了公司项目"],
     [{ path: "agents.laptop/codex.company", old: true, new: false, by: "cli" }, "命令行不再给 laptop 的 ChatGPT 放行公司项目"],
+    // 12-22 智能体页：在它的专属对话里改的（带 session）是 Claude 照你说的改的；安装时写的不算谁改的
+    [{ path: "agents.laptop/codex.tier", old: "write", new: "read", by: "cli", session: "ag_laptop_codex_mjgv8jk0" }, "Claude 把 laptop 的 ChatGPT 的权限改成只读"],
+    [{ path: "agents.laptop/codex.tier", old: "read", new: "write", by: "cli", session: "ag_laptop_codex_mjgv8jk0", revert: "c0" }, "Claude 把 laptop 的 ChatGPT 的权限改成可改（改回上一次的）"],
+    [{ path: "agents.laptop/codex.memory", old: null, new: "大活先拆开再派", by: "cli", session: "s1" }, "Claude 让 laptop 的 ChatGPT 记住：大活先拆开再派"],
+    [{ path: "agents.laptop/codex.memory", old: "大活先拆开再派", new: null, by: "cli", session: "s1" }, "Claude 让 laptop 的 ChatGPT 忘掉：大活先拆开再派"],
+    [{ path: "agents.laptop/codex.memory", old: ["a", "b"], new: ["a"], by: "cli" }, "命令行整理了 laptop 的 ChatGPT 的记忆"],
+    [{ path: "agents.server/grok.about", old: null, new: "查最新消息", by: "cli", session: "s1" }, "Claude 把服务器的 Grok 的介绍改成：擅长查最新消息"],
+    [{ path: "agents.server/grok.about", old: "查最新消息", new: null, by: "cli", session: "s1", revert: "c0" }, "Claude 把服务器的 Grok 的介绍换回默认的（改回上一次的）"],
+    [{ path: "agents.server/grok.problem", old: null, new: "没请示就执行了命令", by: "setup" }, "安装时服务器的 Grok 自检没过：没请示就执行了命令"],
+    [{ path: "agents.server/grok.problem", old: "没请示就执行了命令", new: "", by: "setup" }, "安装时服务器的 Grok 自检过了"],
   ];
   for (const [c, text] of cases) assert.equal(changeSentence(change(c)), text);
   assert.equal(changeSentence(change({ old: "gpt-6.2-sol", new: "gpt-6.3-astra" }), false), "托管把默认模型换成 gpt-6.3-astra");
@@ -194,7 +194,7 @@ test("托管记录能不能撤销：只有托管做的、有编号的；撤过�
   assert.equal(undoState(change({ path: "agents.laptop/codex.version", old: "0.169.1", new: "0.177.4" }), [], [a]), "ok");
 });
 
-test("托管记录的筛选（全部 / 托管 / 手动，没有的不列）和某个执行器最近的改动", () => {
+test("托管记录的筛选（全部 / 托管 / 手动，没有的不列）、改的是哪个智能体、谁改的", () => {
   const changes = [
     change({ id: "a", by: "managed" }), change({ id: "b", by: "ui", path: "agents.desktop/codex.enabled" }), change({ id: "c", by: "cli", path: "agents.laptop/codex" }),
     change({ id: "d", by: "device", path: "agents.laptop/codex.version" }), change({ id: "e", by: "ui", path: "settings.auto" }),
@@ -202,8 +202,8 @@ test("托管记录的筛选（全部 / 托管 / 手动，没有的不列）和�
   assert.deepEqual(changeFilters(changes), [{ key: "all", label: "全部", count: 5 }, { key: "managed", label: "托管", count: 1 }, { key: "manual", label: "手动", count: 4 }]);
   assert.deepEqual(filterChanges(changes, "manual").map((c) => c.id), ["b", "c", "d", "e"]);
   assert.deepEqual(changeFilters([change({ by: "ui" })]).map((f) => f.key), ["all", "manual"]);
-  assert.deepEqual(recentChanges(changes, "laptop/codex").map((c) => c.id), ["a", "c", "d"]);
-  assert.deepEqual(recentChanges(changes, "laptop/codex", 2).map((c) => c.id), ["a", "c"]);
+  assert.deepEqual(changes.map(changeAgent), ["laptop/codex", "desktop/codex", "laptop/codex", "laptop/codex", ""]);
+  assert.deepEqual([byText(change({ by: "ui" })), byText(change({ by: "cli", session: "s1" })), byText(change({ by: "setup" }))], ["你（cchub）", "Claude（照你在对话里说的）", "安装时写的"]);
 });
 
 test("讨论记录在哪一轮：按回答里的派活编号找；还没答完的按编号里的轮数认", () => {

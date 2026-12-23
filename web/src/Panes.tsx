@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dropdown, formatDuration, formatTokens, MenuItem, Meter, rowState, StateIcon } from "./Common.tsx";
-import { Composer } from "./Composer.tsx";
+import { Composer, type Start } from "./Composer.tsx";
 import { Modal } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
 import { backgroundTasks, collectChanges, findModel, groupChanges, isTranscript, parseTranscript, taskOutputPath, type ChangeGroup, type FileChange, type Task } from "./model.ts";
@@ -218,13 +218,29 @@ function SideHistory({ store, main, side }: { store: Store; main: Session; side?
   );
 }
 
+/**
+ * 放在旁边的一段对话：消息、输入框，后台任务在弹窗里看。侧边对话、智能体的专属对话（AgentPage.tsx）共用。还没开始（`start`）时
+ * 消息的位置放 `intro`。
+ */
+export function SideChat({ store, session, start, hint, intro, tips }: { store: Store; session: Session; start?: Start; hint?: string; intro?: ReactNode; tips?: ReactNode }) {
+  const [tasks, setTasks] = useState(false);
+  return (
+    <>
+      {start ? <div className="stream-wrap">{intro}</div> : <ThreadView store={store} session={session} />}
+      <Composer store={store} session={session} start={start} hint={hint} tips={tips} onTasks={() => setTasks(true)} />
+      {tasks ? <Modal title="后台任务" onClose={() => setTasks(false)}><TasksPane store={store} session={session} /></Modal> : null}
+    </>
+  );
+}
+
 /** 侧边对话：带着主对话的内容另开一段，互不影响。一个主对话可以有几个，右上角新开、翻历史（12-22 用户要的）。 */
 function SidePane({ store, main, side }: { store: Store; main: Session; side?: Session }) {
-  const [tasks, setTasks] = useState(false);
   const draftKey = side?.id ?? `side:${main.id}`;
   useEffect(() => { if (side) store.viewSide(side); }, [store, side]);
   const note = side ? `带着主对话到 ${forkTime(side.forkedAt ?? 0)} 为止的内容`
     : store.supports("fork") ? "发出第一句时，带上主对话到那时为止的内容" : "服务器上的 hubd 版本较旧，升级后才能用侧边对话";
+  // 旧 hubd 不认分叉（`store.supports`）：新的侧边对话发不出去，免得写进主对话的记录。
+  const blocked = !store.supports("fork") ? "升级服务器上的 hubd 后才能用侧边对话" : main.thread.claudeSessionId ? "" : "先在主对话发一条消息";
   return (
     <aside className={`pane side-dialog${store.paneFresh ? " fresh" : ""}`} aria-label="侧边对话" data-chat-session={draftKey}>
       <Resizer sizing={SIDE_PANE_SIZING} target="parent" label="调整侧边对话宽度" />
@@ -237,10 +253,11 @@ function SidePane({ store, main, side }: { store: Store; main: Session; side?: S
         </div>
       </header>
       <div className="chat" key={draftKey}>
-        {side ? <ThreadView store={store} session={side} /> : <div className="stream-wrap" />}
-        <Composer store={store} session={side ?? main} newSide={!side} onTasks={() => setTasks(true)} />
+        {side ? <SideChat store={store} session={side} /> : (
+          <SideChat store={store} session={main} hint={blocked || "问问主对话的事，或让它另做一件；不会接主对话手上的活"}
+            start={{ key: draftKey, blocked: !!blocked, send: (text, images, model, effort) => store.forkSession(main, text, images, model, effort) }} />
+        )}
       </div>
-      {side && tasks ? <Modal title="后台任务" onClose={() => setTasks(false)}><TasksPane store={store} session={side} /></Modal> : null}
     </aside>
   );
 }

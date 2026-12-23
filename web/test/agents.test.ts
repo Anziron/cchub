@@ -3,8 +3,8 @@ import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  agentFlags, agentName, agentPath, agentText, clockText, costText, dayGroups, durationText, effortOptions, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, modelOptions, notesProblem, onlineView, originText,
-  parseAgentList, parseChanges, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, recordsOf, reviewText, sessionSetBody, setBody, settingPath,
+  agentFilters, agentFlags, agentName, agentPath, agentText, clockText, costText, dayGroups, durationText, expiryText, filterRecords, groupByDevice, recordFilters, isAgentsUnsupported, onlineView, originText,
+  parseAgentList, parseChanges, parseLog, parseParticipants, parseQueue, parseSessionReply, parseTalk, participantsBody, pinned, reviewText, sessionSetBody, setBody, settingPath,
   statusText, statusTone, taskTitle, talkBody, undoBody, unlockBody, validSel, VERSION_MISMATCH, whenText, agoText, deviceName, agentBrand, type AgentInfo,
   parseApprovals, parseDecide, decideBody,
 } from "../src/agents.ts";
@@ -28,6 +28,28 @@ test("登记表：字段都读出来，缺的可选字段补默认值", () => {
   assert.equal(bare.error, null);
   assert.deepEqual([bare.value!.agents[0]!.online, bare.value!.agents[0]!.model, bare.value!.agents[0]!.login, bare.value!.agents[0]!.stats.total], [null, "", "没检测过", 0]);
   assert.equal(parseAgentList(list({ settings: { auto: false, broken: "文件坏了" } })).value!.settings.broken, "文件坏了");
+});
+
+test("智能体页的字段（12-22）：擅长、直接做 / 先问你 / 不做、记忆、调整、自检原因照服务器给的读；旧服务器没给的 can 是 null（页面只显示头像区）", () => {
+  const a = info({
+    about: "改代码", problem: "一句话都没答",
+    can: [{ key: "go", items: [{ text: "看项目", note: "只看你让它做的那个项目" }] }, { key: "ask", items: [] }, { key: "no", items: [{ text: "提交代码" }] }],
+    memory: [{ text: "先给方案", at: "2026-12-22T08:00:00Z", from: "user" }, { text: "测试先起数据库", from: "review" }],
+    adjusted: [{ field: "tier", text: "项目只能看，不能改", was: "可以改代码", at: "2026-12-22T08:00:00Z" }],
+  } as object);
+  assert.deepEqual([a.about, a.problem], ["改代码", "一句话都没答"]);
+  assert.deepEqual(a.can, { go: [{ text: "看项目", note: "只看你让它做的那个项目" }], ask: [], no: [{ text: "提交代码", note: "" }] });
+  assert.deepEqual(a.memory.map((m) => [m.text, m.from]), [["先给方案", "user"], ["测试先起数据库", "review"]]);
+  assert.deepEqual(a.adjusted, [{ text: "项目只能看，不能改", was: "可以改代码" }]);
+  const old = info();
+  assert.deepEqual([old.about, old.can, old.memory, old.adjusted, old.problem], ["", null, [], [], ""]);
+  assert.match(parseAgentList(list({ agents: [agent({ memory: [{ at: "x" }] })] })).error!, /记忆的 text 不是字符串/);
+});
+
+test("固定的模型、思考深度：锁定了才算你固定的；没锁定是 Claude 每次自己选，登记表里剩下的值不算", () => {
+  assert.equal(pinned(info({ model: "gpt-6.1-sol", locked: ["enabled"] }), "model"), "");
+  assert.equal(pinned(info({ model: "gpt-6.1-sol", locked: ["model"] }), "model"), "gpt-6.1-sol");
+  assert.equal(pinned(info({ effort: "high", locked: ["effort"] }), "effort"), "high");
 });
 
 test("每天上限 12-17 起删了：服务器还给 daily_cap、used_today 时照样读得出，界面不用它们", () => {
@@ -113,7 +135,7 @@ test("托管记录：原样带回旧值、新值、谁改的、来源、原因�
   ];
   const { value, error } = parseChanges(JSON.stringify({ version: 1, changes }));
   assert.equal(error, null);
-  assert.deepEqual(value![0], { ...changes[0], undo: "" });
+  assert.deepEqual(value![0], { ...changes[0], undo: "", revert: "", session: "", why: "" });
   assert.deepEqual([value![1]!.undo, value![1]!.source], ["c0", ""]);
   assert.deepEqual([value![2]!.id, value![2]!.reason, value![2]!.new], ["", "", { synced: ["laptop/codex"] }]);
   assert.match(parseChanges(JSON.stringify({ version: 1, changes: [{ id: "c", path: "agents.x.model", by: "ui" }] })).error!, /at 不是字符串/);
@@ -257,10 +279,7 @@ test("产品标志按种类对应（用户 12-15 要真实的产品图标）：c
   for (const other of ["cursor", "laptop/cursor", "qwen", "", "Codex", "codex-ro"]) assert.equal(agentBrand(other), null, other);
 });
 
-test("这个执行器最近的派活、选中项失效时回到自动指派", () => {
-  const records = ["a", "b", "a", "c"].map((agent, i) => ({ id: String(i), agent, at: "t" }));
-  assert.deepEqual(recordsOf(records, "a").map((r) => r.id), ["0", "2"]);
-  assert.equal(recordsOf(records, "a", 1).length, 1);
+test("选中项失效时回到自动指派", () => {
   assert.equal(validSel("log", []), "log");
   assert.equal(validSel("changes", []), "changes");
   assert.equal(validSel("laptop/codex", [info()]), "laptop/codex");
@@ -269,22 +288,9 @@ test("这个执行器最近的派活、选中项失效时回到自动指派", ()
   assert.equal(taskTitle({ id: "i" }), "i");
 });
 
-test("模型和强度的下拉：设备上的默认排最前，当前值不在列表里也保留", () => {
-  assert.deepEqual(modelOptions(info()).map((o) => o.value), ["", "gpt-6.1-sol"]);
-  assert.deepEqual(modelOptions(info({ model: "old-model" })).map((o) => o.value), ["", "gpt-6.1-sol", "old-model"]);
-  assert.deepEqual(effortOptions(info({ effort: "max" })).map((o) => o.value), ["", "low", "high", "max"]);
-  assert.equal(modelOptions(info())[0]!.label, "设备上的默认");
-});
-
-test("说明最多 2000 字（按字算）", () => {
-  assert.equal(notesProblem("字".repeat(2000)), null);
-  assert.match(notesProblem("字".repeat(2001))!, /最多 2000 字，现在 2001 字/);
-  assert.equal(notesProblem("😀".repeat(2000)), null, "表情按一个字算");
-});
-
 test("请求体", () => {
   assert.deepEqual(JSON.parse(setBody(settingPath("auto"), true)), { path: "settings.auto", value: true });
-  assert.deepEqual(JSON.parse(setBody(agentPath("laptop/codex", "notes"), "说明")), { path: "agents.laptop/codex.notes", value: "说明" });
+  assert.deepEqual(JSON.parse(setBody(agentPath("laptop/codex", "model"), "m")), { path: "agents.laptop/codex.model", value: "m" });
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "auto" })), { session: "s1", value: { mode: "auto" } }, "开着自动也明确存（12-15 晚起，没设过的才跟默认）");
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "none" })), { session: "s1", value: { mode: "none" } });
   assert.deepEqual(JSON.parse(sessionSetBody("s1", { mode: "only", agent: "codex", model: "", effort: "" })), { session: "s1", value: { mode: "only", agent: "codex" } });
@@ -356,4 +362,11 @@ test("登记表带的叫法和派活规矩（12-17 起服务器给，界面不�
   const old = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false }, agents: [] }));
   assert.deepEqual([old.value!.names, old.value!.rules], [{}, []]);
   assert.notEqual(parseAgentList(JSON.stringify({ version: 1, settings: { auto: false }, agents: [], rules: [{ key: "x" }] })).error, null);
+});
+
+test("记录页按智能体筛：全部，再是有记录的各家（记录多的在前），带条数；正在筛的那家没有记录也列着", () => {
+  assert.deepEqual(agentFilters(["laptop/codex", "server/grok", "server/grok", ""], null), [
+    { key: "", label: "全部智能体", count: 4 }, { key: "server/grok", label: "服务器的 Grok", count: 2 }, { key: "laptop/codex", label: "laptop 的 ChatGPT", count: 1 },
+  ]);
+  assert.deepEqual(agentFilters(["laptop/codex"], "server/grok").map((f) => [f.key, f.count]), [["", 1], ["laptop/codex", 1], ["server/grok", 0]]);
 });

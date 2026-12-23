@@ -5,7 +5,8 @@ import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
 import { SERVER_DEVICE, SERVER_GROUP, sortKey, waitHint, waitsFor } from "./sidebar.ts";
 import { mergeWorkspaces, projectsOn } from "./workspaces.ts";
-import { pendingText } from "./groupChat.ts";
+import { ownChatId, ownChatOf, ownChats } from "./agentPage.ts";
+import { pendingText, whoText } from "./groupChat.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
@@ -334,23 +335,15 @@ export class Store {
     });
   }
 
+  /** 一个还什么都没有的会话（不在 `sessions` 里）。智能体的专属对话说第一句之前，页面上也先用它。 */
+  blankSession(id: string): Session {
+    return { id, title: "", running: false, updated: 0, active: null, logUpdated: 0, archived: false, syncing: false, deviceOnline: true, attached: false, thread: newThread(), queue: [] };
+  }
+
   private session(info: SessionInfo): Session {
     let session = this.sessions.get(info.id);
     if (!session) {
-      session = {
-        id: info.id,
-        title: info.title ?? "未命名会话",
-        running: false,
-        updated: 0,
-        active: info.active,
-        logUpdated: 0,
-        archived: false,
-        syncing: false,
-        deviceOnline: true,
-        attached: false,
-        thread: newThread(),
-        queue: [],
-      };
+      session = { ...this.blankSession(info.id), title: info.title ?? "未命名会话", active: info.active };
       this.sessions.set(info.id, session);
     }
     if (info.parent && !session.parent) {
@@ -410,8 +403,19 @@ export class Store {
     return !!session.parent && this.sessions.has(session.parent);
   }
 
+  /** 会话栏里的会话：不含侧边对话、智能体的专属对话。 */
   mainSessions(archived = false): Session[] {
-    return [...this.sessions.values()].filter((s) => !this.isSide(s) && s.archived === archived);
+    return [...this.sessions.values()].filter((s) => !this.isSide(s) && !ownChatOf(s.id) && s.archived === archived);
+  }
+
+  /** 每个智能体的专属对话（设备页里它右边的那个，见 `agentPage.ts`），按 `<设备>/<种类>`。 */
+  ownChats(): Map<string, Session> {
+    return ownChats(this.sessions.values());
+  }
+
+  /** 有几个专属对话在等你：图标栏「设备」的角标。 */
+  agentsWaiting(): number {
+    return [...this.ownChats().values()].filter((s) => this.waits(s)).length;
   }
 
   /** hubd 说它支持这个功能（见 `features`）。 */
@@ -454,7 +458,7 @@ export class Store {
           // 运行中的都订阅，这样才能知道哪个在等人决定。
           if (info.running || info.id === this.selected) this.attach(session);
         }
-        this.rememberWorkspaces(this.sessions.values());
+        this.rememberWorkspaces([...this.sessions.values()].filter((s) => !ownChatOf(s.id)));
         // 会话目录被清理掉的，记着的窗格也不留。
         for (const id of Object.keys(this.panes)) if (id !== NEW_DRAFT && !this.sessions.has(id)) this.setPane(id, null);
         {
@@ -481,6 +485,8 @@ export class Store {
           // 不改 active：事件到达不能影响侧边栏顺序。
           session.updated = Math.floor(Date.now() / 1000);
           if (session.queue.length) this.settleQueue(session, interrupting);
+          // 对话里改好了智能体的一项（`cc-agents` 的输出里有 said，在结果里是转义过的）；回放的历史不算。
+          if (!session.syncing && event.payload.includes('\\"said\\"')) this.agents.tuned();
         }
         break;
       }
@@ -566,6 +572,7 @@ export class Store {
         break;
       case "agents":
         this.agents.onEvent(event);
+        if (event.op === "list") this.closeRemoved();
         break;
       case "images":
         // 等着的缩略图自己刷新，不用重画整个界面。
@@ -594,6 +601,16 @@ export class Store {
           }
         }
         break;
+    }
+  }
+
+  /** 智能体移除了（登记表里没有它了）：它的专属对话跟着关掉。登记表读坏了、是空的不算。 */
+  private closeRemoved(): void {
+    const list = this.agents.list.data;
+    if (!list?.agents.length || list.settings.broken) return;
+    for (const s of this.sessions.values()) {
+      const agent = s.archived ? null : ownChatOf(s.id);
+      if (agent && !list.agents.some((a) => a.key === agent)) this.archiveOne(s);
     }
   }
 
@@ -785,10 +802,18 @@ export class Store {
     void this.send({ type: "attach", session: session.id, after: 0 });
   }
 
-  /** `fromHistory`：后退 / 前进触发的切换，不再记进历史。bot 键（`@<bot>`，通知点开、后退前进）打开 bot 对话。 */
+  /**
+   * `fromHistory`：后退 / 前进触发的切换，不再记进历史。bot 键（`@<bot>`，通知点开、后退前进）打开 bot 对话；智能体的专属对话
+   * （通知点开）打开「设备」页里的它。
+   */
   select(id: string | null, fromHistory = false): void {
     if (isBotKey(id)) {
       this.openBot(id, fromHistory);
+      return;
+    }
+    const agent = id && ownChatOf(id);
+    if (agent) {
+      this.openAgents(agent);
       return;
     }
     this.setView("home");
@@ -1126,33 +1151,40 @@ export class Store {
     }
     const existing = this.sideSession(parent.id);
     if (existing) this.sendText(existing, text, images);
-    else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, parent);
+    else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, { parent });
   }
 
-  private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): string {
+  /** 和一个智能体说第一句：开它的专属对话（听懂、改设置、替你问它的是 Claude，照技能 `tune-agent`；「协同」由服务器固定成只用它）。 */
+  openOwnChat(agent: string, text: string, images: MessageImage[] = []): void {
+    this.startSession(text, "/home", "sonnet", undefined, images, { agent });
+  }
+
+  private startSession(
+    text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], { parent, agent }: { parent?: Session; agent?: string } = {},
+  ): string {
     const now = Date.now();
-    const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
+    const id = agent ? ownChatId(agent, now) : (parent ? `side-${now}-` : "") + crypto.randomUUID();
     // 草稿里「协同」选过的先存到新会话的 ID 上再启动：服务器上第一轮就用得上（选过自动的也存：新对话默认关时照样开着）；
     // 没动过的跟默认，不存。没连上时发不出去：草稿留着，重连后再开还在。
     const draftKey = parent ? `side:${parent.id}` : NEW_DRAFT;
-    const collab = this.collabDrafts.get(draftKey);
+    const collab = agent ? undefined : this.collabDrafts.get(draftKey);
     if (collab && this.connection === "connected") {
       this.collabDrafts.delete(draftKey);
       this.agents.setSession(id, collab);
     }
-    const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
+    const title = agent ? `和 ${whoText(agent)} 对话` : text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
     const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });
     session.cwd = cwd;
     session.running = true;
     session.attached = true;
     if (parent) this.sidePick.set(parent.id, id);
-    else {
+    else if (!agent) {
       this.selected = id;
       this.history.remember(id);
       this.showDrawer = false;
     }
     // 第一条消息交给 hubd 在后台概括成标题（`/` 命令不概括），几秒后刷新列表拿到。
-    const prompt = text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
+    const prompt = agent || text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
     const fork = parent && { resume: parent.thread.claudeSessionId, fork: true, parent: parent.id };
     void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model), ...fork });
     if (prompt) for (const delay of TITLE_REFRESH_MS) setTimeout(() => this.refresh(), delay);

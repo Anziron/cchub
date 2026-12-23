@@ -37,6 +37,15 @@ test("refresh 问 list、log、queue、changes、approvals 各一次（approvals
   assert.deepEqual(agents.queue.data, []);
 });
 
+test("readLog 只重读派活记录；在读时又要，回来后再读一次", async () => {
+  const { hub, agents } = await setup();
+  agents.readLog();
+  agents.readLog();
+  assert.deepEqual(requests(hub), ["log"]);
+  hub.emit(reply("log", JSON.stringify({ version: 1, records: [] })));
+  assert.deepEqual(requests(hub), ["log", "log"]);
+});
+
 test("读不出来：保留上一次的结果并带错误；版本不对提示不匹配；再读时清掉错误", async () => {
   const { hub, agents } = await setup();
   agents.refresh();
@@ -413,4 +422,20 @@ test("adding-session：发 {kind, session}；回 ok 后重读登记表；失败�
   agents.addingSession("grok", "s2");
   hub.emit(reply("adding-session", null, "cc-agents: 不认识的操作 adding-session"));
   assert.match(agents.saveState("adding:grok").error!, /不认识的操作/);
+});
+
+test("记录页：从智能体页的“看历史记录”进去只看它的，从左栏进去看全部；对话里改好了一项，页面开着才重读，正在读的回来后再读一次", async () => {
+  const { hub, agents } = await setup();
+  agents.select("changes", "laptop/codex");
+  assert.deepEqual([agents.selected, agents.only], ["changes", "laptop/codex"]);
+  agents.select("log");
+  assert.equal(agents.only, null);
+  agents.tuned();
+  assert.deepEqual(hub.of("agents"), [], "页面没开：打开时会读");
+  agents.setOpen(true);
+  agents.tuned();
+  agents.tuned();
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes"]);
+  hub.emit(reply("list", list()));
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes", "list"]);
 });

@@ -1,0 +1,116 @@
+// 智能体页（12-22 用户定，设计仓库 plans/agent-tune.md）：专属对话的编号、状态行、建议句、五行。运行：node --test test/agentPage.test.ts
+import "./fakeStore.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { answering, ownActivity, ownChatId, ownChatOf, ownChats, pageRows, pageStatus, suggestions } from "../src/agentPage.ts";
+import { parseAgentList, type AgentInfo } from "../src/agents.ts";
+import { newThread, type ToolItem } from "../src/model.ts";
+
+const CAN = [
+  { key: "go", items: [{ text: "看项目", note: "只看你让它做的那个项目" }, { text: "改代码", note: "改完由 Claude 检查一遍" }] },
+  { key: "ask", items: [{ text: "装软件", note: "会动到电脑上项目以外的东西" }] },
+  { key: "no", items: [] },
+];
+/** 照 `cc-agents hub list` 的样子造一个，经真的解析得到。 */
+function agent(extra: object = {}): AgentInfo {
+  const raw = { key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, online: true, login: "已登录", tier: "write", company: true, works: true, can: CAN, ...extra };
+  const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: true }, agents: [raw] }));
+  assert.equal(parsed.error, null);
+  return parsed.value!.agents[0]!;
+}
+
+test("专属对话靠编号认：设备、种类和开始的时间都在里面；普通会话、侧边对话不是", () => {
+  const id = ownChatId("old-laptop/codex", 1_766_390_400_000);
+  assert.equal(id, "ag_old-laptop_codex_mjgv8jk0");
+  assert.equal(ownChatOf(id), "old-laptop/codex");
+  for (const other of ["0b7e4f0c-7d5f-4b54-9a53-1c2d3e4f5a6b", "side-1766390400000-0b7e4f0c", "ag_laptop_codex", "ag_laptop_codex_x_y", "@demo-inbox"]) assert.equal(ownChatOf(other), null, other);
+});
+
+test("同一个智能体有几个专属对话（两台设备同时开过）：用最新的那个；关掉的不算", () => {
+  const chat = (key: string, at: number, archived = false) => ({ id: ownChatId(key, at), archived });
+  const [old, last, closed, grok] = [chat("laptop/codex", 1000), chat("laptop/codex", 5_000_000), chat("laptop/codex", 9_000_000, true), chat("server/grok", 10)];
+  const chats = ownChats([last, old, closed, grok, { id: "s1", archived: false }]);
+  assert.deepEqual([...chats], [["laptop/codex", last], ["server/grok", grok]]);
+});
+
+test("状态行：停用 > 离线 > 没登录 > 暂停 > 正在回答 > 自检没过 > 正在做 > 空着；只有在干活时头像才转", () => {
+  const pause = { kind: "failures", reason: "连续 3 次派活失败", at: "2026-12-22T08:00:00Z", until: null };
+  const run = { id: "r1", agent: "laptop/codex", at: "2026-12-22T08:00:00Z", status: "started", task_type: "改代码", task: "把重试抽成 retry()\n第二行" };
+  const all = { enabled: false, online: false, login: "未登录", pause, problem: "没请示就执行了命令" };
+  const busy = { answering: true, doing: run };
+  const steps: [object, string][] = [
+    [all, "停用着，不会有活派给它"],
+    [{ ...all, enabled: true }, "这台电脑离线，回来就能用"],
+    [{ login: "未登录", pause, problem: all.problem }, "没登录，登录后才能用"],
+    [{ login: "未安装" }, "电脑上没装它"],
+    [{ pause, problem: all.problem }, "连续失败，暂停中"],
+  ];
+  for (const [extra, text] of steps) assert.deepEqual(pageStatus(agent(extra), busy), { text, live: false });
+  assert.deepEqual(pageStatus(agent({ problem: all.problem }), { answering: false, doing: run }), { text: "自检没过，只能讨论：没请示就执行了命令", live: false });
+  assert.deepEqual(pageStatus(agent({ problem: all.problem }), busy), { text: "正在回答你", live: true }, "自检没过的照样能答，答的时候头像也转");
+  assert.deepEqual(pageStatus(agent(), busy), { text: "正在回答你", live: true });
+  assert.deepEqual(pageStatus(agent(), { answering: false, doing: run }), { text: "正在做：把重试抽成 retry()", live: true });
+  assert.deepEqual(pageStatus(agent(), { answering: false, doing: { ...run, task_type: "讨论", task: "缓存放哪" } }), { text: "正在讨论：缓存放哪", live: true });
+  const mine = { ...run, task_type: "讨论", task: "你擅长什么", session: ownChatId("laptop/codex", 5) };
+  assert.deepEqual(pageStatus(agent(), { answering: false, doing: mine }), { text: "正在回答你", live: true }, "派活记录慢半拍：刚答完那一下不闪成“正在讨论”");
+  assert.deepEqual(pageStatus(agent({ online: null }), { answering: false }), { text: "空着，随时可以叫它", live: false }, "在不在线查不到，不当离线");
+});
+
+test("建议句：照它现在的样子给，最多三句（正好一行）；调不了权限的不提改代码", () => {
+  const models = [{ id: "a" }, { id: "b" }];
+  assert.deepEqual(suggestions(agent({ models })), ["它能干什么？", "别让它改代码", "换个更强的模型"]);
+  assert.deepEqual(suggestions(agent({ models: [{ id: "a" }, { id: "b", relay: false }] })), ["它能干什么？", "别让它改代码", "记住：大活先拆开再派"], "中转没有的模型换不了");
+  assert.deepEqual(suggestions(agent({ tier: "full" })), ["它能干什么？", "别让它改代码", "记住：大活先拆开再派"]);
+  assert.deepEqual(suggestions(agent({ tier: "read" })), ["它能干什么？", "让它可以改代码"]);
+  assert.deepEqual(suggestions(agent({ tier: "research", works: false })), ["它能干什么？", "让它可以改代码"]);
+  assert.deepEqual(suggestions(agent({ key: "laptop/grok", exec: "grok", works: false })), ["它能干什么？", "先别用它"], "电脑上的只能讨论");
+  assert.deepEqual(suggestions(agent({ tier: "research", works: false, problem: "一句话都没答" })), ["它能干什么？", "先别用它"], "自检没过的不劝你放宽");
+  assert.deepEqual(suggestions(agent({ enabled: false })), ["重新用它", "它能干什么？"]);
+});
+
+test("五行：前三行一句话列全、点开每件事带说明；记忆、调整只露最新一条，其余写还有几条", () => {
+  const rows = pageRows(agent({
+    memory: [{ text: "先给方案", from: "user" }, { text: "测试先起数据库", from: "review" }],
+    adjusted: [{ text: "项目只能看，不能改", was: "可以改代码" }],
+  }));
+  assert.deepEqual(rows.map((r) => [r.label, r.first.text, r.none, r.more.length, r.count]), [
+    ["直接做", "看项目、改代码", false, 2, false],
+    ["先问你", "装软件", false, 1, false],
+    ["不做", "没有", true, 0, false],
+    ["记忆", "先给方案", false, 1, true],
+    ["调整", "项目只能看，不能改", false, 0, true],
+  ]);
+  assert.deepEqual(rows[0]!.more[1], { text: "改代码", note: "改完由 Claude 检查一遍" });
+  assert.deepEqual(rows[3]!.more, [{ text: "测试先起数据库", note: "Claude 审查时记的" }]);
+  assert.equal(rows[4]!.first.note, "原来：可以改代码");
+  const fresh = pageRows(agent());
+  assert.deepEqual(fresh.slice(3).map((r) => [r.first.text, r.none]), [["还没有，你交代的话会记在这里", true], ["还没调整过", true]]);
+  assert.deepEqual(pageRows(agent({ can: null })), [], "旧服务器没给：不显示这几行");
+});
+
+test("它正在回答你：专属对话里最后一次提问还没有结果；答完了、这一轮结束了就不算", () => {
+  const thread = newThread();
+  const ask = (id: string, result?: string): ToolItem => ({ kind: "tool", id, name: "Bash", input: { command: "cc-exec ask laptop/codex:m /tmp/q.md" }, children: 0, ...(result ? { result } : {}) });
+  assert.equal(answering(thread), false);
+  thread.phase = "tool";
+  thread.items.push(ask("t1"));
+  assert.equal(answering(thread), true);
+  thread.items = [ask("t1", "讨论编号 t-20261222-081502-4c9e1a。"), { ...ask("t2"), input: { command: "cc-agents list --json" } }];
+  assert.equal(answering(thread), false, "后来跑的是别的命令");
+  thread.items = [ask("t1")];
+  thread.phase = "idle";
+  assert.equal(answering(thread), false);
+});
+
+test("输入框上面那行：问它的时候说在等它，跑别的命令时不露命令；想、说话、等你动手时照常", () => {
+  const thread = newThread();
+  const bash = (command: string): ToolItem => ({ kind: "tool", id: "t1", name: "Bash", input: { command }, children: 0 });
+  assert.equal(ownActivity(thread, "laptop/codex"), null);
+  thread.phase = "tool";
+  thread.items = [bash("cc-exec ask laptop/codex:gpt-6.1-sol /tmp/q.md")];
+  assert.equal(ownActivity(thread, "laptop/codex"), "正在等 ChatGPT 回答");
+  thread.items = [bash("cc-agents list --json | jq .agents")];
+  assert.equal(ownActivity(thread, "laptop/codex"), "正在处理");
+  thread.reminder = "到电脑上点一下登录";
+  assert.equal(ownActivity(thread, "laptop/codex"), null);
+});
