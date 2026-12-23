@@ -7,7 +7,6 @@ import { Composer, Welcome } from "./Composer.tsx";
 import { ConfirmDialog, ConnectDialog, RenameDialog, ResumeDialog, WorkspaceDialog } from "./Dialogs.tsx";
 import { loadAppearance, resolveTheme, saveAppearance, type Appearance } from "./appearance.ts";
 import { Icon } from "./Icon.tsx";
-import type { Todo } from "./model.ts";
 import { PaneView } from "./Panes.tsx";
 import { customFrame, isAndroid, isNarrow, pageVisible, takeOpenedSession } from "./platform.ts";
 import { Rail, ViewTabs, type ViewDef } from "./Rail.tsx";
@@ -38,20 +37,6 @@ function useAppearance() {
   }] as const;
 }
 
-/** 待办进度条：窄屏和没开待办窗格时显示在对话上方。 */
-function TodoBar({ todos, onOpen }: { todos: Todo[]; onOpen: () => void }) {
-  if (!todos.length) return null;
-  const done = todos.filter((t) => t.status === "completed").length;
-  const doing = todos.find((t) => t.status === "in_progress");
-  return (
-    <button type="button" className="todo" onClick={onOpen} title="查看待办">
-      <span className="bar"><i style={{ width: `${(done / todos.length) * 100}%` }} /></span>
-      <span className="now">{doing?.activeForm ?? doing?.content ?? (done === todos.length ? "全部完成" : todos[done]?.content)}</span>
-      <span className="count">{done} / {todos.length}</span>
-    </button>
-  );
-}
-
 /** 首页视图的主区域：顶栏、提示、会话（或新会话页）和右侧窗格。 */
 function HomeMain({ store }: { store: Store }) {
   const session = store.selected ? store.sessions.get(store.selected) : undefined;
@@ -69,16 +54,15 @@ function HomeMain({ store }: { store: Store }) {
         <div className="notice on"><Icon name="alert" /><span>{store.error}</span><button onClick={() => store.dismissError()}>知道了</button></div>
       ) : null}
       {session ? (
-        <div className="body">
+        <div className="main-body">
           <div className="chat" data-chat-session={session.id}>
-            {store.pane !== "todos" ? <TodoBar todos={session.thread.todos} onOpen={() => store.openPane("todos")} /> : null}
             <ThreadView key={session.id} store={store} session={session} />
             <Composer key={`composer:${session.id}`} store={store} session={session} />
           </div>
           <PaneView store={store} session={session} />
         </div>
       ) : (
-        <div className="body">
+        <div className="main-body">
           <div className="chat"><Welcome store={store} /></div>
           <PaneView store={store} />
         </div>
@@ -105,8 +89,8 @@ const VIEWS: ViewDef[] = [
   { id: "home", label: "新会话", tab: "会话", icon: "home", side: SessionsPane, main: HomeMain, activate: (store) => store.goHome() },
   // 服务器配了 bot 才有；角标是所有 bot 里等你批准的卡片。
   { id: "bots", label: "Bot", icon: "bot", side: BotList, main: BotMain, shown: (store) => store.bots.available, badge: (store) => store.bots.openCount(), badgeHint: "张卡片等你批准" },
-  // 设备 / 智能体登记表的配置：自动指派、派活记录、各执行器的设置。
-  { id: "agents", label: "设备", tab: "设备", icon: "devices", side: AgentsSide, main: AgentsMain },
+  // 设备 / 智能体登记表：总览、派活记录、各智能体的页面；角标是几个智能体的专属对话在等你。
+  { id: "agents", label: "设备", tab: "设备", icon: "devices", side: AgentsSide, main: AgentsMain, badge: (store) => store.agentsWaiting(), badgeHint: "个智能体在等你" },
 ];
 
 const RAIL_WIDTH = 48;

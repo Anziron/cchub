@@ -3,12 +3,12 @@
 // 显示规则在 managed.ts；改登记表都经 store.agents（undo / unlock，服务器校验），保存状态就近显示（SaveNote）。
 import { useEffect, useState } from "react";
 import { agoText, clockText, dayGroups, isTime, whenText, type AgentInfo, type Change } from "./agents.ts";
-import { FilterMenu, SaveNote, Section } from "./AgentsParts.tsx";
+import { AgentFilter, FilterMenu, SaveNote, Section } from "./AgentsParts.tsx";
 import { Dropdown, MenuItem } from "./Common.tsx";
 import { Modal } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
 import {
-  byText, changeFilters, changeSentence, filterChanges, managedMark, pauseChange, pauseView, QUOTA_LIMIT, quotaView, undoPreview, undoState,
+  byText, changeAgent, changedBy, changeFilters, changeSentence, filterChanges, managedMark, pauseChange, pauseView, QUOTA_LIMIT, quotaView, undoPreview, undoState,
   type ChangeFilter, type ManagedField,
 } from "./managed.ts";
 import type { Store } from "./store.ts";
@@ -16,8 +16,7 @@ import type { Store } from "./store.ts";
 // ---- 托管 / 手动（第二层） ----
 
 /**
- * 第二层里一句话说清这一项归谁管：托管着的写托管怎么管它；手动改过的（锁定）写“你改过”并给“交回托管”。
- * 第一层只标手动改过的（用户 12-15 定），托管着的不标。
+ * “模型和额度”里一句话说清可用模型、版本归谁管：托管着的写托管怎么管它；手动改过的（锁定）写“你改过”并给“交回托管”。
  */
 export function ManagedNote({ store, agent, field }: { store: Store; agent: AgentInfo; field: ManagedField }) {
   const mark = managedMark(agent, field);
@@ -58,7 +57,7 @@ export function PauseBanner({ store, agent }: { store: Store; agent: AgentInfo }
 
 // ---- 额度条 ----
 
-/** 额度条（详情第一层，在额度一句话下面）：每个窗口一条，竖线是自动派的上限 80%；恢复时间在悬停说明里。 */
+/** 额度条（“模型和额度”里，在额度一句话下面）：每个窗口一条，竖线是自动派的上限 80%；恢复时间在悬停说明里。 */
 export function QuotaBars({ agent }: { agent: AgentInfo }) {
   const view = quotaView(agent);
   if (!view.bars.length) return null;
@@ -81,7 +80,7 @@ export function QuotaBars({ agent }: { agent: AgentInfo }) {
 
 // ---- 托管记录 ----
 
-const BY_ICON: Record<string, string> = { managed: "shield", ui: "edit", cli: "term", device: "devices" };
+const BY_ICON: Record<string, string> = { managed: "shield", ui: "edit", cli: "term", device: "devices", setup: "plus", claude: "compose" };
 
 /** 托管记录的一行：谁做的（图标）、一句话、时间；能撤销的行尾一个“更多”菜单（撤销收在里面，先确认）。点开看为什么、谁、来源。 */
 function ChangeRow({ store, c, changes, showAgent, fullTime, open, onToggle, onUndo }: {
@@ -92,7 +91,7 @@ function ChangeRow({ store, c, changes, showAgent, fullTime, open, onToggle, onU
     <li className={`ag-rec ag-change${open ? " open" : ""}`}>
       <div className="ag-change-line">
         <button type="button" className="ag-rec-head" aria-expanded={open} onClick={onToggle}>
-          <span className={`ag-change-icon ${c.by === "managed" ? "managed" : ""}`} title={byText(c.by)}><Icon name={BY_ICON[c.by] ?? "history"} size={12} /></span>
+          <span className={`ag-change-icon ${c.by === "managed" ? "managed" : ""}`} title={byText(c)}><Icon name={BY_ICON[changedBy(c)] ?? "history"} size={12} /></span>
           <span className="ag-rec-line">{changeSentence(c, showAgent)}</span>
           {state === "undone" ? <span className="ag-rec-state">已撤销</span> : null}
           <time className="ag-rec-time" dateTime={c.at} title={whenText(c.at)}>{fullTime ? whenText(c.at) : clockText(c.at) || whenText(c.at)}</time>
@@ -108,12 +107,13 @@ function ChangeRow({ store, c, changes, showAgent, fullTime, open, onToggle, onU
   );
 }
 
-/** 点开一条：为什么（托管写的原因）、谁在什么时候改的，撤不了的说原因；来源灰字最后。 */
+/** 点开一条：为什么（托管写的原因，或对话里你的原话）、谁在什么时候改的，撤不了的说原因；来源灰字最后。 */
 function ChangeBody({ c, state }: { c: Change; state: ReturnType<typeof undoState> }) {
-  const facts = [byText(c.by), whenText(c.at), c.undo ? "这条是撤销" : ""].filter(Boolean);
+  const facts = [byText(c), whenText(c.at), c.undo ? "这条是撤销" : ""].filter(Boolean);
   return (
     <div className="ag-rec-body">
       {c.reason ? <p className="ag-change-reason">{c.reason}</p> : null}
+      {c.why ? <p className="ag-change-reason">你说的：{c.why}</p> : null}
       <p className="ag-rec-facts">{facts.join(" · ")}</p>
       {state === "undone" ? <p className="ag-rec-facts">已经撤销过了。</p> : null}
       {state === "changed" ? <p className="ag-rec-facts">那一项后来又变了，这条撤不了。</p> : null}
@@ -152,8 +152,8 @@ function UndoDialog({ store, change, onClose }: { store: Store; change: Change; 
   );
 }
 
-/** 托管记录（按天分组，新的在前；一次展开一条）；`showAgent` 为假时（智能体自己的改动记录里）不写是谁的。 */
-export function ChangeList({ store, changes, showAgent = true }: { store: Store; changes: Change[]; showAgent?: boolean }) {
+/** 托管记录（按天分组，新的在前；一次展开一条）；`showAgent` 为假时（只看一个智能体的）不写是谁的。 */
+function ChangeList({ store, changes, showAgent }: { store: Store; changes: Change[]; showAgent: boolean }) {
   const all = store.agents.changes.data ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const [undoing, setUndoing] = useState<Change | null>(null);
@@ -177,11 +177,12 @@ export function ChangeList({ store, changes, showAgent = true }: { store: Store;
   );
 }
 
-/** 托管记录页：托管和你改了什么，一行一句；说明收在 ⓘ 里，筛选是右上角一个下拉框。 */
+/** 托管记录页：托管、你、Claude 照你说的改了什么，一行一句；说明收在 ⓘ 里，右上角按智能体、按谁改的筛选。 */
 export function ChangesView({ store }: { store: Store }) {
-  const { changes } = store.agents;
+  const { changes, only } = store.agents;
   const [filter, setFilter] = useState<ChangeFilter>("all");
-  const records = changes.data ?? [];
+  const all = changes.data ?? [];
+  const records = only ? all.filter((c) => changeAgent(c) === only) : all;
   const filters = changeFilters(records);
   const active = filters.some((f) => f.key === filter) ? filter : "all";
   const shown = filterChanges(records, active);
@@ -189,14 +190,19 @@ export function ChangesView({ store }: { store: Store }) {
   const info = (
     <>
       {"可用模型、默认模型、codex 的版本由托管维护：服务器每 15 分钟看一次在线的设备，照官方清单改，每次改动记在这里，托管的能撤销。"
-        + "撤销或你手动改过的那一项会锁定，托管不再动它；在智能体详情里点进那一项“交回托管”解锁。"}
+        + "撤销或你手动改过的那一项会锁定，托管不再动它；在它的“模型和额度”里交回。"}
       {latest ? <small>最近一次托管改动：{agoText(latest.at)}</small> : null}
     </>
   );
   return (
-    <Section title={changes.data ? `最近 ${records.length} 条` : "托管记录"} plain info={info} aside={records.length ? <FilterMenu label="按谁改的筛选" value={active} options={filters} onChange={setFilter} /> : undefined}>
+    <Section title={changes.data ? `最近 ${records.length} 条` : "托管记录"} plain info={info} aside={all.length ? (
+      <>
+        <AgentFilter store={store} page="changes" keys={all.map(changeAgent)} />
+        <FilterMenu label="按谁改的筛选" value={active} options={filters} onChange={setFilter} />
+      </>
+    ) : undefined}>
       {changes.error && !changes.loading ? <p className="ag-save bad">托管记录没读出来：{changes.error}</p> : null}
-      {shown.length ? <ChangeList store={store} changes={shown} /> : <p className="ag-none">{changes.data ? "还没有改动。" : changes.loading ? "正在读取…" : ""}</p>}
+      {shown.length ? <ChangeList store={store} changes={shown} showAgent={!only} /> : <p className="ag-none">{changes.data ? "还没有改动。" : changes.loading ? "正在读取…" : ""}</p>}
     </Section>
   );
 }

@@ -1,20 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { ownActivity, ownChatOf } from "./agentPage.ts";
+import { REPLY_PREFIX } from "./answers.ts";
 import { commandInput, handleCommandMenuKey } from "./commandMenu.ts";
 import { CommandMenu, ModelMenu } from "./Dialogs.tsx";
 import { CollabMenu } from "./CollabMenu.tsx";
 import { pendingText } from "./groupChat.ts";
 import { useMentionMenu } from "./MentionMenu.tsx";
-import { Dropdown, Elapsed, formatTokens, Meter, sessionStatus } from "./Common.tsx";
+import { Dropdown, Elapsed, formatTokens, MenuItem, Meter, sessionStatus } from "./Common.tsx";
 import { navigateHistory, threadHistory, type HistoryState } from "./history.ts";
 import { Icon } from "./Icon.tsx";
 import { PastedChips } from "./ImageViews.tsx";
 import { clipboardImages, prepareImage, type PastedImage } from "./images.ts";
-import { firstAsk, isResumeCommand, matchCommands, newThread, runningTasks, turnTokens, type SlashCommand } from "./model.ts";
+import { firstAsk, isResumeCommand, matchCommands, newThread, runningTasks, turnTokens, type MessageImage, type SlashCommand } from "./model.ts";
 import { describeCwd, mentionText, type DropRef } from "./paths.ts";
-import { isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
+import { isAndroid, isTouch, onFileDrop, ownsChatInput, pageVisible } from "./platform.ts";
 import { NEW_DRAFT } from "./nav.ts";
+import { deviceList, SERVER_GROUP } from "./sidebar.ts";
 import { recordSentHistory, sentHistory } from "./storage.ts";
 import type { Session, Store } from "./store.ts";
+import { projectsOn } from "./workspaces.ts";
 
 const INTERRUPT_TIMEOUT_MS = 5000;
 
@@ -44,7 +48,8 @@ function Activity({ store, session, onTasks }: { store: Store; session: Session;
     );
   }
 
-  let text = busy || ask ? sessionStatus(session) : "";
+  const own = ownChatOf(session.id);
+  let text = (busy && own && ownActivity(thread, own)) || (busy || ask ? sessionStatus(session) : "");
   if (!text && background) text = `这一轮已结束，后台还有 ${background} 个任务在运行`;
   else if (!text && !session.running) text = "进程已结束，发消息时自动恢复";
 
@@ -297,15 +302,24 @@ function QueueList({ store, session, onEdit }: { store: Store; session: Session;
   );
 }
 
-export function Composer({ store, session, newSide = false, onTasks }: { store: Store; session: Session; newSide?: boolean; onTasks?: () => void }) {
+/** 还没开始的对话（新的侧边对话、智能体的专属对话）：草稿记在哪、能不能发、第一句怎么发。 */
+export interface Start {
+  key: string;
+  blocked?: boolean;
+  send(text: string, images: MessageImage[], model?: string, effort?: string | null): void;
+}
+
+/** `start`：对话还没开始，`session` 只是借来看工作区、模型和命令的。`hint`：空闲时输入框里的灰字；`tips`：紧挨着放在输入框上面的。 */
+export function Composer({ store, session, start, hint, tips, onTasks }: { store: Store; session: Session; start?: Start; hint?: string; tips?: ReactNode; onTasks?: () => void }) {
   const [empty] = useState(newThread);
   const [model, chooseModel] = useState<string>();
   const [effort, chooseEffort] = useState<string | null>();
-  const thread = newSide ? empty : session.thread;
-  const draftKey = newSide ? `side:${session.id}` : session.id;
-  // 旧 hubd 不认分叉（`store.supports`）：新的侧边对话发不出去，免得写进主对话的记录。
-  const disabled = newSide ? !session.thread.claudeSessionId || !store.supports("fork") : !!session.parent && !session.running && (!session.attached || session.syncing);
-  const input = useInput(store, draftKey, session.cwd, newSide ? sentHistory : () => threadHistory(thread));
+  const thread = start ? empty : session.thread;
+  const draftKey = start?.key ?? session.id;
+  // 智能体的专属对话：「协同」由服务器固定成只用它，模型也定好了，输入框里只剩文字和发送。
+  const own = !!ownChatOf(session.id);
+  const disabled = start ? !!start.blocked : !!session.parent && !session.running && (!session.attached || session.syncing);
+  const input = useInput(store, draftKey, session.cwd, start ? sentHistory : () => threadHistory(thread));
   const { text, setText, ref } = input;
   const busy = thread.phase !== "idle" && !firstAsk(thread);
   /** 空闲时直接发；一轮进行中按 `mode` 排队（回车等结束，Ctrl+Enter 插入）。 */
@@ -318,12 +332,12 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
       input.resetHistory();
       recordSentHistory(text);
       setText("");
-      store.deny(session, ask, `用户没有选选项，而是回复：${text}`, text.trim());
+      store.deny(session, ask, `${REPLY_PREFIX}${text}`, text.trim());
       return;
     }
     const full = input.take();
-    if (newSide && !full.images.length && isResumeCommand(full.text)) store.openResume();
-    else if (newSide) store.forkSession(session, full.text, full.images, model, effort);
+    if (start && !full.images.length && isResumeCommand(full.text)) store.openResume();
+    else if (start) start.send(full.text, full.images, model, effort);
     else if (busy) store.enqueue(session, full.text, mode, full.images);
     else store.sendText(session, full.text, full.images);
   };
@@ -351,18 +365,19 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
   }, [busy, store, session, draftKey]);
   return (
     <footer className="dock">
-      {newSide ? null : <Activity store={store} session={session} onTasks={onTasks ?? (() => store.togglePane("tasks"))} />}
+      {start ? null : <Activity store={store} session={session} onTasks={onTasks ?? (() => store.togglePane("tasks"))} />}
+      {tips}
       <Box menu={mention.menu ?? commands.menu} onSubmit={() => send()}>
-        {newSide ? null : <QueueList store={store} session={session} onEdit={edit} />}
+        {start ? null : <QueueList store={store} session={session} onEdit={edit} />}
         <div className={`box${input.hover ? " drop" : ""}`}>
           <FileChips store={store} draftKey={draftKey} files={input.files} images={input.images} />
           <textarea
             ref={ref}
             rows={1}
-            aria-label={newSide || session.parent ? "侧边对话输入框" : "输入消息"}
+            aria-label={start || session.parent || own ? "侧边对话输入框" : "输入消息"}
             disabled={disabled}
             onPaste={input.onPaste}
-            placeholder={newSide ? (!store.supports("fork") ? "升级服务器上的 hubd 后才能用侧边对话" : disabled ? "先在主对话发一条消息" : "在侧边对话里问一句，第一条发出时从主对话分叉") : firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
+            placeholder={firstAsk(thread) && !session.syncing ? "回复上面的问题…" : busy ? (isTouch || own ? "补充内容，这一轮结束后发送" : "补充内容：Enter 等这一轮结束后发送，Ctrl+Enter 插入这一轮") : hint ?? "继续补充，输入 / 查看命令，可以拖入文件或粘贴截图"}
             value={text}
             onChange={(event) => { commands.setClosedFor(null); setText(event.target.value); mention.track(event.target); }}
             onSelect={(event) => mention.track(event.currentTarget)}
@@ -377,21 +392,23 @@ export function Composer({ store, session, newSide = false, onTasks }: { store: 
             }}
           />
           <div className="tools">
-            <CollabMenu key={draftKey} store={store} draftKey={draftKey} />
+            {own ? null : <CollabMenu key={draftKey} store={store} draftKey={draftKey} cwd={session.cwd} />}
             <span className="grow" />
-            <ModelMenu
-              models={store.models}
-              model={newSide ? model ?? session.thread.model : thread.model}
-              nextModel={!!thread.nextModel}
-              effort={newSide ? (effort === undefined ? session.thread.effort : effort ?? undefined) : thread.effort}
-              defaultModel={store.defaultModel}
-              defaultEffort={store.defaultEffort}
-              onOpen={() => store.refreshModels(session)}
-              onChange={(value) => newSide ? chooseModel(value) : store.setModel(session, value)}
-              onEffort={(value) => newSide ? chooseEffort(value ?? null) : store.setEffort(session, value)}
-              onDefaults={(change) => store.setDefaults(change)}
-            />
-            {newSide ? null : <ContextRing session={session} />}
+            {own ? null : (
+              <ModelMenu
+                models={store.models}
+                model={start ? model ?? session.thread.model : thread.model}
+                nextModel={!!thread.nextModel}
+                effort={start ? (effort === undefined ? session.thread.effort : effort ?? undefined) : thread.effort}
+                defaultModel={store.defaultModel}
+                defaultEffort={store.defaultEffort}
+                onOpen={() => store.refreshModels(session)}
+                onChange={(value) => start ? chooseModel(value) : store.setModel(session, value)}
+                onEffort={(value) => start ? chooseEffort(value ?? null) : store.setEffort(session, value)}
+                onDefaults={(change) => store.setDefaults(change)}
+              />
+            )}
+            {start || own ? null : <ContextRing session={session} />}
             <PermissionWarn mode={thread.permissionMode} />
             {busy && !input.hasContent ? (
               <button type="button" className="send stop" aria-label="中断" title="中断（Esc）" onClick={() => store.interrupt(session)}><Icon name="stop" size={14} /></button>
@@ -456,6 +473,42 @@ export function AppMark() {
   );
 }
 
+/**
+ * 在哪儿干活（用户 12-22：设备是设备、项目是项目）：先选设备，再选这台上用过的项目，最后一项打开别的文件夹。
+ * 换设备会自动选上那台最近用过的项目，一个都没用过就直接打开它的文件夹（`store.chooseDevice`）。
+ */
+function WorkspaceChips({ store }: { store: Store }) {
+  const { project, device } = describeCwd(store.cwd);
+  const recent = store.recentWorkspaces();
+  const devices = [...deviceList(store.devices, store.mainSessions()), { name: SERVER_GROUP, state: "online" as const }];
+  const offline = devices.some((d) => d.name === device && d.state === "offline");
+  const projects = projectsOn(recent, device);
+  const count = (name: string) => projectsOn(recent, name).length;
+  return (
+    <div className="chips">
+      <Dropdown className="chip-dd" align="left" label="选择设备"
+        button={<><Icon name="devices" size={13} /><span>{device || "选择设备"}</span>{offline ? <small className="bad">离线</small> : null}<Icon name="down" size={10} /></>}>
+        {(close) => devices.map((d) => (
+          <MenuItem key={d.name} checked={d.name === device} disabled={d.state === "offline"}
+            label={<span className={`dev-opt ${d.state}`}><i />{d.name}</span>}
+            hint={d.state === "offline" ? "离线" : count(d.name) ? `${count(d.name)} 个项目` : undefined}
+            onClick={() => { close(); if (d.name !== device) store.chooseDevice(d.name); }} />
+        ))}
+      </Dropdown>
+      <Dropdown className="chip-dd" align="left" label="选择项目"
+        button={<><Icon name="folder" size={13} /><span title={store.cwd || undefined}>{project || "选择项目"}</span><Icon name="down" size={10} /></>}>
+        {(close) => (
+          <>
+            {projects.map((p) => <MenuItem key={p.cwd} checked={p.cwd === store.cwd} label={<span title={p.cwd}>{p.project}</span>} hint={p.hint || undefined} onClick={() => { close(); store.chooseWorkspace(p.cwd); }} />)}
+            {/* 手机上不能浏览文件夹，只能输路径，不用先进设备。 */}
+            <MenuItem icon="folder" label={isAndroid ? "输入别的路径…" : "打开别的文件夹…"} onClick={() => { close(); store.openWorkspace(isAndroid ? undefined : device || undefined); }} />
+          </>
+        )}
+      </Dropdown>
+    </div>
+  );
+}
+
 export function Welcome({ store }: { store: Store }) {
   const input = useInput(store, NEW_DRAFT, store.cwd, sentHistory);
   const { text, setText } = input;
@@ -472,7 +525,7 @@ export function Welcome({ store }: { store: Store }) {
       store.openResume();
       return;
     }
-    // 还没选工作区时先选，文字留在输入框里。
+    // 还没选过项目时先选，文字留在输入框里。
     if (!store.cwd) {
       store.openWorkspace();
       return;
@@ -482,7 +535,6 @@ export function Welcome({ store }: { store: Store }) {
   };
   const commands = useCommandMenu(store.commandsFor(), text, input.setTextAtEnd);
   const mention = useMentionMenu(store, text, setText, input.ref);
-  const { project, device } = describeCwd(store.cwd);
   const live = store.mainSessions();
   const running = live.filter((s) => s.running && s.thread.phase !== "idle").length;
   const waiting = live.filter((s) => store.waits(s)).length;
@@ -498,13 +550,7 @@ export function Welcome({ store }: { store: Store }) {
           {running ? <span><i />{running} 个会话正在干活</span> : null}
         </p>
       ) : null}
-      <div className="chips">
-        <button type="button" className="chip-btn" title={store.cwd || undefined} onClick={() => store.openWorkspace()}>
-          <Icon name="folder" size={13} />
-          <span>{project || "选择工作区"}</span>
-          {device ? <small>{device}</small> : null}
-        </button>
-      </div>
+      <WorkspaceChips store={store} />
       <Box menu={mention.menu ?? commands.menu} onSubmit={send}>
         <div className={`box tall${input.hover ? " drop" : ""}`}>
           <FileChips store={store} draftKey={NEW_DRAFT} files={input.files} images={input.images} />
@@ -528,7 +574,7 @@ export function Welcome({ store }: { store: Store }) {
             }}
           />
           <div className="tools">
-            <CollabMenu store={store} draftKey={NEW_DRAFT} />
+            <CollabMenu store={store} draftKey={NEW_DRAFT} cwd={store.cwd} />
             <span className="grow" />
             <ModelMenu
               models={store.models}

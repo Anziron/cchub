@@ -2,7 +2,7 @@
 import { fakeHub, sessionInfo, settle, storage } from "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { autoHint, collabButton, collabLabel, defaultCollab, kindRows, modelChoices } from "../src/collab.ts";
+import { agentRows, collabButton, collabLabel, defaultCollab, modelChoices, nobodyUsable } from "../src/collab.ts";
 import type { AgentInfo, AgentList, Collab, Participant } from "../src/agents.ts";
 import { NEW_DRAFT } from "../src/nav.ts";
 import { Store } from "../src/store.ts";
@@ -23,12 +23,6 @@ const agent = (key: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({
   locked: [], version: "", billing: "subscription", pause: null, observed: null, talk: true,
   // 同 cc-agents 的默认：可改；codex 放行公司项目；设备上只有 codex 接派活，服务器上的都接。
   tier: "write", company: key.endsWith("/codex"), works: key.startsWith("server/") || key.endsWith("/codex"), ...extra,
-});
-const withQuota = (used: number[], checkedAgo = 10): Partial<AgentInfo> => ({
-  observed: {
-    installed: true, version: "", login: "account", plan: "", provider: "", device_model: "", device_effort: "", install: "", quota_error: "", relay_error: "", error: "", probed_at: ago(5), models_at: "",
-    quota: { allowed: null, plan: "", checked_at: ago(checkedAgo), windows: used.map((u, i) => ({ name: `窗口${i}`, used: u, minutes: 300, resets_at: null })) },
-  },
 });
 const person = (agentKey: string, extra: Partial<Participant> = {}): Participant => ({
   agent: agentKey, exec: agentKey.split("/")[1]!, device: agentKey.split("/")[0]!, status: "done", running: false, task: "查一下", task_type: "讨论", talk: "", at: ago(3), updated: ago(2), count: 1, ...extra,
@@ -58,15 +52,10 @@ test("悬停说明：开着自动、手动（带模型和旧 exe 存的强度）
   assert.equal(collabLabel({ mode: "none" }), "协同：关着");
 });
 
-test("“自动”下面那行写 Claude 会派给谁、问谁（只算能用的，两台同种算一个）；都用不了、登记表没读到各有一句；和“新对话默认”无关", () => {
-  const all = [agent("laptop/codex"), agent("desktop/codex"), agent("laptop/grok", { enabled: false }), agent("server/antigravity")];
-  assert.equal(autoHint(list(false, all)), "Claude 自己挑：派活给 ChatGPT、Antigravity，讨论问 ChatGPT、Antigravity", "这个对话开着就照开着说，默认关也一样（12-16 起服务器上的也接派活）");
-  assert.equal(autoHint(list(true, [agent("server/antigravity", { works: false }), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])),
-    "Claude 自己挑：讨论问 Antigravity", "暂停中的 ChatGPT 不算，没有能派活的就只写讨论");
-  assert.equal(autoHint(list(true, [agent("server/antigravity")])), "Claude 自己挑：派活给 Antigravity，讨论问 Antigravity", "12-16 起服务器上的也接派活（按 works）");
-  assert.equal(autoHint(list(true, [agent("laptop/codex", { talk: false })])), "Claude 自己挑：派活给 ChatGPT", "不接讨论的只写派活");
-  assert.equal(autoHint(list(true, [agent("laptop/grok", { login: "未登录" })])), "现在没有能用的智能体，Claude 自己做");
-  assert.equal(autoHint(undefined), "Claude 自己挑派活、找谁讨论", "登记表还没读到");
+test("开着自动平时不写说明（用户 12-22：“Claude 自己挑：…”不要了），一个能用的都没有才说一声；登记表没读到不说", () => {
+  assert.equal(nobodyUsable(list(true, [agent("laptop/codex"), agent("server/antigravity", { enabled: false })])), false);
+  assert.equal(nobodyUsable(list(true, [agent("laptop/grok", { login: "未登录" }), agent("laptop/codex", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } })])), true);
+  assert.equal(nobodyUsable(undefined), false);
 });
 
 test("没设过的对话（新会话页、侧边对话的草稿）跟“新对话默认”：开是自动，关是关着；登记表没读到按开（服务器的默认）", () => {
@@ -75,35 +64,39 @@ test("没设过的对话（新会话页、侧边对话的草稿）跟“新对�
   assert.deepEqual(defaultCollab(undefined), AUTO);
 });
 
-test("手动选了一家后能选的模型：这种各台的模型合在一起（同 ID 算一个），默认写托管给能用的那台定的；选中的打勾", () => {
-  const got = modelChoices(codexes, only("codex", "gpt-6-luna"));
-  assert.deepEqual(got.rows.map((r) => [r.id, r.name, r.checked]), [["gpt-6.3-astra", "GPT-6.3-Astra", false], ["gpt-6.2-sol", "GPT-6.2-Sol", false], ["gpt-6-luna", "GPT-6-Luna", true]]);
-  assert.equal(got.fallback, "GPT-6.3-Astra", "托管的默认：能用的第一台的默认模型");
-  assert.equal(modelChoices([{ ...codexes[0]!, enabled: false }, codexes[1]!], only("codex")).fallback, "GPT-6.2-Sol", "停用的那台不算");
-  assert.deepEqual(modelChoices(codexes, only("desktop/codex")).rows.map((r) => r.id), ["gpt-6.2-sol", "gpt-6-luna"], "写了设备的只列那一台的");
-  assert.equal(modelChoices([agent("laptop/grok", { models: models(["grok-4", "Grok 4"]) })], only("grok")).rows.length, 1, "只有一个模型：界面不出“模型”那行");
-  assert.deepEqual(modelChoices(codexes, AUTO).rows, [], "不是手动就没有");
+test("手动时每一台一行（用户 12-22：要写明是哪个设备的）：种类排在一起，服务器上的在前，再是项目那台设备；右边写设备，用不了的写原因、不能选", () => {
+  const agents = [
+    agent("laptop/qwen"), agent("desktop/codex", { online: false }), agent("laptop/codex"), agent("laptop/grok", { works: false }), agent("server/grok"),
+    agent("server/antigravity", { enabled: false }), agent("laptop/cursor", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } }),
+  ];
+  assert.deepEqual(agentRows(agents, AUTO, "laptop").map((r) => [r.key, r.where, r.disabled]), [
+    ["laptop/codex", "laptop", false],
+    ["desktop/codex", "desktop · 离线", false],
+    ["server/grok", "服务器", false],
+    ["laptop/grok", "laptop · 只讨论", false],
+    ["server/antigravity", "服务器 · 已停用", true],
+    ["laptop/cursor", "laptop · 暂停中", true],
+    ["laptop/qwen", "laptop · 只讨论", false],
+  ], "设备上的只有 codex 接派活；离线的能选（派活会排队）");
+  assert.equal(agentRows([agent("desktop/codex")], AUTO, "laptop")[0]!.where, "desktop · 只讨论", "别的设备上的做不了这个项目，只能讨论");
+  assert.equal(agentRows([agent("desktop/codex")], AUTO, "")[0]!.where, "desktop", "还没选项目时不说");
 });
 
-test("选单里各家按种类一行（codex、grok、antigravity 在前，别的种类按名字排在后面），每行只写名字；这一种都用不了的写一个原因、不能选；选中的那种打勾", () => {
-  const agents = [
-    agent("laptop/qwen"), agent("laptop/codex", withQuota([25.4, 10])), agent("desktop/codex", { online: false }),
-    agent("laptop/grok", { pause: { kind: "login", reason: "登录失效", at: ago(60), until: null } }),
-    agent("server/antigravity", { enabled: false }), agent("desktop/codex2", { exec: "codex", key: "desktop/codex2", billing: "metered", online: false }),
-    agent("laptop/cursor"),
-  ];
-  assert.deepEqual(kindRows(agents, AUTO), [
-    { kind: "codex", reason: "", disabled: false, checked: false },
-    { kind: "grok", reason: "暂停中", disabled: true, checked: false },
-    { kind: "antigravity", reason: "已停用", disabled: true, checked: false },
-    { kind: "cursor", reason: "", disabled: false, checked: false },
-    { kind: "qwen", reason: "", disabled: false, checked: false },
-  ], "12-15 去掉的 cursor 不再排在前面");
-  assert.equal(kindRows([agent("laptop/codex", { login: "未登录" })], AUTO)[0]!.reason, "未登录");
-  assert.equal(kindRows([agent("laptop/codex", { login: "未登录" }), agent("desktop/codex")], AUTO)[0]!.reason, "", "有一台能用就能选");
-  assert.deepEqual(kindRows(agents, only("laptop/codex")).filter((r) => r.checked).map((r) => r.kind), ["codex"], "写了设备的也认种类");
-  const gone = kindRows([agent("laptop/codex")], only("grok"));
-  assert.deepEqual(gone.at(-1), { kind: "grok", reason: "登记表里没有了", disabled: false, checked: true }, "只用的那种不在登记表了也列出来，好改掉");
+test("打勾：存的是哪台就是哪台；旧版只存了种类的，照服务器会挑的那台；登记表里没有了的也列出来，好改掉", () => {
+  const agents = [agent("desktop/codex"), agent("laptop/codex"), agent("laptop/grok"), agent("server/grok")];
+  const checked = (c: Collab, device = "laptop") => agentRows(agents, c, device).filter((r) => r.checked).map((r) => r.key);
+  assert.deepEqual(checked(only("desktop/codex")), ["desktop/codex"]);
+  assert.deepEqual(checked(only("codex")), ["laptop/codex"], "项目那台设备上的");
+  assert.deepEqual(checked(only("grok")), ["server/grok"], "服务器上的在前");
+  assert.deepEqual(checked(AUTO), []);
+  assert.deepEqual(agentRows(agents, only("laptop/old"), "laptop").at(-1), { key: "laptop/old", kind: "old", where: "登记表里没有了", disabled: false, checked: true });
+});
+
+test("手动选了一台后能选的模型：只列那一台的，选中的打勾；没选就是 Claude 自己选（用户 12-22），不写官方默认是哪个", () => {
+  assert.deepEqual(modelChoices(codexes, only("desktop/codex", "gpt-6-luna"), "laptop").map((r) => [r.id, r.name, r.checked]), [["gpt-6.2-sol", "GPT-6.2-Sol", false], ["gpt-6-luna", "GPT-6-Luna", true]]);
+  assert.deepEqual(modelChoices(codexes, only("codex"), "laptop").map((r) => r.id), ["gpt-6.3-astra", "gpt-6.2-sol"], "旧版只存了种类：照会挑的那台");
+  assert.deepEqual(modelChoices(codexes, AUTO, "laptop"), []);
+  assert.deepEqual(modelChoices(codexes, only("laptop/old"), "laptop"), []);
 });
 
 async function connected() {

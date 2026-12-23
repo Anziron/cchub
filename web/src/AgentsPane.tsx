@@ -1,15 +1,16 @@
 // 「设备」配置页（12-12 改版，参考 Tailscale / Raycast / Vercel；12-14 加托管；12-15 右边减负）：左栏是总览、派活记录、托管记录和
 // 按设备分组的智能体。主区域默认是总览：一句结论、只列要你处理的事（用户 12-15 定只算三种）、正在做的、“新对话默认开「协同」”
-// 一张卡片（12-15 晚由“自动指派”改名，用户定；下面一行进第二层“派活规矩”；每天上限 12-17 起删了）。点智能体看详情（AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
+// 一张卡片（12-15 晚由“自动指派”改名，用户定；下面一行进第二层“派活规矩”；每天上限 12-17 起删了）。点智能体进它的页面（AgentPage.tsx），派活记录在 AgentsLog.tsx，托管记录在 AgentsManaged.tsx。
 // 第二层在右边原地打开，顶上的路径能点回去（`Crumbs`）。显示规则在 agentsBrief.ts。
 import { Fragment, useEffect, useState } from "react";
 import {
-  agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath,
+  agentFlags, agentName, agentText, deviceName, groupByDevice, OLD_HUBD, onlineView, settingPath, withServerGroup,
   type AgentInfo, type QueueItem,
 } from "./agents.ts";
 import { busyLines, isRunning, overviewHead, todoItems, type Todo } from "./agentsBrief.ts";
-import { AgentView, LAYER_TITLES } from "./AgentDetail.tsx";
+import { AddAgent, AddingLines } from "./AgentsAdd.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
+import { AgentPage } from "./AgentPage.tsx";
 import { LogView, QueueLines } from "./AgentsLog.tsx";
 import { ChangesView } from "./AgentsManaged.tsx";
 import { ItemRow, LayerHead, SaveNote, Section, StatusIcon, Switch, useColors } from "./AgentsParts.tsx";
@@ -19,18 +20,23 @@ import { Icon } from "./Icon.tsx";
 import { pageVisible } from "./platform.ts";
 import type { Store } from "./store.ts";
 
-/** 开着时多久再读一次待批准（总览“要你处理”的请示）。 */
-const APPROVALS_REFRESH = 20_000;
+/** 开着时多久再读一次待批准、派活记录。 */
+const REFRESH = 20_000;
 
 /**
  * 配置页开着：读一次，之后重连时 `store.agents.connected()` 会再读（只在窗口回到前台时不自动读，点“重新读取”）。
- * 待批准另外每 20 秒读一次：终端里派的请示只有这里看得到（客户端认不出它们的派活，不弹通知），别处批了也要跟上。
+ * 待批准和派活记录另外每 20 秒读一次：终端里派的请示只有这里看得到（客户端认不出它们的派活，不弹通知），别处批了也要跟上；
+ * 智能体页写着它现在在做什么。
  */
 function useOpen(store: Store): void {
   useEffect(() => {
     store.agents.setOpen(true);
     store.agents.refresh();
-    const timer = setInterval(() => { if (pageVisible()) store.agents.readApprovals(); }, APPROVALS_REFRESH);
+    const timer = setInterval(() => {
+      if (!pageVisible()) return;
+      store.agents.readApprovals();
+      store.agents.readLog();
+    }, REFRESH);
     return () => {
       clearInterval(timer);
       store.agents.setOpen(false);
@@ -63,7 +69,7 @@ export function AgentsSide({ store }: { store: Store }) {
   const a = store.agents;
   const data = a.list.data;
   const sel = a.current;
-  const groups = groupByDevice(data?.agents ?? []);
+  const groups = withServerGroup(groupByDevice(data?.agents ?? []), data?.adding ?? []);
   const colors = useColors(store, groups.map((g) => g.device));
   const queued = a.queue.data?.length ?? 0;
   const running = (a.log.data ?? []).filter((r) => isRunning(r, Date.now())).length;
@@ -94,8 +100,10 @@ export function AgentsSide({ store }: { store: Store }) {
               <span>{deviceName(g.device)}{g.online === false ? <small>离线</small> : null}</span>
             </div>
             {g.agents.map((agent) => <AgentRow key={agent.key} store={store} agent={agent} current={sel === agent.key} />)}
+            {g.device === "server" && data ? <AddingLines store={store} data={data} /> : null}
           </div>
         ))}
+        <AddAgent store={store} data={data} />
         {data && !data.agents.length ? <p className="side-empty">还没有登记执行器。</p> : null}
         {!data && !a.unsupported ? <p className="side-empty">{a.list.error ? "读取失败，见右边。" : store.connection === "connected" ? "正在读取…" : "正在连接服务器…"}</p> : null}
       </div>
@@ -135,7 +143,7 @@ function RulesLayer({ store }: { store: Store }) {
   );
 }
 
-const TODO_ICONS: Record<Todo["kind"], string> = { approval: "bell", request: "bell", agent: "alert", queue: "clock" };
+const TODO_ICONS: Record<Todo["kind"], string> = { approval: "bell", request: "bell", chat: "bell", agent: "alert", queue: "clock" };
 
 /** 排着等设备上线的活（总览点开“看看”）：一行一个，标题、谁接、什么时候作废。 */
 function QueuedItems({ items }: { items: QueueItem[] }) {
@@ -155,7 +163,7 @@ function TodoRow({ store, todo }: { store: Store; todo: Todo }) {
   let button = null;
   if (action.kind === "resume") button = <button type="button" className="btn ghost small" disabled={a.saveState(undoKey).saving} onClick={() => a.undo(action.change)}>马上恢复</button>;
   else if (action.kind === "agent") button = <button type="button" className="btn ghost small" onClick={() => a.select(action.agent)}>看看</button>;
-  else if (action.kind === "session") button = <button type="button" className="btn solid small" onClick={() => store.select(action.session)}>去批准</button>;
+  else if (action.kind === "session") button = <button type="button" className="btn solid small" onClick={() => store.select(action.session)}>{todo.kind === "chat" ? "去回答" : "去批准"}</button>;
   else if (action.kind === "decide") {
     button = (
       <span className="ag-todo-actions">
@@ -245,7 +253,7 @@ function Crumbs({ store, agent }: { store: Store; agent: AgentInfo | undefined }
   const sel = a.current;
   const layer = a.layer;
   const page = agent ? agentText(agent.key) : sel === "log" ? "派活记录" : sel === "changes" ? "托管记录" : "总览";
-  const layerTitle = layer ? ((agent ? LAYER_TITLES[layer] : layer === "rules" ? "派活规矩" : undefined) ?? layer) : null;
+  const layerTitle = layer ? (agent ? "模型和额度" : "派活规矩") : null;
   const parts: { label: string; go?: () => void }[] = [
     { label: "设备", go: sel !== "auto" || layer ? () => a.select("auto") : undefined },
     { label: page, go: layer ? () => a.closeLayer() : undefined },
@@ -302,22 +310,20 @@ export function AgentsMain({ store }: { store: Store }) {
       </header>
       {conn === "disconnected" || (conn === "connecting" && store.url) ? (
         <div className="notice on"><Icon name="alert" /><span>与服务器的连接已断开。正在重连…</span></div>
+      ) : data && a.list.error ? (
+        <div className="notice on" role="alert"><Icon name="alert" /><span>重新读取失败，显示的是上一次的内容：{a.list.error}</span><button onClick={() => a.refresh()}>重新读取</button></div>
       ) : null}
-      <div className="body">
-        <div className="chat">
+      {store.error ? (
+        <div className="notice on" role="alert"><Icon name="alert" /><span>{store.error}</span><button onClick={() => store.dismissError()}>知道了</button></div>
+      ) : null}
+      <div className="main-body">
+        {agent && !blocked ? <AgentPage key={agent.key} store={store} agent={agent} /> : (
           <div className="ag-scroll">
             <div className="ag-column">
-              {blocked ?? (
-                <>
-                  {a.list.error ? (
-                    <div className="ag-warn" role="alert"><Icon name="alert" size={15} /><span>重新读取失败，显示的是上一次的内容：{a.list.error}</span><button type="button" onClick={() => a.refresh()}>重新读取</button></div>
-                  ) : null}
-                  {sel === "log" ? <LogView store={store} /> : sel === "changes" ? <ChangesView store={store} /> : agent ? <AgentView store={store} agent={agent} /> : a.layer === "rules" ? <RulesLayer store={store} /> : <OverviewView store={store} />}
-                </>
-              )}
+              {blocked ?? (sel === "log" ? <LogView store={store} /> : sel === "changes" ? <ChangesView store={store} /> : a.layer === "rules" ? <RulesLayer store={store} /> : <OverviewView store={store} />)}
             </div>
           </div>
-        </div>
+        )}
       </div>
     </>
   );

@@ -37,6 +37,15 @@ test("refresh 问 list、log、queue、changes、approvals 各一次（approvals
   assert.deepEqual(agents.queue.data, []);
 });
 
+test("readLog 只重读派活记录；在读时又要，回来后再读一次", async () => {
+  const { hub, agents } = await setup();
+  agents.readLog();
+  agents.readLog();
+  assert.deepEqual(requests(hub), ["log"]);
+  hub.emit(reply("log", JSON.stringify({ version: 1, records: [] })));
+  assert.deepEqual(requests(hub), ["log", "log"]);
+});
+
 test("读不出来：保留上一次的结果并带错误；版本不对提示不匹配；再读时清掉错误", async () => {
   const { hub, agents } = await setup();
   agents.refresh();
@@ -394,4 +403,39 @@ test("读到过还在等你点的请示记下来（seen），定了以后也算�
   agents.readApprovals();
   hub.emit(approvalsReply(approvalRec({ status: "denied", by: "ui", decided_at: "2026-12-16T06:13:00Z" })));
   assert.equal(agents.seen(A1), true, "定了以后照样算看到过");
+});
+
+test("adding-session：发 {kind, session}；回 ok 后重读登记表；失败记在 adding:<种类> 上", async () => {
+  const { hub, agents } = await setup();
+  agents.refresh();
+  hub.emit(reply("list", list()));
+  agents.addingSession("grok", "s1");
+  const sent = hub.of("agents").filter((m) => m.op === "adding-session");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0]!.body as string), { kind: "grok", session: "s1" });
+  assert.ok(agents.saveState("adding:grok").saving);
+  hub.emit(reply("adding-session", JSON.stringify({ ok: true })));
+  assert.ok(!agents.saveState("adding:grok").saving && agents.saveState("adding:grok").error === null);
+  assert.ok(agents.list.loading, "成功后重读登记表");
+  hub.emit(reply("list", JSON.stringify({ ...JSON.parse(list()), adding: [{ kind: "grok", shown: "Grok", session: "s1", started: "2026-12-19T10:00:00Z" }] })));
+  assert.equal(agents.list.data!.adding[0]!.session, "s1");
+  agents.addingSession("grok", "s2");
+  hub.emit(reply("adding-session", null, "cc-agents: 不认识的操作 adding-session"));
+  assert.match(agents.saveState("adding:grok").error!, /不认识的操作/);
+});
+
+test("记录页：从智能体页的“看历史记录”进去只看它的，从左栏进去看全部；对话里改好了一项，页面开着才重读，正在读的回来后再读一次", async () => {
+  const { hub, agents } = await setup();
+  agents.select("changes", "laptop/codex");
+  assert.deepEqual([agents.selected, agents.only], ["changes", "laptop/codex"]);
+  agents.select("log");
+  assert.equal(agents.only, null);
+  agents.tuned();
+  assert.deepEqual(hub.of("agents"), [], "页面没开：打开时会读");
+  agents.setOpen(true);
+  agents.tuned();
+  agents.tuned();
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes"]);
+  hub.emit(reply("list", list()));
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes", "list"]);
 });

@@ -1,12 +1,49 @@
 import { marked, type Token, type Tokens } from "marked";
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { autolinkPieces, splitUrls, type Piece } from "./links.ts";
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Icon } from "./Icon.tsx";
+import { autolinkPieces, shortUrl, splitUrls, type Piece } from "./links.ts";
 import { isWebUrl, openUrl } from "./platform.ts";
 
 // 渲染成 React 元素而不是 HTML 字符串，模型输出里的标签只会显示成文字。
 
-/** 网页链接：点击用系统浏览器打开，不在应用窗口里跳转。 */
+/**
+ * 提问卡片里（和答完那一行点开后）的网址显示成“打开 域名/路径… ↗”加“复制”（12-21 用户定，设计仓库 `plans/ask-card.md`）：
+ * 几百个字符的登录网址不再撑出卡片，要在别的设备上打开时复制完整网址。别处照旧显示完整网址。
+ */
+export const LinkChips = createContext(false);
+
+/** 复制到剪贴板，按钮上显示 1.5 秒“已复制 / 复制失败”。 */
+function useCopy(): ["" | "已复制" | "复制失败", (text: string) => void] {
+  const [copied, setCopied] = useState<"" | "已复制" | "复制失败">("");
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = (text: string) => {
+    const show = (state: "已复制" | "复制失败") => {
+      setCopied(state);
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(""), 1500);
+    };
+    navigator.clipboard.writeText(text).then(() => show("已复制"), () => show("复制失败"));
+  };
+  return [copied, copy];
+}
+
+function LinkChip({ url, children }: { url: string; children?: ReactNode }) {
+  const [copied, copy] = useCopy();
+  return (
+    <span className="link-chip">
+      <a className="link" href={url} title={url} onClick={(event) => { event.preventDefault(); openUrl(url); }}>
+        <span>打开 {children ?? shortUrl(url)}</span>
+        <Icon name="external" size={12} />
+      </a>
+      <button type="button" className="chip-copy" title="复制完整网址" aria-live="polite" onClick={() => copy(url)}>{copied || "复制"}</button>
+    </span>
+  );
+}
+
+/** 网页链接：点击用系统浏览器打开，不在应用窗口里跳转。在 `LinkChips` 里显示成短的“打开 / 复制”。 */
 export function WebLink({ url, children }: { url: string; children?: ReactNode }) {
+  if (useContext(LinkChips)) return <LinkChip url={url}>{children}</LinkChip>;
   return (
     <a className="link" href={url} title={url} onClick={(event) => { event.preventDefault(); openUrl(url); }}>
       {children ?? url}
@@ -60,17 +97,7 @@ function decode(text: string): string {
 }
 
 function CodeBlock({ token }: { token: Tokens.Code }) {
-  const [copied, setCopied] = useState<"" | "已复制" | "复制失败">("");
-  const timer = useRef(0);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = (text: string) => {
-    const show = (state: "已复制" | "复制失败") => {
-      setCopied(state);
-      clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(""), 1500);
-    };
-    navigator.clipboard.writeText(text).then(() => show("已复制"), () => show("复制失败"));
-  };
+  const [copied, copy] = useCopy();
   return (
     <div className="codeblock">
       <header>
@@ -153,10 +180,12 @@ const Block = memo(
   (a, b) => a.token.raw === b.token.raw && a.token.type === b.token.type && a.index === b.index,
 );
 
-export const Markdown = memo(function Markdown({ text, live = false }: { text: string; live?: boolean }) {
+/** `breaks`：单个换行也换行（提问卡片：Claude 写的问题常一行说明、一行网址、一行下一步）。 */
+export const Markdown = memo(function Markdown({ text, live = false, breaks = false }: { text: string; live?: boolean; breaks?: boolean }) {
   // 流式消息每个片段都重新解析整段很费 CPU，限到 80ms 一次；完整文本立即渲染。
   // 解析结果按文本缓存：父组件因别的原因重渲染时不重新解析。
   const shown = useThrottled(text, LIVE_PARSE_MS, live);
-  const tokens = useMemo(() => marked.lexer(shown), [shown]);
+  // 传选项会整个替换默认值（gfm 也没了），所以在默认值上改。
+  const tokens = useMemo(() => (breaks ? marked.lexer(shown, { ...marked.defaults, breaks: true }) : marked.lexer(shown)), [shown, breaks]);
   return <div className="reply">{tokens.map((token, i) => <Block key={i} token={token} index={i} />)}</div>;
 });

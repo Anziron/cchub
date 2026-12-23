@@ -1,11 +1,11 @@
-// 设备页“一句话”的显示规则（12-15 减负）：总览的结论和“要你处理”、正在做的一行一句、详情第一层的额度和近 30 天一句话、设置行和“手动”。
+// 设备页“一句话”的显示规则（12-15 减负）：总览的结论和“要你处理”、正在做的一行一句、额度和近 30 天一句话。
 // 运行：cd web && node --test test/agentsBrief.test.ts
 import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type Approval, type DeviceInfo } from "../src/agents.ts";
-import { busyLines, detailRows, dispatchText, overviewHead, quotaBrief, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
-import type { Ask } from "../src/model.ts";
+import { busyLines, dispatchText, overviewHead, quotaBrief, quotaShort, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
+import { newThread, type Ask } from "../src/model.ts";
 
 // 时间按本地时间造（同 managed.test.ts），测试不受时区影响。
 const NOW = new Date(2026, 11, 14, 16, 0).getTime();
@@ -69,7 +69,7 @@ test("要你处理·设备离线还有活在排队：按设备合成一条（几
 
 const ask = (command: string, extra: object = {}): Ask => ({ requestId: "r1", kind: "approval", toolName: "Bash", input: { command }, questions: [], sent: false, ...extra });
 const session = (id: string, title: string, asks: Ask[], extra: Partial<SessionLike> = {}): SessionLike =>
-  ({ id, title, running: true, archived: false, thread: { asks: new Map(asks.map((a, i) => [`${id}-${i}`, a])) }, ...extra });
+  ({ id, title, running: true, archived: false, thread: { ...newThread(), asks: new Map(asks.map((a, i) => [`${id}-${i}`, a])) }, ...extra });
 
 test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活或讨论，卡在审批卡片上；别的审批、点过的、过期的、会话不在跑或关掉的不算", () => {
   const sessions = [
@@ -87,6 +87,19 @@ test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活�
     ["approval", "「修复重试逻辑」里 Claude 要派 ChatGPT 改代码", "等你批准", { kind: "session", session: "s1" }],
     ["approval", "「看看缓存方案」里 Claude 要问 Grok、laptop 的 ChatGPT", "等你批准", { kind: "session", session: "s2" }],
   ]);
+});
+
+test("要你处理·智能体的专属对话在等你（有问题要问、要批准、提醒你）：侧栏看不到它，列在这里，点了进它的页面；它派活、讨论的卡片不再另列一条", () => {
+  const own = (id: string, asks: Ask[], extra: object = {}) => {
+    const s = session(id, "和 laptop 的 ChatGPT 对话", asks);
+    return { ...s, thread: { ...s.thread, ...extra } };
+  };
+  const list = (...sessions: SessionLike[]) => todoItems(input({ sessions }), NOW).map((t) => [t.kind, t.text, t.action]);
+  const go = (session: string) => ({ kind: "session", session });
+  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [ask("", { kind: "question", toolName: "AskUserQuestion" })])), [["chat", "「和 laptop 的 ChatGPT 对话」有个问题要问你", go("ag_laptop_codex_mjgv8jk0")]]);
+  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [ask("cc-exec ask laptop/codex q.md")])), [["chat", "「和 laptop 的 ChatGPT 对话」要运行一条命令", go("ag_laptop_codex_mjgv8jk0")]]);
+  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [], { reminder: "在电脑上点一下确认" })), [["chat", "「和 laptop 的 ChatGPT 对话」提醒你：在电脑上点一下确认", go("ag_laptop_codex_mjgv8jk0")]]);
+  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [ask("", { sent: true })])), [], "答过了");
 });
 
 /** 服务器上的智能体的请示（`cc-agents hub approvals` 的一条）。 */
@@ -170,33 +183,19 @@ test("详情的额度一句话：按量计费、还没检查过、读不到、�
   assert.deepEqual(quotaOf({ observed: seenQuota([]) }), { text: "没读到额度", tone: "muted" });
 });
 
+test("头像下面的额度短句：只留还剩多少，恢复时间在悬停说明里；本来就在说额度、计费的不重复写“额度”", () => {
+  const short = (raw: object) => quotaShort(agents(raw)[0]!, NOW);
+  assert.equal(short({ observed: seenQuota([win("5 小时", 34), win("每周", 62, local(17, 8, 17))]) }), "额度还剩 38%（每周）");
+  assert.equal(short({ observed: seenQuota([win("每周", 100, local(17, 8, 17))]) }), "额度用完了");
+  assert.equal(short({ billing: "metered" }), "按量计费（API key）");
+  assert.equal(short({ observed: { installed: true, login: "account", quota_error: "接口超时" } }), "读不到额度");
+  assert.equal(short({ observed: null }), "额度还没检查过");
+});
+
 test("近 30 天一句话：派了几次、失败几次；没失败、没派过各写一句", () => {
   assert.equal(statsText({ total: 9, done: 6, failed: 1, review_pass: 4, review_fail: 1 }), "派了 9 次，失败 1 次");
   assert.equal(statsText({ total: 2, done: 2, failed: 0, review_pass: 0, review_fail: 0 }), "派了 2 次，没有失败");
   assert.equal(statsText({ total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }), "没派过活");
-});
-
-test("详情的设置行：名字和当前值，托管着的不标、手动改过的（锁定）标“手动”；不能调强度的、没有版本的不列", () => {
-  const [codex] = agents({ notes: "主力执行器：只读调查和跨文件改动都可以。\n第二行", effort: "high" });
-  assert.deepEqual(detailRows(codex!, { records: 9, changes: 4 }).map((r) => [r.key, r.label, r.value, r.manual]), [
-    ["tier", "权限", "可改", false],
-    ["company", "公司项目", "放行", false],
-    ["model", "默认模型", "gpt-6.1-sol", false],
-    ["effort", "推理强度", "high", false],
-    ["version", "版本", "0.177.4 · 自动升级", false],
-    ["notes", "给 Claude 的备注", "主力执行器：只读调查和跨文件改动…", false],
-    ["log", "派活记录", "9 条", false],
-    ["changes", "改动记录", "4 条", false],
-  ]);
-  const [locked] = agents({ model: "gpt-6.1-mini", locked: ["model", "version", "enabled"], version: "0.169.1" });
-  assert.deepEqual(detailRows(locked!, { records: null, changes: 0 }).map((r) => [r.key, r.value, r.manual]), [
-    ["tier", "可改", false], ["company", "放行", false],
-    ["model", "gpt-6.1-mini", true], ["effort", "默认", false], ["version", "0.169.1 · 固定", true], ["notes", "没写", false], ["log", "正在读取", false], ["changes", "0 条", false],
-  ]);
-  const [grok] = agents({ key: "desktop/grok", exec: "grok", model: "", efforts: [], observed: { installed: true, login: "account", version: "2.0.21", install: "" } });
-  assert.deepEqual(detailRows(grok!, { records: 0, changes: 1 }).map((r) => [r.key, r.value]), [
-    ["model", "设备上的默认"], ["version", "2.0.21"], ["notes", "没写"], ["log", "0 条"], ["changes", "1 条"],
-  ]);
 });
 
 test("连续失败的，找得到设下这次暂停的托管改动就给“马上恢复”；找不到只能“看看”", () => {
@@ -261,24 +260,4 @@ test("读不懂的恢复、作废时间不写进句子；开始了 3 小时没�
   ] })).value!;
   assert.equal(recordSentence(recs[0]!, NOW), "排队等 desktop 的 ChatGPT：统计覆盖率");
   assert.equal(recordSentence(recs[1]!, NOW), "laptop 的 ChatGPT 很久没动静：很久之前开始的");
-});
-
-test("详情的设置行：备注取第一行有字的；可用模型锁定了也算默认模型那一行手动改过", () => {
-  const rows = detailRows(agents({ notes: "\n\n  只读调查可以\n第二段", locked: ["models"] })[0]!, { records: 0, changes: 0 });
-  assert.equal(rows.find((r) => r.key === "notes")!.value, "只读调查可以");
-  assert.equal(rows.find((r) => r.key === "model")!.manual, true);
-});
-
-
-test("智能体详情第一层：接派活的最上面是「权限」「公司项目」两行（12-16）；只接讨论的不显示；查资料档的照样显示（好改回来）", () => {
-  const [codex] = agents({});
-  assert.deepEqual(detailRows(codex!, { records: 0, changes: 0 }).slice(0, 3).map((r) => [r.key, r.label, r.value, r.manual]), [
-    ["tier", "权限", "可改", false], ["company", "公司项目", "放行", false], ["model", "默认模型", "gpt-6.1-sol", false],
-  ]);
-  const [agy] = agents({ key: "server/antigravity", device: "server", exec: "antigravity", tier: "full", company: false, works: true, locked: ["tier"] });
-  assert.deepEqual(detailRows(agy!, { records: 0, changes: 0 }).slice(0, 2).map((r) => [r.key, r.value, r.manual]), [["tier", "完全放开", false], ["company", "不放行", false]]);
-  const [research] = agents({ key: "server/antigravity", device: "server", exec: "antigravity", tier: "research", works: false });
-  assert.deepEqual(detailRows(research!, { records: 0, changes: 0 }).slice(0, 2).map((r) => [r.key, r.value]), [["tier", "查资料"], ["company", "不放行"]]);
-  const [grok] = agents({ key: "desktop/grok", exec: "grok", works: false });
-  assert.ok(!detailRows(grok!, { records: 0, changes: 0 }).some((r) => r.key === "tier" || r.key === "company"));
 });

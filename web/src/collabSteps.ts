@@ -5,6 +5,7 @@
  * `server/bin/cc-exec`（`dispatch`、`cmd_ask`）。组件在 `CollabStep.tsx`。
  */
 
+import { REPLY_PREFIX } from "./answers.ts";
 import type { Item, Task, Thread, ToolItem } from "./model.ts";
 
 // 和服务器上把关的钩子（agent-config 的 dispatch-gate.py）同一套：命令前面可以带路径、引号（`bash -c '…'`）、`timeout`、
@@ -254,7 +255,7 @@ export function parseDispatch(output: string): DispatchOutput | null {
   };
 }
 
-export type ExecStatus = "approval" | "declined" | "blocked" | "running" | "background" | "queued" | "done" | "problems" | "cancelled" | "failed" | "unknown";
+export type ExecStatus = "approval" | "declined" | "blocked" | "running" | "background" | "queued" | "done" | "problems" | "cancelled" | "failed" | "unsent" | "unknown";
 
 /** 这一块现在怎样：一行上写的状态，展开时看什么。 */
 export interface ExecState {
@@ -304,10 +305,15 @@ export function execContext(thread: Pick<Thread, "items" | "tasks" | "asks" | "p
 const HOOK_ERROR = /^PreToolUse:Bash hook error:\s*(?:\[[^\]]*\]:\s*)?/;
 const DECLINED = /^(The user doesn't want|用户)/;
 const STOPPED = /stopped while running|interrupted/i;
-const REPLY = /^用户没有选选项，而是回复：/;
+const REPLY = new RegExp(`^${REPLY_PREFIX}`);
 const IN_BACKGROUND = /^Command (?:running in background with ID|did not complete within .*moved to the background)/;
 const OUTPUT_FILE = /\/tmp\/claude-[^\s"']+\/tasks\/[^\s"']+\.output/;
 const EXIT_LINE = /^Exit code (-?\d+)\n?/;
+/**
+ * Claude 没写用哪个模型（或写了没有的），cc-exec 什么都没发、把能选的列给它（12-22，agent-config 的 `lib/cc_models.py`）：
+ * 它看了再发一次，这次不算问过，也不算没成。冒号后面那句是缺什么。
+ */
+const UNSENT = /^cc-exec: 这次什么都没发出去：(.+?)。/m;
 
 /** 按退出码（见 cc-exec：3 核对有问题、4 排进队列、130 / 143 被停掉）。 */
 function byCode(call: ExecCall, code: number): Pick<ExecState, "status" | "label"> {
@@ -346,6 +352,7 @@ export function parseOutput(call: ExecCall, text: string): { talk: TalkOutput | 
  */
 function refine(call: ExecCall, state: Pick<ExecState, "status" | "label">, output: string | undefined): Pick<ExecState, "status" | "label"> {
   if (!output || (state.status !== "done" && state.status !== "failed")) return state;
+  if (UNSENT.test(output)) return { status: "unsent", label: "没发" };
   const { talk, run } = parseOutput(call, output);
   if (talk) return talk.answers.length && talk.answers.every((a) => a.error !== undefined) ? { status: "failed", label: "都没答出来" } : state;
   // 退出码是 0（接了管道）、输出却既不是讨论也不是派活的结果，也没有编号（开头被截掉的结果总留着编号那一行）：是 cc-exec 报错。
@@ -394,7 +401,8 @@ export function execState(call: ExecCall, tool: Pick<ToolItem, "result" | "isErr
   // 认不出的失败（用法错、找不到任务文件）写第一行原因；认得出的（讨论、派活的输出）展开看。
   const parsed = parseOutput(call, output);
   const known = parsed.talk ?? parsed.run;
-  return { ...state, ...(state.status === "failed" && !known ? { reason: firstLine(output) } : {}), output };
+  const reason = state.status === "unsent" ? UNSENT.exec(output)?.[1] : state.status === "failed" && !known ? firstLine(output) : undefined;
+  return { ...state, ...(reason !== undefined ? { reason } : {}), output };
 }
 
 /** 标题最长这么多字，再长截断。 */
@@ -453,6 +461,40 @@ export function execOf(tool: Pick<ToolItem, "name" | "input">): ExecCall | null 
     parsed.set(tool.input, call);
   }
   return call;
+}
+
+/** 改好了智能体的一项（设置、一条记忆）：智能体页的对话里显示成“✓ …”（`plans/agent-tune.md`）。 */
+export interface AgentChange {
+  /** 改成了什么，服务器写好的那句。 */
+  said: string;
+  /** 是哪一项、哪条记忆：后面又把它改回去、忘掉的，前面那条划掉。 */
+  what: string;
+  /** 这一步就是改回去、忘掉。 */
+  undo: boolean;
+}
+
+function parseChanges(output: string): AgentChange[] {
+  return output.split("\n").flatMap((line) => {
+    try {
+      const { said, path, dry } = JSON.parse(line);
+      if (typeof said !== "string" || dry) return [];
+      const note = /^(记住|忘掉)：(.*)$/.exec(said);
+      return [{ said, what: note ? `记忆：${note[2]}` : String(path ?? said), undo: note?.[1] === "忘掉" }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const changeCache = new Map<string, AgentChange[]>();
+
+/** 这一步改好了哪几项：`cc-agents set / memory / unlock / revert` 的输出，一行一项，带 `said`；试算（`--dry-run`）的不算。 */
+export function changesOf(tool: Pick<ToolItem, "name" | "input" | "result">): AgentChange[] {
+  const { command } = tool.input;
+  if (tool.name !== "Bash" || typeof command !== "string" || !command.includes("cc-agents") || !tool.result?.includes('"said"')) return [];
+  const changes = cached(changeCache, tool.result, parseChanges);
+  // `revert` 的输出和 `set` 一样，只能看命令。
+  return command.includes("cc-agents revert") ? changes.map((c) => ({ ...c, undo: true })) : changes;
 }
 
 /** 一行上写的“问了什么 / 派了什么活”：任务单、问题文件的第一行（去掉标题的 #），找不到用文件名；追问前面加“追问：”。 */

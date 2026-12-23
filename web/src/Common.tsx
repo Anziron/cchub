@@ -175,7 +175,8 @@ export function MenuItem({ icon, label, hint, checked, danger, disabled, onClick
       {icon ? <Icon name={icon} size={14} className="mi-icon" /> : null}
       <span className="mi-label">{label}</span>
       {hint != null ? <small className="mi-hint">{hint}</small> : null}
-      {checked ? <Icon name="check" size={14} className="mi-check" /> : null}
+      {/* 没打勾的行也留出勾的位置，右边的小字才上下对齐。 */}
+      {checked ? <Icon name="check" size={14} className="mi-check" /> : checked === false && hint != null ? <i className="mi-check" /> : null}
     </button>
   );
 }

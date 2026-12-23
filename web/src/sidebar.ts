@@ -30,13 +30,18 @@ export function waitHint(thread: Thread, request: string | null = null): string 
   return thread.reminder === undefined ? askHint() : `提醒你：${thread.reminder}`;
 }
 
-/** 主对话这一行替谁说话：主对话自己不等你、侧边对话在等你时说侧边的。`waits` 缺省只看 Claude 的卡片和提醒。 */
-export function sidebarStatusSource(main: Session, side?: Session, waits: (s: Session) => boolean = (s) => needsYou(s.thread)) {
-  if (!waits(main) && side && waits(side)) return { session: side, prefix: "侧边：" };
-  return { session: main, prefix: "" };
+/**
+ * 主对话这一行替谁说话：主对话自己不等你、有侧边对话在等你时说那个。所有没关的侧边对话都看，不只看窗格里正显示的
+ * （12-22 起可以同时开着几个）。`waits` 缺省只看 Claude 的卡片和提醒。
+ */
+export function sidebarStatusSource(main: Session, sides: readonly Session[], waits: (s: Session) => boolean = (s) => needsYou(s.thread)) {
+  const side = waits(main) ? undefined : sides.find((s) => !s.archived && waits(s));
+  return side ? { session: side, prefix: "侧边：" } : { session: main, prefix: "" };
 }
 
 export const SERVER_GROUP = "服务器";
+/** 浏览服务器本机目录时发给 hubd 的设备名（同 `server/src/workspace.rs` 的 `SERVER_DEVICE`）。 */
+export const SERVER_DEVICE = "@server";
 
 // 与 store.ts 的 describeCwd 同规则；store 依赖浏览器环境，纯函数测试里不能 import。
 function describeCwd(cwd: string): { project: string; device: string } {
@@ -62,7 +67,7 @@ export interface ProjectGroupData<T extends RowSession> {
 }
 
 /** 排序键：只随用户发言变化，模型输出不影响顺序。 */
-export const sortKey = (s: RowSession) => s.active ?? s.updated;
+export const sortKey = (s: Pick<RowSession, "active" | "updated">) => s.active ?? s.updated;
 
 const byTime = (a: RowSession, b: RowSession) => sortKey(b) - sortKey(a);
 
@@ -120,7 +125,7 @@ export function groupDevices<T extends RowSession>(sessions: T[]): DeviceGroupDa
 }
 
 /** 项目的上级目录（去掉 `/mnt/<设备>`），区分同一设备上的同名项目。 */
-function parentDir(cwd: string): string {
+export function parentDir(cwd: string): string {
   const parts = cwd.split("/").filter(Boolean);
   const start = parts[0] === "mnt" ? 2 : 0;
   return parts.slice(start, -1).join("/") || "/";

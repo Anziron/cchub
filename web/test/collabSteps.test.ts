@@ -4,7 +4,7 @@
 import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execCall, execContext, execState, execTitle, parseDispatch, parseTalk, type ExecCall } from "../src/collabSteps.ts";
+import { changesOf, execCall, execContext, execState, execTitle, parseDispatch, parseTalk, type ExecCall } from "../src/collabSteps.ts";
 import { newThread, type Item, type ToolItem } from "../src/model.ts";
 
 test("认出派活和讨论的命令：前面带 cd、timeout、环境变量、路径、bash -c，后面接管道和重定向都认", () => {
@@ -193,6 +193,16 @@ test("前台跑完按退出码：0 做完 / 答了，3 核对有问题，4 排�
     { status: "failed", label: "失败", reason: "找不到任务文件 .cc/t.md（相对项目根目录）", output: "\n找不到任务文件 .cc/t.md（相对项目根目录）" });
 });
 
+// agent-config 的 server/lib/cc_models.py `menu`：Claude 没写用哪个模型，cc-exec 什么都没发，把能选的列给它。
+const UNSENT = "cc-exec: 这次什么都没发出去：没写用哪个模型。用哪个由你按这次的任务挑（用户定的：不自动用官方默认，要用它也得是你挑的）。在刚才的命令里写上 -m <模型>，重发。\nlaptop/codex 能选的：\n- m-big：难活\n- m-small：小活";
+
+test("没写用哪个模型、什么都没发的那次（12-22）不是失败：写缺什么；后面接了管道、转到后台的一样", () => {
+  assert.deepEqual(execState(RUN, { isError: true, result: `Exit code 2\n${UNSENT}` }), { status: "unsent", label: "没发", reason: "没写用哪个模型", output: UNSENT });
+  assert.equal(execState(ASK, { result: UNSENT }).status, "unsent");
+  const inBackground = { task: { status: "failed" as const, summary: 'Background command "派活" failed with exit code 2', backgrounded: true }, output: UNSENT };
+  assert.deepEqual(execState(RUN, { result: BG }, inBackground), { status: "unsent", label: "没发", outputPath: OUT_PATH });
+});
+
 test("转到后台跑的看后台任务：在跑读秒、结束了按 summary 里的退出码、停掉算中断；没有任务信息时（子任务记录）只说转到后台了", () => {
   assert.deepEqual(execState(RUN, { result: BG }, { live: true, task: { status: "running", startedAt: 2000, backgrounded: true } }),
     { status: "running", label: "在做", since: 2000, outputPath: OUT_PATH });
@@ -294,4 +304,24 @@ test("后面接了 | head、结尾被截掉的成功输出：开头认得出（�
     `[06:10:02] 在 laptop 上运行 antigravity（在服务器的沙箱里，权限档可改，请示和电脑上的命令逐条把关，它的默认模型），派活编号 ${RUN_ID}，日志 .cc/antigravity.log`,
   ].join("\n");
   assert.notEqual(execState(RUN, { result: runHead }).status, "failed");
+});
+
+test("改智能体设置那一步（cc-agents set / memory / unlock / revert）：输出里每一行带 said 的就是改成了一项；试算、报错、别的命令都不算", () => {
+  const run = (command: string, result?: string) => changesOf({ name: "Bash", input: { command }, result });
+  const tier = '{"ok": true, "path": "agents.laptop/codex.tier", "value": "read", "said": "项目只能看，不能改"}';
+  const note = '{"ok": true, "key": "laptop/codex", "memory": [{"text": "大活先拆开再派", "at": "2026-12-23T02:00:00Z", "from": "user"}], "said": "记住：大活先拆开再派"}';
+  assert.deepEqual(run(`cc-agents set agents.laptop/codex.tier '"read"' --why '别让它改代码' && cc-agents memory laptop/codex add '大活先拆开再派'`, `${tier}\n${note}\n`), [
+    { said: "项目只能看，不能改", what: "agents.laptop/codex.tier", undo: false },
+    { said: "记住：大活先拆开再派", what: "记忆：大活先拆开再派", undo: false },
+  ]);
+  assert.deepEqual(run("cc-agents revert laptop/codex --why '刚才那个不要了'", '{"ok": true, "path": "agents.laptop/codex.tier", "value": "write", "said": "可以改代码"}'),
+    [{ said: "可以改代码", what: "agents.laptop/codex.tier", undo: true }], "revert 的输出和 set 一样，看命令才知道是改回");
+  assert.deepEqual(run("cc-agents memory laptop/codex drop 拆开", '{"ok": true, "key": "laptop/codex", "memory": [], "said": "忘掉：大活先拆开再派"}'),
+    [{ said: "忘掉：大活先拆开再派", what: "记忆：大活先拆开再派", undo: true }]);
+  assert.deepEqual(run("cc-agents unlock laptop/codex model", '{"ok": true, "key": "laptop/codex", "locked": [], "said": "模型由 Claude 自己选"}'),
+    [{ said: "模型由 Claude 自己选", what: "模型由 Claude 自己选", undo: false }], "交回去的输出不带是哪一项");
+  assert.deepEqual(run(`cc-agents set agents.laptop/codex.tier '"full"' --dry-run`, '{"ok": true, "dry": true, "key": "laptop/codex", "field": "tier", "value": "full", "said": "做什么都不用先问", "ask": true}'), [], "试算不是改了");
+  assert.deepEqual(run(`cc-agents set agents.laptop/codex.tier '"most"'`, 'cc-agents: laptop/codex.tier 不能设成 "most"'), []);
+  assert.deepEqual(run("cc-agents set agents.laptop/codex.company true"), [], "还没跑完");
+  assert.deepEqual(run("cat log.jsonl", tier), [], "别的命令打印出来的不算");
 });

@@ -1,7 +1,8 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AskCard } from "./AskCard.tsx";
+import { ownChatOf } from "./agentPage.ts";
+import { AnsweredQuestion, AskCard } from "./AskCard.tsx";
 import { groupEntries, isGroupThread, isLive, type GroupEntry, type ProcessPart } from "./groupChat.ts";
-import { AgentAnswer, AgentRequest, AgentResult, ClaudeHead, GroupCall, ProcessLine } from "./GroupMessage.tsx";
+import { AgentAnswer, AgentRequest, AgentResult, ChangeLine, ClaudeHead, GroupCall, ProcessLine } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
 import { ImageStrip, LOCATE_EVENT, MessageImages, type LocateDetail } from "./ImageViews.tsx";
 import { baseName, logItems, type GalleryItem } from "./logImages.ts";
@@ -80,6 +81,8 @@ const notRun = (tool: ToolItem) => /^(The user doesn't want|用户)/.test(tool.r
 const failed = (tool: ToolItem) => tool.blocked || (tool.isError && !notRun(tool));
 
 const Tool = memo(function Tool({ tool, cwd, session }: { tool: ToolItem; cwd?: string; session?: string }) {
+  // 答完的提问是一行“标题：你答 …”（还在等的不画，卡片代表它）。
+  if (tool.name === "AskUserQuestion") return <AnsweredQuestion tool={tool} />;
   const { verb, target, icon } = describeTool(tool, cwd);
   const skipped = notRun(tool);
   const isEdit = tool.name === "Edit" && typeof tool.input.new_string === "string";
@@ -299,9 +302,11 @@ function processPeek(parts: ProcessPart[], session: string) {
   return images.length ? <ImageStrip items={images} className="peek" /> : undefined;
 }
 
-/** 群聊里别家的一条：回答、结论、请示。 */
-function GroupRow({ entry, store }: { entry: Extract<GroupEntry, { kind: "answer" | "result" | "request" }>; store?: Store }) {
+/** 群聊里别家的一条（回答、结论、请示），或改好了智能体的一项。 */
+function GroupRow({ entry, store }: { entry: Extract<GroupEntry, { kind: "answer" | "result" | "request" | "change" }>; store?: Store }) {
   switch (entry.kind) {
+    case "change":
+      return <ChangeLine entry={entry} />;
     case "answer":
       return <AgentAnswer entry={entry} />;
     case "result":
@@ -504,10 +509,11 @@ export function ThreadView({ store, session }: { store: Store; session: Session 
   // 详细档：工具逐条显示，不合并。
   const blocks: RenderBlock[] = store.verbose ? items.map((item) => ({ kind: "item", item })) : groupTools(items);
   const activeIn = (tools: ToolItem[]) => (thread.phase === "tool" && thread.activeTool ? tools.find((t) => t.id === thread.activeTool) : undefined);
-  // 有别家参与（整个对话里有一次派活或讨论）就按群聊显示（`groupChat.ts`）。
-  const group = isGroupThread(thread.items);
+  // 有别家参与（整个对话里有一次派活或讨论）、智能体的专属对话，按群聊显示（`groupChat.ts`）。
+  const own = !!ownChatOf(session.id);
+  const group = own || isGroupThread(thread.items);
   const entries = group
-    ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id), seen: store.agents.seen })
+    ? groupEntries(blocks, { thread, output: (path) => store.execOutputs.get(path)?.text ?? undefined, approvals: store.agents.approvalsOf(session.id), seen: store.agents.seen, quiet: own && !store.verbose })
     : null;
   const live = !!entries?.some((e) => e.kind === "process" && e.parts.some((p) => p.kind === "call" && isLive(p.state)));
   // 请示卡片：打开群聊时读一次待批准，有在跑的派活、讨论时定时再读。

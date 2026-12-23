@@ -19,8 +19,10 @@ $shots = @(
   @("devices-light", "/?s=rich&scene=devices&theme=light&pane=&frame=custom", "1200,800"),
   @("devices-dark", "/?s=rich&scene=devices&theme=dark&pane=&frame=custom", "1200,800"),
   @("devices-cool", "/?s=rich&scene=devices&theme=cool&pane=&frame=custom", "1200,800"),
-  @("workspace-server", "/?scene=devices&theme=light&pane=&frame=custom&click=.chip-btn&then=.picker%20.pick.dev:first-child", "1200,800"),
-  @("workspace-devices", "/?scene=devices&theme=light&pane=&frame=custom&click=.chip-btn", "1200,800"),
+  @("workspace-folder", "/?scene=devices&theme=light&pane=&frame=custom&click=.chip-dd%2B.chip-dd%20.dd-btn&then=.chip-dd%20.mi[role=menuitem]", "1200,800"),
+  @("workspace-projects", "/?scene=devices&theme=light&pane=&frame=custom&click=.chip-dd%2B.chip-dd%20.dd-btn", "1200,800"),
+  @("workspace-first", "/?scene=devices&theme=light&pane=&frame=custom&cwd=", "1200,800"),
+  @("workspace-devices", "/?scene=devices&theme=light&pane=&frame=custom&click=.chip-dd%20.dd-btn", "1200,800"),
   @("devices-menu", "/?s=rich&scene=devices&theme=light&pane=&frame=custom&click=.dev-switch%20.dd-btn", "1200,800"),
   @("devices-pick", "/?s=rich&scene=devices&theme=light&pane=&frame=custom&device=laptop", "1200,800"),
   @("welcome-wide", "/?theme=dark&pane=&frame=custom", "1500,940"),
@@ -99,8 +101,9 @@ $shots = @(
   @("bots-narrow-list", "/?view=bots&theme=dark&pane=&click=.drawer-open", "600,900"),
   @("bots-home-rail", "/?s=rich&theme=light&pane=&frame=custom", "1200,700"),
   # 设备 / 智能体配置页（假数据和场景在 web/src/demoAgents.ts；12-15 右边减负）：总览（一件要你处理、三种各一件、展开排队的、马上恢复、都正常、
-  # “派活规矩”第二层）、智能体详情第一层（订阅带额度、按量计费且手动改过、中枢暂停、只接讨论、暂停、额度太旧、到 80%；1280×800 一屏放下）、
-  # 第二层（默认模型、强度、版本、备注、两种记录）、派活记录、托管记录、小窗和窄屏、旧 hubd、空登记表、保存出错、登记表读不出
+  # “派活规矩”第二层）、智能体页（12-23：左边它的样子和五行，右边和它对话；有额度、按量计费、停用、没说过话、暂停、额度太旧、到 80%、
+  # 自检没过、旧服务器、点开“记忆”和“调整”、正在回答、等你确认、960 宽上下排、手机）、第二层“模型和额度”、派活记录、托管记录、
+  # 小窗和窄屏、旧 hubd、空登记表、保存出错、登记表读不出。动画另有 scripts/fold-check.mjs
   @("agents-light", "/?view=agents&theme=light&pane=&frame=custom", "1200,800"),
   @("agents-dark", "/?view=agents&theme=dark&pane=&frame=custom", "1200,800"),
   @("agents-todo", "/?view=agents&scene=agents-todo&theme=light&pane=&frame=custom", "1200,800"),
@@ -117,16 +120,19 @@ $shots = @(
   @("agents-paused", "/?view=agents&scene=agents-paused&agent=laptop/codex&theme=light&pane=&frame=custom", "1280,800"),
   @("agents-stale", "/?view=agents&scene=agents-stale&agent=laptop/codex&theme=light&pane=&frame=custom", "1280,800"),
   @("agents-over", "/?view=agents&scene=agents-over&agent=laptop/codex&theme=dark&pane=&frame=custom", "1280,800"),
-  @("agents-layer-model", "/?view=agents&agent=laptop/codex&layer=model&theme=light&pane=&frame=custom", "1200,800"),
-  @("agents-layer-model-manual", "/?view=agents&agent=desktop/codex&layer=model&theme=light&pane=&frame=custom", "1200,800"),
+  @("agents-problem", "/?view=agents&scene=agents-problem&agent=laptop/codex&theme=light&pane=&frame=custom", "1280,800"),
+  @("agents-old-page", "/?view=agents&scene=agents-old-page&agent=laptop/codex&theme=light&pane=&frame=custom", "1280,800"),
+  @("agents-memory", "/?view=agents&agent=laptop/codex&theme=dark&pane=&frame=custom&click=.ag-fold:nth-child(4)%20summary", "1280,900"),
+  @("agents-adjusted", "/?view=agents&agent=laptop/codex&theme=light&pane=&frame=custom&click=.ag-fold:nth-child(5)%20summary", "1280,800"),
+  @("agents-asking", "/?view=agents&scene=agents-asking&agent=laptop/codex&theme=dark&pane=&frame=custom", "1280,800"),
+  @("agents-confirm", "/?view=agents&scene=agents-confirm&agent=laptop/codex&theme=light&pane=&frame=custom", "1280,800"),
+  @("agents-confirm-overview", "/?view=agents&scene=agents-confirm&theme=light&pane=&frame=custom", "1200,800"),
+  @("agents-stacked", "/?view=agents&agent=server/antigravity&theme=dark&pane=", "960,720"),
+  @("agents-phone", "/?view=agents&agent=laptop/codex&theme=light&pane=", "520,900"),
+  @("agents-phone-confirm", "/?view=agents&scene=agents-confirm&agent=laptop/codex&theme=dark&pane=", "520,900"),
+  @("agents-layer-model", "/?view=agents&agent=laptop/codex&layer=model&theme=light&pane=&frame=custom", "1200,1400"),
+  @("agents-layer-model-manual", "/?view=agents&agent=desktop/codex&layer=model&theme=light&pane=&frame=custom", "1200,1400"),
   @("agents-layer-model-many", "/?view=agents&agent=server/antigravity&layer=model&theme=dark&pane=&frame=custom", "1200,1100"),
-  @("agents-layer-effort", "/?view=agents&agent=laptop/codex&layer=effort&theme=light&pane=&frame=custom", "1200,700"),
-  @("agents-layer-version", "/?view=agents&agent=laptop/codex&layer=version&theme=light&pane=&frame=custom", "1200,700"),
-  @("agents-layer-version-pinned", "/?view=agents&agent=desktop/codex&layer=version&theme=light&pane=&frame=custom", "1200,700"),
-  @("agents-layer-version-other", "/?view=agents&agent=desktop/grok&layer=version&theme=light&pane=&frame=custom", "1200,700"),
-  @("agents-layer-notes", "/?view=agents&agent=laptop/codex&layer=notes&theme=light&pane=&frame=custom", "1200,700"),
-  @("agents-layer-log", "/?view=agents&agent=laptop/codex&layer=log&theme=light&pane=&frame=custom", "1200,1000"),
-  @("agents-layer-changes", "/?view=agents&agent=laptop/codex&layer=changes&theme=light&pane=&frame=custom", "1200,1000"),
   @("agents-log", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-rec:nth-child(7)%20.ag-rec-head", "1200,1100"),
   @("agents-log-dark", "/?view=agents&agent=log&theme=dark&pane=&frame=custom&click=.ag-rec:nth-child(9)%20.ag-rec-head", "1200,1000"),
   @("agents-talk", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-rec:nth-child(4)%20.ag-rec-head", "1200,1400"),
@@ -146,11 +152,12 @@ $shots = @(
   @("agents-error-layer", "/?view=agents&scene=agents-error&agent=laptop/codex&layer=model&theme=light&pane=&frame=custom&click=.ag-choice:not(.on)", "1200,800"),
   @("agents-undo-error", "/?view=agents&scene=agents-error&agent=changes&theme=light&pane=&frame=custom&click=.ag-row-more%20.dd-btn&then=.menu%20.mi&then=.ag-undo%20.btn.solid", "1200,900"),
   @("agents-broken", "/?view=agents&scene=agents-broken&theme=dark&pane=&frame=custom", "1200,800"),
-  # 点了之后：打开自动指派、派活记录的筛选下拉框和按“失败”筛、托管记录的 ⓘ 说明和点开一条、行尾菜单、撤销确认框（模型、暂停、暗色、窄屏）、
+  # 点了之后：打开自动指派、派活记录的筛选下拉框、按智能体筛（标题带成绩）和按“失败”筛、托管记录的 ⓘ 说明和点开一条、行尾菜单、撤销确认框（模型、暂停、暗色、窄屏）、
   # 撤成和撤不成、第二层选另一个模型、交回托管、马上恢复
   @("agents-auto-on", "/?view=agents&theme=light&pane=&frame=custom&click=.ag-auto%20.ag-switch", "1200,800"),
   @("agents-log-menu", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-filter%20.dd-btn", "1200,900"),
-  @("agents-log-filter", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-filter%20.dd-btn&then=.ag-filter-menu%20.mi:nth-child(5)", "1200,900"),
+  @("agents-log-agent", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-filter%20.dd-btn&then=.ag-filter-menu%20.mi:nth-child(2)", "1200,900"),
+  @("agents-log-filter", "/?view=agents&agent=log&theme=light&pane=&frame=custom&click=.ag-filter%2B.ag-filter%20.dd-btn&then=.ag-filter-menu%20.mi:nth-child(5)", "1200,900"),
   @("agents-changes-info", "/?view=agents&agent=changes&theme=light&pane=&frame=custom&click=.ag-section-head%20.ag-info", "1200,900"),
   @("agents-change-open", "/?view=agents&agent=changes&theme=light&pane=&frame=custom&click=.ag-change%20.ag-rec-head", "1200,900"),
   @("agents-undo-menu", "/?view=agents&agent=changes&theme=light&pane=&frame=custom&click=.ag-row-more%20.dd-btn", "1200,900"),
@@ -160,10 +167,12 @@ $shots = @(
   @("agents-undo-confirm-narrow", "/?view=agents&agent=changes&theme=light&pane=&click=.ag-row-more%20.dd-btn&then=.menu%20.mi", "600,900"),
   @("agents-pick", "/?view=agents&agent=laptop/codex&layer=model&theme=light&pane=&frame=custom&click=.ag-choice:nth-child(3)", "1200,800"),
   @("agents-undo", "/?view=agents&agent=changes&theme=light&pane=&frame=custom&click=.ag-row-more%20.dd-btn&then=.menu%20.mi&then=.ag-undo%20.btn.solid", "1200,1100"),
-  @("agents-unlock", "/?view=agents&agent=desktop/codex&layer=version&theme=light&pane=&frame=custom&click=.ag-managed%20.btn", "1200,700"),
+  @("agents-unlock", "/?view=agents&agent=desktop/codex&layer=model&theme=light&pane=&frame=custom&click=.ag-managed%20.btn", "1200,700"),
   @("agents-resume", "/?view=agents&scene=agents-paused&agent=laptop/codex&theme=light&pane=&frame=custom&click=.ag-pause%20.btn", "1280,800"),
   # 侧边对话（PR #36）：右侧窗格里的分叉对话；旧 hubd 不说支持分叉时提示升级、输入框锁住
-  @("side-pane", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
+  @("side-pane", "/?s=rich&pane=side&scene=sides&theme=light&frame=custom", "1440,900"),
+  @("side-history", "/?s=rich&pane=side&scene=sides&theme=light&frame=custom&click=.side-history%20.dd-btn", "1440,900"),
+  @("side-new", "/?s=rich&pane=side&theme=light&frame=custom", "1440,900"),
   @("side-old", "/?s=rich&pane=side&scene=side-old&theme=light&frame=custom", "1440,900"),
   # 输入框左下角的「协同」（12-15 晚用户定的三层：开关 → 自动 | 手动 → 手动选哪家、再可选模型）：按钮（自动、手动、手动带模型、已关）；
   # 选单（开着自动、点了手动、手动选了一家、模型第二层、关着、两家停用时手动变灰、旧 exe 存的强度）、新对话默认关时的新会话页、
@@ -178,7 +187,6 @@ $shots = @(
   @("collab-menu-models", "/?s=rich&theme=light&pane=&collab=model&click=.collab-trigger%20.dd-btn&then=.collab-model", "1200,800"),
   @("collab-menu-off", "/?s=rich&theme=light&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-menu-stopped", "/?s=rich&scene=agents-off&theme=light&pane=&click=.collab-trigger%20.dd-btn&then=.collab-seg%20button:nth-child(2)", "1200,800"),
-  @("collab-legacy", "/?s=rich&theme=light&pane=&collab=legacy&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-dark", "/?s=rich&theme=dark&pane=&collab=model&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-dark-off", "/?s=rich&theme=dark&pane=&collab=none&click=.collab-trigger%20.dd-btn", "1200,800"),
   # 12-15 那种旧的派活、讨论（「协同」C，?s=collab）按群聊显示：各家的话、结论单独一条，排队、被拦下写在那一行下面
@@ -203,12 +211,9 @@ $shots = @(
   @("group-mention-ant", "/?s=group&theme=dark&pane=&draft=%E9%97%AE%E9%97%AE%20%40ant&focus=.box%20textarea", "1200,900"),
   @("group-mention-off", "/?s=group&theme=light&pane=&scene=agents-off&draft=%40&focus=.box%20textarea", "1200,900"),
   @("group-mention-welcome", "/?theme=light&pane=&draft=%40&focus=.box%20textarea", "1200,800"),
-  # 设备页的「权限」「公司项目」（12-16）：第一层两行、第二层的选项
-  @("group-agent", "/?view=agents&agent=server/antigravity&theme=light&pane=&frame=custom", "1200,900"),
+  # 群聊里有等你点的请示时，设备页总览的“要你处理”
   @("group-agents-todo", "/?view=agents&s=group&theme=light&pane=&frame=custom", "1200,900"),
   @("group-agents-todo-phone", "/?view=agents&s=group&theme=light&pane=", "520,900"),
-  @("group-agent-tier", "/?view=agents&agent=server/antigravity&layer=tier&theme=light&pane=&frame=custom", "1200,900"),
-  @("group-agent-company", "/?view=agents&agent=laptop/codex&layer=company&theme=dark&pane=&frame=custom", "1200,900"),
   @("collab-old", "/?s=rich&scene=agents-old&theme=light&pane=&click=.collab-trigger%20.dd-btn", "1200,800"),
   @("collab-small", "/?s=rich&theme=light&pane=&collab=only&click=.collab-trigger%20.dd-btn", "900,460"),
   @("collab-narrow", "/?s=rich&theme=light&pane=&collab=only&click=.collab-trigger%20.dd-btn", "600,900"),

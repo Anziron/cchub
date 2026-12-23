@@ -5,6 +5,7 @@
  * 问候语 `Composer.tsx`、置顶 `TopBar.tsx`、使用情况 `UsagePane.tsx`；`demo.ts` 按地址参数改写其中一些。
  */
 import type { ModelOption, PendingChoice, RateLimits, SlashCommand, Task, Thread } from "./model.ts";
+import type { Workspaces } from "./workspaces.ts";
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -39,10 +40,12 @@ export const saved = {
   url: text("cchub.url"),
   /** 新会话要用的工作区，服务器上的路径。 */
   cwd: text("cchub.cwd"),
+  /** 用过的项目目录，见 `workspaces.ts`。 */
+  workspaces: json<Workspaces>("cchub.workspaces", {}),
   /** 图标栏当前视图。 */
   view: text("cchub.view", "home"),
-  /** 右侧窗格；值由 `nav.ts` 校验。 */
-  pane: text("cchub.pane"),
+  /** 右侧窗格，每个会话各一份；值由 `nav.ts` 的 `asPanes` 校验。 */
+  panes: json<unknown>("cchub.panes", {}),
   sideCollapsed: flag("cchub.sideCollapsed"),
   /** 详细档：工具调用逐条展开。 */
   verbose: flag("cchub.verbose"),

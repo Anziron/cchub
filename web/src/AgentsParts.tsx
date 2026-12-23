@@ -1,9 +1,9 @@
-// 「设备」配置页共用的小零件：开关、保存提示、标签、分组卡片（可带 ⓘ 说明）、筛选下拉框、一行事实、第一层的行、第二层的标题、单选行、
-// 派活状态图标、设备颜色。
-// 总览和左栏在 AgentsPane.tsx，智能体详情在 AgentDetail.tsx，派活记录在 AgentsLog.tsx，托管在 AgentsManaged.tsx，
-// 讨论原话在 AgentsTalk.tsx；派活状态图标「协同」面板的参与者也用。
+// 「设备」配置页共用的小零件：开关、保存提示、标签、分组卡片（可带 ⓘ 说明）、筛选下拉框、一行事实、进第二层的行、第二层的标题、
+// 单选行、派活状态图标、设备颜色。
+// 总览和左栏在 AgentsPane.tsx，智能体页在 AgentPage.tsx（第二层 AgentDetail.tsx），派活记录在 AgentsLog.tsx，托管在
+// AgentsManaged.tsx，讨论原话在 AgentsTalk.tsx；派活状态图标「协同」面板的参与者也用。
 import { useState, type ReactNode } from "react";
-import type { Tone } from "./agents.ts";
+import { agentFilters, type Tone } from "./agents.ts";
 import { Dropdown, MenuItem } from "./Common.tsx";
 import { deviceColorMap } from "./deviceColors.ts";
 import { Icon } from "./Icon.tsx";
@@ -73,6 +73,12 @@ export function FilterMenu<K extends string>({ label, value, options, onChange }
   );
 }
 
+/** 两个记录页按智能体筛；从智能体页点“看历史记录”进来时已经选着它。`keys` 是每条记录里的智能体。 */
+export function AgentFilter({ store, page, keys }: { store: Store; page: "log" | "changes"; keys: string[] }) {
+  const only = store.agents.only;
+  return <FilterMenu label="按智能体筛选" value={only ?? ""} options={agentFilters(keys, only)} onChange={(key) => store.agents.select(page, key || null)} />;
+}
+
 const STATUS_ICONS: Record<string, string> = { done: "check", failed: "close", queued: "clock" };
 
 /** 派活状态图标：进行中转圈，排队是时钟，完成对勾，失败叉，过期、撤销和不认识的是横线。 */
@@ -92,13 +98,12 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-/** 第一层的一行：名字 … 当前值 >，手动改过的标“手动”（托管着的不标，用户 12-15 定）；点了在右边原地打开第二层。 */
-export function ItemRow({ label, value, manual, muted, onOpen }: { label: string; value: string; manual?: boolean; muted?: boolean; onOpen: () => void }) {
+/** 总览里进第二层的一行：名字 … 当前值 >。 */
+export function ItemRow({ label, value, onOpen }: { label: string; value: string; onOpen: () => void }) {
   return (
     <button type="button" className="ag-item" onClick={onOpen}>
       <span className="ag-item-label">{label}</span>
-      <span className={`ag-item-value${muted ? " muted" : ""}`}>{value}</span>
-      {manual ? <span className="ag-manual" title="你改过，托管不再动它">手动</span> : null}
+      <span className="ag-item-value">{value}</span>
       <Icon name="chev" size={12} />
     </button>
   );

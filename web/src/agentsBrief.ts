@@ -1,19 +1,21 @@
 /**
- * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；详情第一层只放结论、细节点进去；只标手动改过的）。
+ * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；一行一句、细节点开看）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agentName, agentText, agoText, companyText, deviceName, isTime, requestText, talkOnly, taskTitle, tierName, whenText, zh, type AgentInfo, type AgentStats, type Approval, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { agentName, agentText, agoText, deviceName, isTime, requestText, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Approval, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { ownChatOf, ownChats } from "./agentPage.ts";
 import { CODEX_RO_COMMAND, execCall, withoutHeredocs } from "./collabSteps.ts";
 import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
-import type { Thread } from "./model.ts";
+import { needsYou, type Thread } from "./model.ts";
+import { waitHint } from "./sidebar.ts";
 
-/** 总览要知道的会话（`store.sessions`）：等批准的派活是发起它的会话里 CLI 的审批卡片。 */
+/** 总览要知道的会话（`store.sessions`）：等批准的派活是发起它的会话里 CLI 的审批卡片；智能体的专属对话看它在不在等你。 */
 export interface SessionLike {
   id: string;
   title: string;
   running: boolean;
   archived: boolean;
-  thread: Pick<Thread, "asks">;
+  thread: Thread;
 }
 
 export interface TodoInput {
@@ -37,10 +39,10 @@ export type TodoAction =
   | { kind: "session"; session: string }
   | { kind: "decide"; approval: string };
 
-/** 要你处理的一件事（用户 12-15 定三种，额度到 80% 不算；12-17 加服务器上的智能体等你批准的请示）。 */
+/** 要你处理的一件事（用户 12-15 定三种，额度到 80% 不算；12-17 加服务器上的智能体等你批准的请示，12-22 加智能体的专属对话）。 */
 export interface Todo {
   key: string;
-  kind: "approval" | "request" | "agent" | "queue";
+  kind: "approval" | "request" | "chat" | "agent" | "queue";
   text: string;
   /** 小字：什么时候恢复、作废；没有是空串。 */
   hint: string;
@@ -118,7 +120,7 @@ export function dispatchText(command: string): string | null {
 function approvalTodos(sessions: Iterable<SessionLike>): Todo[] {
   const todos: Todo[] = [];
   for (const s of sessions) {
-    if (!s.running || s.archived) continue;
+    if (!s.running || s.archived || ownChatOf(s.id)) continue;
     for (const ask of s.thread.asks.values()) {
       const command = ask.input.command;
       if (ask.sent || ask.expired || ask.kind !== "approval" || ask.toolName !== "Bash" || typeof command !== "string") continue;
@@ -129,6 +131,10 @@ function approvalTodos(sessions: Iterable<SessionLike>): Todo[] {
   }
   return todos;
 }
+
+/** 智能体的专属对话在等你（要批准、有问题、提醒你）：侧栏里没有它，列在这里。 */
+const chatTodos = (sessions: SessionLike[]): Todo[] =>
+  [...ownChats(sessions).values()].filter((s) => needsYou(s.thread)).map((s) => ({ key: `chat:${s.id}`, kind: "chat", text: `「${s.title}」${waitHint(s.thread)}`, hint: "", action: { kind: "session", session: s.id } }));
 
 /** 还剩几分钟（请示 10 分钟没人点按拒绝）。 */
 const leftText = (expires: string, now: number): string => {
@@ -262,22 +268,16 @@ export function quotaBrief(a: Pick<AgentInfo, "billing" | "observed">, now: numb
   return { text: `还剩 ${Math.max(0, Math.round(100 - top.used))}%${which}${back}`, tone: top.used >= QUOTA_LIMIT ? "wait" : "ok" };
 }
 
+/** 智能体页头像下面的额度短句：“额度还剩 38%”；几点恢复、为什么读不到在悬停说明里。 */
+export function quotaShort(a: Pick<AgentInfo, "billing" | "observed">, now?: number): string {
+  const [text] = quotaBrief(a, now).text.split(/[，：]/) as [string];
+  return /额度|计费/.test(text) ? text : `额度${text.replace(/^用完了.*/, "用完了")}`;
+}
+
 /** 近 30 天一句话（代替原来的四张数字卡片）。 */
 export function statsText(s: AgentStats): string {
   if (!s.total) return "没派过活";
   return s.failed ? `派了 ${s.total} 次，失败 ${s.failed} 次` : `派了 ${s.total} 次，没有失败`;
-}
-
-/** 备注在行里只露第一行的开头。 */
-const NOTES_PEEK = 16;
-
-/** 详情第一层的一行：名字 … 当前值 >，点了在右边原地打开第二层。 */
-export interface DetailRow {
-  key: "tier" | "company" | "model" | "effort" | "version" | "notes" | "log" | "changes";
-  label: string;
-  value: string;
-  /** 手动改过、托管不再动它（只有托管管的默认模型、版本会有）。 */
-  manual: boolean;
 }
 
 /** 托管自动升级的只有 npm 装的 codex（同 managed.ts 的 `managedMark`）。 */
@@ -286,39 +286,9 @@ export const autoUpgrades = (a: Pick<AgentInfo, "exec" | "observed">): boolean =
 /** 设备上装的版本：登记表记的（托管升级的 codex），没有看探测到的。 */
 export const versionOf = (a: Pick<AgentInfo, "version" | "observed">): string => a.version || a.observed?.version || "";
 
-const count = (n: number | null) => (n === null ? "正在读取" : `${n} 条`);
-
-/**
- * 详情第一层的几行（用户 12-15 定：第一层只放结论，细节点进去）：默认模型、推理强度、版本、给 Claude 的备注、两种记录。
- * 托管着的什么都不标，只有手动改过（锁定）的标“手动”；不能调强度的、看不到版本的不列。
- */
-export function detailRows(a: AgentInfo, counts: { records: number | null; changes: number | null }): DetailRow[] {
-  // 「权限」「公司项目」（12-16）只有你改，托管不动，不标“手动”；只接讨论的没有这两项。
-  const rows: DetailRow[] = talkOnly(a) ? [] : [
-    { key: "tier", label: "权限", value: tierName(a.tier), manual: false },
-    { key: "company", label: "公司项目", value: companyText(a.company), manual: false },
-  ];
-  // 可用模型在“默认模型”的第二层里，锁定了也算这一行手动改过。
-  rows.push({ key: "model", label: "默认模型", value: a.model || "设备上的默认", manual: a.locked.includes("model") || a.locked.includes("models") });
-  if (a.efforts.length || a.effort) rows.push({ key: "effort", label: "推理强度", value: a.effort || "默认", manual: false });
-  const version = versionOf(a);
-  if (version) {
-    const pinned = a.locked.includes("version");
-    rows.push({ key: "version", label: "版本", value: pinned ? `${version} · 固定` : autoUpgrades(a) ? `${version} · 自动升级` : version, manual: pinned });
-  }
-  const first = a.notes.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
-  const peek = [...first].length > NOTES_PEEK ? `${[...first].slice(0, NOTES_PEEK).join("")}…` : first;
-  rows.push(
-    { key: "notes", label: "给 Claude 的备注", value: peek || "没写", manual: false },
-    { key: "log", label: "派活记录", value: count(counts.records), manual: false },
-    { key: "changes", label: "改动记录", value: count(counts.changes), manual: false },
-  );
-  return rows;
-}
-
-/** 要你处理的事：等批准的派活、智能体的请示、用不了的智能体、离线设备上排着的活（按这个顺序）。 */
+/** 要你处理的事：等批准的派活、智能体的请示、在等你的专属对话、用不了的智能体、离线设备上排着的活（按这个顺序）。 */
 export function todoItems(input: TodoInput, now: number = Date.now()): Todo[] {
   const sessions = [...input.sessions];
   const agents = input.agents.map((a) => agentTodo(a, input.changes, now)).filter((t): t is Todo => t !== null);
-  return [...approvalTodos(sessions), ...requestTodos(input.approvals, sessions, now), ...agents, ...queueTodos(input.queue, input.devices, now)];
+  return [...approvalTodos(sessions), ...requestTodos(input.approvals, sessions, now), ...chatTodos(sessions), ...agents, ...queueTodos(input.queue, input.devices, now)];
 }

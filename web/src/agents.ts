@@ -15,8 +15,6 @@ export type Parsed<T> = { value: T; error: null } | { value: null; error: string
 export const VERSION_MISMATCH = "服务器上的 cc-agents 和桌面端版本不匹配";
 /** 旧 hubd 不认识 `agents` 请求时界面显示的话。 */
 export const OLD_HUBD = "服务器版本较旧，升级 hubd 后可用";
-/** 说明的最大字数（和 cc-agents 的校验一致，界面先拦一次）。 */
-export const NOTES_MAX = 2000;
 
 export interface AgentModel {
   id: string;
@@ -87,6 +85,12 @@ export interface AgentStats {
   review_fail: number;
 }
 
+/** 它能做的一件事和一句说明（“改代码：改完由 Claude 检查一遍”），文字由服务器给（`cc_policy.can`）。 */
+export interface CanItem {
+  text: string;
+  note: string;
+}
+
 export interface AgentInfo {
   /** `<设备>/<种类>`，改配置时的路径用它。 */
   key: string;
@@ -122,6 +126,18 @@ export interface AgentInfo {
   company: boolean;
   /** 接不接派活：设备上只有 codex，服务器上的都接；权限档是查资料的谁都不接（只讨论）。 */
   works: boolean;
+  /** 能不能从服务器上移除（服务器上的为真；旧服务器没有这个字段，是假）。 */
+  removable: boolean;
+  /** 擅长什么（不带“擅长”二字）。智能体页的这几样 12-22 起服务器给，旧服务器没有。 */
+  about: string;
+  /** 直接做 / 先问你 / 不做；旧服务器没给是 null，智能体页只显示头像区。 */
+  can: Record<"go" | "ask" | "no", CanItem[]> | null;
+  /** 记忆，新的在前：你交代的（`user`），或 Claude 审查它干的活时记下的（`review`）。 */
+  memory: { text: string; from: string }[];
+  /** 和刚装好时不一样的几项，最近改的在前：现在怎样、原来怎样。 */
+  adjusted: { text: string; was: string }[];
+  /** 自检没过的原因；没有是空串。 */
+  problem: string;
 }
 
 /** 托管探测到的设备上的执行器（登记了没有）。 */
@@ -160,6 +176,26 @@ export interface AgentList {
   names: Record<string, AgentName>;
   /** “派活规矩”的说明（12-17 起服务器给，文字只在服务器 lib/cc_policy.py 写一份）；旧服务器没有，是空列表。 */
   rules: RuleText[];
+  /** 正在添加到服务器上的（12-21 起服务器给）；旧服务器没有，是空列表。 */
+  adding: AddingItem[];
+  /** 添加菜单里列的种类；旧服务器没给是 null（界面不显示“添加智能体”）。 */
+  addable: AddableItem[] | null;
+}
+
+/** 正在添加的一家：`session` 是添加对话的会话编号（可能是空串），`started` 是 ISO 时间。 */
+export interface AddingItem {
+  kind: string;
+  shown: string;
+  session: string;
+  started: string;
+}
+
+/** 添加菜单里的一家：`ready` 为假时灰着，`note` 写原因（例如“第 2 轮做完才能加”）。 */
+export interface AddableItem {
+  kind: string;
+  shown: string;
+  ready: boolean;
+  note: string;
 }
 
 /** 一种智能体的叫法：显示名和所有叫法（小写；钩子、@ 菜单都认）。 */
@@ -265,6 +301,11 @@ export interface Change {
   reason: string;
   /** 这一条是撤销，撤的是哪条。 */
   undo: string;
+  /** 在对话里改回上一次的（“刚才那个不要了”），抵掉的是哪条。 */
+  revert: string;
+  /** 在哪个 cchub 对话里改的，和当时你说的话；不是对话里改的是空串。 */
+  session: string;
+  why: string;
 }
 
 export interface TalkAnswer {
@@ -456,6 +497,23 @@ function pause(x: unknown, what: string): Pause | null {
   return { kind: str(o, "kind", what), reason: str(o, "reason", what), at: optionalText(o, "at", what), until: optional<string>(o, "until", what, isStr, "字符串") ?? null };
 }
 
+/** 可以没有的列表，没有是空的。 */
+const maybeList = (o: Obj, key: string, what: string): unknown[] => (o[key] === undefined || o[key] === null ? [] : list(o, key, what));
+
+/** 直接做 / 先问你 / 不做：服务器给三组，每组几件事。 */
+function abilities(x: unknown, what: string): NonNullable<AgentInfo["can"]> {
+  const can: NonNullable<AgentInfo["can"]> = { go: [], ask: [], no: [] };
+  for (const g of list({ can: x }, "can", what)) {
+    const group = object(g, `${what}能做的事`);
+    const key = str(group, "key", `${what}能做的事`);
+    if (key === "go" || key === "ask" || key === "no") can[key] = maybeList(group, "items", what).map((i) => {
+      const item = object(i, `${what}能做的事`);
+      return { text: str(item, "text", `${what}能做的事`), note: optionalText(item, "note", `${what}能做的事`) };
+    });
+  }
+  return can;
+}
+
 function agent(x: unknown): AgentInfo {
   const o = object(x, "执行器");
   const key = str(o, "key", "执行器");
@@ -490,6 +548,18 @@ function agent(x: unknown): AgentInfo {
     tier: str(o, "tier", what),
     company: bool(o, "company", what),
     works: bool(o, "works", what),
+    removable: optional<boolean>(o, "removable", what, isBool, "布尔值") ?? false,
+    about: optionalText(o, "about", what),
+    can: o.can === undefined || o.can === null ? null : abilities(o.can, what),
+    memory: maybeList(o, "memory", what).map((m) => {
+      const note = object(m, `${what}的记忆`);
+      return { text: str(note, "text", `${what}的记忆`), from: optionalText(note, "from", `${what}的记忆`) };
+    }),
+    adjusted: maybeList(o, "adjusted", what).map((c) => {
+      const row = object(c, `${what}的调整`);
+      return { text: str(row, "text", `${what}的调整`), was: optionalText(row, "was", `${what}的调整`) };
+    }),
+    problem: optionalText(o, "problem", what),
   };
 }
 
@@ -527,8 +597,30 @@ export function parseAgentList(text: string): Parsed<AgentList> {
       devices: o.devices === undefined || o.devices === null ? [] : list(o, "devices", "登记表").map(device),
       names: o.names === undefined || o.names === null ? {} : agentNames(o.names),
       rules: o.rules === undefined || o.rules === null ? [] : list(o, "rules", "登记表").map(ruleText),
+      adding: o.adding === undefined || o.adding === null ? [] : list(o, "adding", "登记表").map(addingItem),
+      addable: o.addable === undefined || o.addable === null ? null : list(o, "addable", "登记表").map(addableItem),
     };
   });
+}
+
+function addingItem(x: unknown): AddingItem {
+  const o = object(x, "添加中的智能体");
+  const kind = str(o, "kind", "添加中的智能体");
+  return { kind, shown: optionalText(o, "shown", "添加中的智能体") || kind, session: optionalText(o, "session", "添加中的智能体"), started: optionalText(o, "started", "添加中的智能体") };
+}
+
+function addableItem(x: unknown): AddableItem {
+  const o = object(x, "可添加的智能体");
+  const kind = str(o, "kind", "可添加的智能体");
+  return { kind, shown: optionalText(o, "shown", "可添加的智能体") || kind, ready: optional<boolean>(o, "ready", "可添加的智能体", isBool, "布尔值") ?? false, note: optionalText(o, "note", "可添加的智能体") };
+}
+
+/** `adding-session` 的回复 `{"ok": true}`。 */
+export function parseOk(text: string): Parsed<true> {
+  return parse(text, "添加记录", (o) => {
+    if (o.ok !== true) throw new Bad("服务器没有确认记下添加的对话");
+    return true as const;
+  }, true);
 }
 
 function agentNames(x: unknown): Record<string, AgentName> {
@@ -711,6 +803,9 @@ export function parseChanges(text: string): Parsed<Change[]> {
         source: optionalText(c, "source", what),
         reason: optionalText(c, "reason", what),
         undo: optionalText(c, "undo", what),
+        revert: optionalText(c, "revert", what),
+        session: optionalText(c, "session", what),
+        why: optionalText(c, "why", what),
       };
     }),
   );
@@ -758,11 +853,12 @@ export function isAgentsUnsupported(message: string): boolean {
 
 /** `set` 能改的路径。 */
 export const settingPath = (name: "auto") => `settings.${name}`;
-export const agentPath = (key: string, name: "enabled" | "notes" | "model" | "effort" | "tier" | "company") => `agents.${key}.${name}`;
+export const agentPath = (key: string, name: "enabled" | "model" | "effort") => `agents.${key}.${name}`;
 
 export const setBody = (path: string, value: unknown) => JSON.stringify({ path, value });
 export const participantsBody = (session: string) => JSON.stringify({ session });
 export const talkBody = (id: string) => JSON.stringify({ id });
+export const addingSessionBody = (kind: string, session: string) => JSON.stringify({ kind, session });
 export const undoBody = (id: string) => JSON.stringify({ id });
 export const unlockBody = (agent: string, field: string) => JSON.stringify({ agent, field });
 /** 点了待批准的卡片（by 由服务器记成 ui）。 */
@@ -775,17 +871,6 @@ export function sessionSetBody(session: string, collab: Collab): string {
   if (collab.mode === "none") return JSON.stringify({ session, value: { mode: "none" } });
   const value = { mode: "only", agent: collab.agent, ...(collab.model ? { model: collab.model } : {}), ...(collab.effort ? { effort: collab.effort } : {}) };
   return JSON.stringify({ session, value });
-}
-
-// ---- 校验 ----
-
-/** 说明的字数（按字，不是字节）。 */
-export const notesLength = (text: string): number => [...text].length;
-
-/** 说明太长时的提示；合格返回 null。 */
-export function notesProblem(text: string): string | null {
-  const n = notesLength(text);
-  return n > NOTES_MAX ? `说明最多 ${NOTES_MAX} 字，现在 ${n} 字` : null;
 }
 
 // ---- 显示文字 ----
@@ -940,6 +1025,65 @@ export const agentBrand = (ref: string): AgentBrand | null => {
   return BRANDS.includes(kind) ? (kind as AgentBrand) : null;
 };
 
+/** 没有产品标志的种类画的圆形里写的字：显示名的第一个字（字母大写）；空的写“?”。 */
+export function agentInitial(ref: string): string {
+  const name = agentName(ref.slice(ref.lastIndexOf("/") + 1)).trim();
+  const first = [...name][0];
+  return first ? first.toUpperCase() : "?";
+}
+
+/** 添加超过一天还没收尾的：可能已经放弃了。 */
+export const ADDING_STALE_MS = 24 * 60 * 60 * 1000;
+
+/** 左栏服务器那一组下面的“添加中”一行：`stale` 超过一天（时间读不懂的不算）；有会话编号才能点“看过程”。 */
+export interface AddingRow {
+  kind: string;
+  shown: string;
+  session: string;
+  stale: boolean;
+  text: string;
+}
+
+export function addingRows(adding: AddingItem[], now: number = Date.now()): AddingRow[] {
+  return adding.map((a) => {
+    const started = Date.parse(a.started);
+    const stale = !Number.isNaN(started) && now - started > ADDING_STALE_MS;
+    const state = stale ? "添加中（可能已放弃）" : "添加中";
+    return { kind: a.kind, shown: a.shown || agentName(a.kind), session: a.session, stale, text: a.session ? `${state} · 看过程` : state };
+  });
+}
+
+/** 添加菜单里的各项：服务器给的顺序；已经在服务器上的（登记表里有 `server/<种类>`）不列；`ready` 为假的灰着、旁边写原因。 */
+export interface AddMenuItem {
+  kind: string;
+  shown: string;
+  disabled: boolean;
+  note: string;
+}
+
+export function addMenuItems(addable: AddableItem[] | null, agents: Pick<AgentInfo, "device" | "exec">[]): AddMenuItem[] {
+  const onServer = new Set(agents.filter((a) => a.device === "server").map((a) => a.exec));
+  return (addable ?? [])
+    .filter((a) => !onServer.has(a.kind))
+    .map((a) => ({ kind: a.kind, shown: a.shown || agentName(a.kind), disabled: !a.ready, note: a.ready ? "" : a.note }));
+}
+
+/** 其他智能体的名字最长写多少字。 */
+export const OTHER_NAME_MAX = 40;
+
+/** “其他…”里写的名字：去掉首尾空白；空的、太长、带换行的不行（返回原因）。 */
+export function otherNameProblem(raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return "先写名字";
+  if (/[\r\n]/.test(name)) return "名字写一行";
+  if ([...name].length > OTHER_NAME_MAX) return `名字最多 ${OTHER_NAME_MAX} 个字`;
+  return null;
+}
+
+/** 开“添加”对话时写的第一句；移除同理（技能 add-agent）。 */
+export const addSessionText = (shown: string): string => `把 ${shown.trim()} 加到服务器上（技能 add-agent）`;
+export const removeSessionText = (shown: string): string => `把 ${shown} 从服务器上移除（技能 add-agent）`;
+
 /** 只写时分（按天分组的记录行用）；读不懂写空。 */
 export function clockText(iso: string | undefined): string {
   const d = new Date(iso ?? "");
@@ -986,21 +1130,14 @@ export function agentFlags(a: Pick<AgentInfo, "enabled" | "login" | "pause">): {
   return flags;
 }
 
-/**
- * 权限档（设备页「权限」，用户 12-16 定四档，默认可改）：显示名和说明。服务器上的智能体在沙箱里经挂载做项目，电脑上的
- * 命令逐条把关（规则 → 模型 → 卡片）；设备上的 ChatGPT 改代码照旧每次先出卡片。
- */
-export const TIERS: { value: string; name: string; hint: string }[] = [
-  { value: "research", name: "查资料", hint: "只上网查、回答问题，不接派活" },
-  { value: "read", name: "只读", hint: "项目只读，电脑上只能跑读的命令" },
-  { value: "write", name: "可改", hint: "能改项目里的代码、跑测试；往外发东西、改项目外的文件、用凭据连别的系统、装软件先请示" },
-  { value: "full", name: "完全放开", hint: "电脑上的命令不经把关（照记日志）；服务器上的东西照样看不到" },
-];
-export const tierName = (tier: string): string => TIERS.find((t) => t.value === tier)?.name ?? tier;
+/** 权限档的名字（托管记录用）；每一档能做什么由服务器给（`can`）。 */
+const TIERS: Record<string, string> = { research: "查资料", read: "只读", write: "可改", full: "完全放开" };
+export const tierName = (tier: string): string => TIERS[tier] ?? tier;
 /** 公司项目这一项的值。 */
 export const companyText = (on: boolean): string => (on ? "放行" : "不放行");
-/** 只接讨论（设备上的 grok、反重力）：不显示「权限」「公司项目」；查资料档的也不接派活，但要能改回来。 */
-export const talkOnly = (a: Pick<AgentInfo, "works" | "tier">): boolean => !a.works && a.tier !== "research";
+
+/** 你固定用的模型、思考深度（`locked` 里有它）；没固定是空串，Claude 每次按任务自己选，登记表里剩下的值只给没有 Claude 在场的调用（bot 派活）。 */
+export const pinned = (a: Pick<AgentInfo, "locked" | "model" | "effort">, field: "model" | "effort"): string => (a.locked.includes(field) ? a[field] : "");
 
 /** 设备上的默认模型 / 强度的显示名。 */
 export const defaultChoice = (value: string): string => value || "设备上的默认";
@@ -1030,6 +1167,12 @@ export function groupByDevice(agents: AgentInfo[]): DeviceGroup[] {
     });
 }
 
+/** 服务器上一家都还没有、第一家正在添加：左栏也要有“服务器”这一组，“添加中”才有地方放。 */
+export function withServerGroup(groups: DeviceGroup[], adding: AddingItem[]): DeviceGroup[] {
+  if (!adding.length || groups.some((g) => g.device === "server")) return groups;
+  return [...groups, { device: "server", agents: [], online: true }].sort((a, b) => a.device.localeCompare(b.device));
+}
+
 /** 派活记录的筛选：全部、进行中、排队、完成、失败，其余（过期、撤销、不认识的）算“其他”。 */
 export type RecordFilter = "all" | "started" | "queued" | "done" | "failed" | "other";
 
@@ -1047,23 +1190,14 @@ export function recordFilters(records: Pick<LogRecord, "status">[]): { key: Reco
   return FILTERS.map(([key, label]) => ({ key, label, count: filterRecords(records, key).length })).filter((f) => f.key === "all" || f.count > 0);
 }
 
-/** 某个执行器最近的派活（`log` 里新的在前，保持顺序）。 */
-export const recordsOf = (records: LogRecord[], key: string, limit = 10): LogRecord[] => records.filter((r) => r.agent === key).slice(0, limit);
+/** 两个记录页按智能体筛：全部，再是有记录的各家（多的在前），带条数；正在筛的那家没有记录也列着。`keys` 是每条记录里的智能体，没有的是空串。 */
+export function agentFilters(keys: string[], only: string | null): { key: string; label: string; count: number }[] {
+  const counts = new Map<string, number>(only ? [[only, 0]] : []);
+  for (const key of keys) if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return [{ key: "", label: "全部智能体", count: keys.length }, ...[...counts].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, label: agentText(key), count }))];
+}
 
 /** 当前选中项还在不在（登记表变了，选中的执行器可能没了）：没了回到自动指派。 */
 export function validSel(sel: AgentSel, agents: AgentInfo[]): AgentSel {
   return sel === "auto" || sel === "log" || sel === "changes" || agents.some((a) => a.key === sel) ? sel : "auto";
-}
-
-/** 模型下拉的选项：设备上的默认（空串）+ `models`；当前值不在列表里也要能看到。 */
-export function modelOptions(a: Pick<AgentInfo, "models" | "model">): { value: string; label: string; hint?: string }[] {
-  const options = [{ value: "", label: defaultChoice("") }, ...a.models.map((m) => ({ value: m.id, label: m.id, hint: m.notes || undefined }))];
-  if (a.model && !a.models.some((m) => m.id === a.model)) options.push({ value: a.model, label: a.model });
-  return options;
-}
-
-export function effortOptions(a: Pick<AgentInfo, "efforts" | "effort">): { value: string; label: string }[] {
-  const options = [{ value: "", label: defaultChoice("") }, ...a.efforts.map((e) => ({ value: e, label: e }))];
-  if (a.effort && !a.efforts.includes(a.effort)) options.push({ value: a.effort, label: a.effort });
-  return options;
 }

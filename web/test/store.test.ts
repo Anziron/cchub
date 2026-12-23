@@ -8,6 +8,8 @@ import { recallImage, rememberImage } from "../src/imageCache.ts";
 import { ackReason, firstAsk, userState } from "../src/model.ts";
 import { sidebarStatusSource } from "../src/sidebar.ts";
 import { Store, type Session } from "../src/store.ts";
+import type { Collab } from "../src/agents.ts";
+import { NEW_DRAFT } from "../src/nav.ts";
 
 const recording = (name: string) => readFileSync(new URL(`../../testdata/recordings/${name}/stream.jsonl`, import.meta.url), "utf8").trim().split("\n");
 const INIT = recording("approval")[0];
@@ -285,7 +287,7 @@ test("打开会话时重放的历史额度不盖掉实时额度；之后的实�
 
 // ---- 新会话 ----
 
-test("会话栏、最近和归档筛掉侧边对话；窗格只取本主对话最新的未归档分叉", () => {
+test("会话栏、最近和归档筛掉侧边对话；窗格默认是本主对话最近说过话、没关掉的那个", () => {
   const { store, hub } = setup();
   const sessions = [
     sessionInfo("s2", false, { archived: true }),
@@ -301,7 +303,53 @@ test("会话栏、最近和归档筛掉侧边对话；窗格只取本主对话�
   assert.equal(store.sideSession("s2")?.id, "other");
   assert.equal(store.sideSession("missing"), undefined);
   hub.emit({ type: "sessions", sessions: [sessionInfo("old", true, { parent: "s1", active: 500 })] });
-  assert.equal(store.sideSession("s1")?.id, "new", "旧分叉续聊不会改变创建时间");
+  assert.equal(store.sideSession("s1")?.id, "old", "接着聊了旧的，下次打开就是它");
+});
+
+test("侧边对话的历史：都列着（关掉过的也在），选哪个就一直是哪个；新开一个不关旧的", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [
+    sessionInfo("a", true, { parent: "s1", active: 300 }), sessionInfo("b", false, { parent: "s1", active: 200 }),
+    sessionInfo("closed", false, { parent: "s1", active: 400, archived: true }), sessionInfo("other", false, { parent: "s2", active: 900 }),
+  ] });
+  assert.deepEqual(store.sides("s1").map((s) => s.id), ["closed", "a", "b"], "最近说过话的在前，别的主对话的不算");
+  assert.equal(store.sideSession("s1")?.id, "a");
+
+  store.pickSide(session, "b");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("a", true, { parent: "s1", active: 999 })], features: ["fork"] });
+  assert.equal(store.sideSession("s1")?.id, "b", "选过了，别的那个又说了话也不会自己换过去");
+  assert.equal(hub.of("archive").length, 0);
+
+  store.pickSide(session, "closed");
+  assert.deepEqual(hub.of("archive"), [{ type: "archive", session: "closed", archived: false }], "以前关掉的先恢复，才接得上");
+  assert.equal(store.sideSession("s1")?.id, "closed");
+
+  store.pickSide(session, null);
+  assert.equal(store.sideSession("s1"), undefined, "新开一个：先是空白的");
+  store.forkSession(session, "再问一件别的");
+  const fresh = store.sideSession("s1")!;
+  assert.equal(hub.of("start").at(-1).session, fresh.id, "发出第一句才真的开");
+  assert.ok(!["a", "b", "closed"].includes(fresh.id));
+  assert.equal(hub.of("archive").length, 1, "旧的没被关掉");
+  assert.deepEqual(store.sides("s1").map((s) => s.archived), [false, false, false, false]);
+  assert.equal(store.sideSession("s2")?.id, "other", "各个主对话各选各的");
+});
+
+test("正看着的侧边对话不会自己换掉：别的设备上又开了一个，这边还是原来的", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("a", false, { parent: "s1", active: 300 })] });
+  store.viewSide(store.sideSession("s1")!);
+  assert.equal(hub.of("attach").at(-1).session, "a");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("b", true, { parent: "s1", active: 800 })] });
+  assert.equal(store.sideSession("s1")?.id, "a");
+  // 窗格画完才来认准，这时已经点了新开或换成别的：不切回去。
+  const [b, a] = store.sides("s1");
+  store.pickSide(store.sessions.get("s1")!, null);
+  store.viewSide(a);
+  assert.equal(store.sideSession("s1"), undefined);
+  store.pickSide(store.sessions.get("s1")!, b.id);
+  store.viewSide(a);
+  assert.equal(store.sideSession("s1")?.id, "b");
 });
 
 test("侧边等待审批时在主会话行加前缀，主会话自己的审批优先", () => {
@@ -310,11 +358,23 @@ test("侧边等待审批时在主会话行加前缀，主会话自己的审批�
   const side = store.sideSession("s1")!;
   const request = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
   hub.emit(event(side.id, 1, request));
-  const source = sidebarStatusSource(session, side);
+  const source = sidebarStatusSource(session, [side]);
   assert.equal(source.prefix, "侧边：");
   assert.equal(firstAsk(source.session.thread)?.kind, "approval");
   hub.emit(event(session.id, 1, request));
-  assert.deepEqual(sidebarStatusSource(session, side), { session, prefix: "" });
+  assert.deepEqual(sidebarStatusSource(session, [side]), { session, prefix: "" });
+});
+
+test("有几个侧边对话时，不是正看着的那个在等你，侧栏照样亮，点进去就是它", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("new", false, { parent: "s1", active: 500 }), sessionInfo("old", true, { parent: "s1", active: 200 })] });
+  store.select("s1");
+  assert.equal(store.sideSession("s1")?.id, "new");
+  hub.emit(event("old", 1, recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!));
+  const source = sidebarStatusSource(session, store.sides("s1"));
+  assert.deepEqual([source.session.id, source.prefix], ["old", "侧边："]);
+  store.select(source.session.id);
+  assert.deepEqual([store.selected, store.pane, store.sideSession("s1")?.id], ["s1", "side", "old"]);
 });
 
 // ---- 12-17 侧栏“等你”也认服务器上的智能体等你批准的请示（用户：要和 Claude 的一样，侧栏写着要你干什么） ----
@@ -348,13 +408,13 @@ test("请示和 Claude 的卡片、提醒一起：Claude 自己的卡片先说�
   const side = store.sideSession("s1")!;
   hub.emit(approvalsEvent(agentRequest("side")));
   const waits = (s: Session) => store.waits(s);
-  const source = sidebarStatusSource(session, side, waits);
+  const source = sidebarStatusSource(session, [side], waits);
   assert.deepEqual(source, { session: side, prefix: "侧边：" });
   assert.equal(store.waitHint(source.session), REQUEST_HINT);
   const ask = recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!;
   hub.emit(event(session.id, 1, ask));
   hub.emit(approvalsEvent(agentRequest("s1"), agentRequest("side")));
-  assert.deepEqual(sidebarStatusSource(session, side, waits), { session, prefix: "" }, "主对话自己在等你");
+  assert.deepEqual(sidebarStatusSource(session, [side], waits), { session, prefix: "" }, "主对话自己在等你");
   assert.notEqual(store.waitHint(session), REQUEST_HINT, "Claude 自己的卡片先说");
   assert.ok(store.waitHint(session));
 });
@@ -435,6 +495,7 @@ test("归档主会话同时关闭其所有未归档侧边，恢复时只恢复�
   store.unarchive(session);
   assert.deepEqual(hub.of("archive").slice(3), [{ type: "archive", session: "s1", archived: false }]);
   assert.equal(store.sideSession("s1"), undefined);
+  assert.equal(store.sides("s1").length, 3, "侧边对话在历史里还找得到");
 });
 
 test("新会话：启动、订阅、问模型、设强度、发第一条消息，几秒后刷新列表拿标题", () => {
@@ -597,16 +658,73 @@ test("重放时第一次看到的就是已结束的任务：开始时间未知�
 
 // ---- 窗格和后退 / 前进 ----
 
-test("窗格记在本地，不认识的值不用；关上就删掉", () => {
-  storage.setItem("cchub.pane", "nope");
-  assert.equal(new Store(fakeHub().hub).pane, null);
-  const store = new Store(fakeHub().hub);
-  store.openPane("tasks");
-  assert.equal(storage.getItem("cchub.pane"), "tasks");
-  assert.equal(new Store(fakeHub().hub).pane, "tasks");
+test("右侧窗格每个会话各记各的：没开过的不出现，切回来还在；新会话页单独算", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", true)] });
+  store.select("s1");
+  store.openPane("side");
+  store.select("s2");
+  assert.equal(store.pane, null, "s2 没开过");
   store.togglePane("tasks");
-  assert.equal(store.pane, null);
-  assert.equal(storage.getItem("cchub.pane"), null);
+  store.select("s1");
+  assert.equal(store.pane, "side");
+  store.select(null);
+  assert.equal(store.pane, null, "新会话页也没开过");
+  store.openPane("usage");
+  store.select("s2");
+  assert.equal(store.pane, "tasks");
+  store.togglePane("tasks");
+  assert.equal(store.pane, null, "同一个再点一次关上");
+  store.select("s1");
+  assert.equal(store.pane, "side", "关的是 s2 的，s1 的还开着");
+});
+
+test("窗格记在本地，重开软件还在；不认识的不用，会话没了的清掉；旧版所有会话共用的那一份不再读", () => {
+  storage.setItem("cchub.pane", "side");
+  storage.setItem("cchub.panes", JSON.stringify({ s1: "tasks", s2: "todos", gone: "info", "": 3 }));
+  const { store, hub } = setup();
+  assert.equal(store.pane, null, "新会话页");
+  store.select("s1");
+  assert.equal(store.pane, "tasks");
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", false)] });
+  store.select("s2");
+  assert.equal(store.pane, null, "待办窗格已经没有了");
+  store.openPane("images");
+  assert.deepEqual(JSON.parse(storage.getItem("cchub.panes")!), { s1: "tasks", s2: "images" });
+  store.closePane();
+  store.select("s1");
+  store.closePane();
+  assert.equal(storage.getItem("cchub.panes"), "{}");
+});
+
+test("窗格打开的动画只在你点开时播，切会话不播", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", true)] });
+  store.select("s1");
+  store.openPane("tasks");
+  assert.equal(store.paneFresh, true);
+  store.select("s2");
+  store.select("s1");
+  assert.equal(store.pane, "tasks");
+  assert.equal(store.paneFresh, false);
+});
+
+test("手机上切到一个会话先看对话：上次开着的窗格不盖在上面；点侧边对话的通知照样直接打开它", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s2", true), sessionInfo("side", true, { parent: "s1" })] });
+  const wide = globalThis.matchMedia;
+  Object.defineProperty(globalThis, "matchMedia", { value: () => ({ matches: true }), configurable: true, writable: true });
+  try {
+    store.select("s1");
+    store.openPane("tasks");
+    store.select("s2");
+    store.select("s1");
+    assert.equal(store.pane, null);
+    store.select("side");
+    assert.deepEqual([store.selected, store.pane], ["s1", "side"]);
+  } finally {
+    Object.defineProperty(globalThis, "matchMedia", { value: wide, configurable: true, writable: true });
+  }
 });
 
 test("后退 / 前进：在看过的会话之间来回，跳过已关闭的；走到新位置就丢掉前进那一截", () => {
@@ -916,4 +1034,74 @@ test("后台输出的缓存最多留 16 份，先读的先丢；读不到时记�
   assert.equal(store.execOutputs.has("/tmp/claude-0/-w/s/tasks/b0.output"), false);
   hub.emit({ type: "task_output", path: "/tmp/claude-0/-w/s/tasks/b16.output", text: null, error: "输出文件读取失败，可能已被清理" });
   assert.deepEqual(store.execOutputs.get("/tmp/claude-0/-w/s/tasks/b16.output"), { text: null, error: "输出文件读取失败，可能已被清理" });
+});
+
+// ---- 智能体的专属对话（设备页点开一个智能体，右边和它的对话；设计仓库 plans/agent-tune.md） ----
+
+const OWN = "ag_laptop_codex_mjgv8jk0";
+const registry = (keys: string[], settings: object = {}) => ({
+  type: "agents", op: "list", error: null,
+  json: JSON.stringify({
+    version: 1, settings: { auto: false, tz: "Asia/Shanghai", gate_model: "haiku", ...settings },
+    agents: keys.map((key) => ({
+      key, device: key.split("/")[0], exec: key.split("/")[1], enabled: true, model: "", effort: "", efforts: [], models: [], notes: "", scratch: "", online: true, login: "已登录",
+      tier: "write", company: true, works: true, stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 },
+    })),
+  }),
+});
+
+test("专属对话不进侧栏、找回列表、最近工作区；它等你时算在设备图标的角标里，点通知打开的是设备页里的那个智能体", () => {
+  const { store, hub } = setup();
+  const active = Date.now() / 1000;
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true, { active }), sessionInfo(OWN, true, { cwd: "/home", active }), sessionInfo("ag_laptop_codex_mjgv8jjz", false, { cwd: "/home", active, archived: true })] });
+  assert.deepEqual(store.mainSessions().map((s) => s.id), ["s1"]);
+  assert.deepEqual(store.archivedSessions(), []);
+  assert.deepEqual(store.recentWorkspaces(), ["/work"]);
+  assert.equal(store.ownChats().get("laptop/codex")?.id, OWN);
+  assert.equal(store.agentsWaiting(), 0);
+  hub.emit(event(OWN, 1, recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!));
+  assert.equal(store.agentsWaiting(), 1);
+  store.select(OWN);
+  assert.deepEqual([store.view, store.agents.selected, store.selected], ["agents", "laptop/codex", null]);
+});
+
+test("和智能体说第一句：编号里写着是谁、什么时候开的，标题现成（不用起）；在 /home、默认 Sonnet；不切走，不拿新会话页选的「协同」", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" });
+  store.setCollab(NEW_DRAFT, { mode: "off" } as Collab);
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_766_390_400_000 });
+  store.openOwnChat("laptop/codex", "别让它改代码");
+  const [start] = hub.of("start");
+  assert.deepEqual(start, { type: "start", session: OWN, cwd: "/home", title: "和 laptop 的 ChatGPT 对话", prompt: undefined, model: "sonnet" });
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[OWN, "别让它改代码"]]);
+  assert.equal(store.ownChats().get("laptop/codex")?.id, OWN);
+  assert.deepEqual([store.selected, store.canGo(-1)], [null, false], "不切走，也不进后退历史");
+  assert.deepEqual(hub.of("agents").filter((m) => m.op === "session-set"), []);
+  assert.deepEqual(store.collab(NEW_DRAFT), { mode: "off" }, "选的还在，给真的新会话用");
+});
+
+test("智能体移除了：读到的登记表里没有它，它的专属对话就收起来；登记表读坏了、一个都没有时不动", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "sessions", sessions: [sessionInfo("s1", true), sessionInfo(OWN, false, { cwd: "/home" })] });
+  hub.emit(registry(["laptop/codex", "server/grok"]));
+  hub.emit(registry([]));
+  hub.emit(registry(["server/grok"], { broken: "第 3 行不是 JSON" }));
+  assert.deepEqual(hub.of("archive"), []);
+  hub.emit(registry(["server/grok"]));
+  assert.deepEqual(hub.of("archive"), [{ type: "archive", session: OWN, archived: true }]);
+  assert.equal(store.ownChats().size, 0);
+  hub.emit(registry(["server/grok"]));
+  assert.equal(hub.of("archive").length, 1);
+});
+
+test("对话里改好了智能体的一项（命令输出里有 said）：设备页开着就重读登记表和托管记录，左边马上跟着变；回放历史时不重读", () => {
+  const { store, hub } = setup();
+  hub.emit({ type: "connection", state: "connected" });
+  store.agents.setOpen(true);
+  const line = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: '{"ok": true, "path": "agents.laptop/codex.tier", "value": "read", "said": "项目只能看，不能改"}' }] } });
+  hub.emit({ type: "attached", session: "s1", live: 10 }, event("s1", 3, line));
+  assert.deepEqual(hub.of("agents"), []);
+  hub.emit({ type: "synced", session: "s1" }, event("s1", 11, line));
+  assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes"]);
 });

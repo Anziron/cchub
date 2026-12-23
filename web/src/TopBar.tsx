@@ -2,31 +2,28 @@ import { useEffect, useState } from "react";
 import { canPin, setOnTop } from "./platform.ts";
 import { Dropdown, MenuItem, rowState, sessionStatus, SessionMenu, StateIcon } from "./Common.tsx";
 import { Icon } from "./Icon.tsx";
-import { backgroundTasks, collectChanges, latestPlan, runningTasks } from "./model.ts";
+import { backgroundTasks, collectChanges, runningTasks } from "./model.ts";
 import { sessionImages } from "./logImages.ts";
 import { GLOBAL_PANES, type PaneId } from "./nav.ts";
 import { describeCwd } from "./paths.ts";
 import type { Session, Store } from "./store.ts";
 
-export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", todos: "待办", plan: "方案", info: "会话信息", images: "图片", side: "侧边对话", usage: "使用情况", server: "服务器" };
-const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", todos: "check", plan: "plan", info: "info", images: "image", side: "compose", usage: "chart", server: "server" };
+export const PANE_TITLES: Record<PaneId, string> = { changes: "改动", tasks: "后台任务", info: "会话信息", images: "图片", side: "侧边对话", usage: "使用情况", server: "服务器" };
+const PANE_ICONS: Record<PaneId, string> = { changes: "diff", tasks: "tasks", info: "info", images: "image", side: "compose", usage: "chart", server: "server" };
 
-function sessionHints(session: Session, side?: Session, sideWaits = false): Partial<Record<PaneId, string>> {
+function sessionHints(session: Session, waitingSide?: Session): Partial<Record<PaneId, string>> {
   const thread = session.thread;
   const changes = collectChanges(thread.items);
   const added = changes.reduce((n, c) => n + c.added, 0);
   const removed = changes.reduce((n, c) => n + c.removed, 0);
   const tasks = backgroundTasks(thread).length;
   const running = runningTasks(thread).length;
-  const done = thread.todos.filter((t) => t.status === "completed").length;
   const images = sessionImages(thread.items).length;
   return {
     changes: changes.length ? `+${added} −${removed}` : undefined,
     tasks: tasks ? (running ? `${running} 个运行中` : `${tasks}`) : undefined,
-    todos: thread.todos.length ? `${done} / ${thread.todos.length}` : undefined,
-    plan: latestPlan(thread) ? "有" : undefined,
     images: images ? `${images}` : undefined,
-    side: side && sideWaits ? sessionStatus(side) : undefined,
+    side: waitingSide && sessionStatus(waitingSide),
   };
 }
 
@@ -35,8 +32,11 @@ function PaneMenu({ store, session }: { store: Store; session?: Session }) {
   const running = session ? runningTasks(session.thread).length : 0;
   const all = Object.keys(PANE_TITLES) as PaneId[];
   const own = session ? all.filter((id) => !GLOBAL_PANES.includes(id)) : [];
+  // 有侧边对话在等你时，点“侧边对话”直接打开那一个。
+  const waitingSide = session && store.sides(session.id).find((s) => !s.archived && store.waits(s));
+  const open = (id: PaneId) => (id === "side" && waitingSide && store.pane !== "side" ? store.select(waitingSide.id) : store.togglePane(id));
   const item = (id: PaneId, hints: Partial<Record<PaneId, string>>, close: () => void) => (
-    <MenuItem key={id} icon={PANE_ICONS[id]} label={PANE_TITLES[id]} hint={hints[id]} checked={store.pane === id ? true : undefined} onClick={() => { close(); store.togglePane(id); }} />
+    <MenuItem key={id} icon={PANE_ICONS[id]} label={PANE_TITLES[id]} hint={hints[id]} checked={store.pane === id ? true : undefined} onClick={() => { close(); open(id); }} />
   );
   return (
     <Dropdown
@@ -46,8 +46,7 @@ function PaneMenu({ store, session }: { store: Store; session?: Session }) {
     >
       {(close) => {
         // 摘要要遍历全部条目并拆分 Edit/Write 全文，只在菜单展开时算，不随每个事件重算。
-        const side = session ? store.sideSession(session.id) : undefined;
-        const hints = session ? sessionHints(session, side, !!side && store.waits(side)) : {};
+        const hints = session ? sessionHints(session, waitingSide) : {};
         return (
           <>
             {own.map((id) => item(id, hints, close))}

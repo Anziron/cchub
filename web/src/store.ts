@@ -3,8 +3,10 @@ import type { SessionInfo } from "./generated/SessionInfo.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
 import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
-import { sortKey, waitHint, waitsFor } from "./sidebar.ts";
-import { pendingText } from "./groupChat.ts";
+import { SERVER_DEVICE, SERVER_GROUP, sortKey, waitHint, waitsFor } from "./sidebar.ts";
+import { mergeWorkspaces, projectsOn } from "./workspaces.ts";
+import { ownChatId, ownChatOf, ownChats } from "./agentPage.ts";
+import { pendingText, whoText } from "./groupChat.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
 import { afterTurn, confirmInserted, joinQueued, joinQueuedImages, settleCancel, settleInsert, type Queued } from "./queue.ts";
@@ -15,7 +17,7 @@ import { DropMounts, type DropRef } from "./paths.ts";
 import { choiceAck, controlNotice, inputNotice, replyAck, resumeChoice, startModel, userAck, type AckResult } from "./uplink.ts";
 import { saved, savedModels, stampContextWindows, stampTaskTimes, withoutPending, withPending } from "./storage.ts";
 import type { Collab } from "./agents.ts";
-import { asPane, History, NEW_DRAFT, type PaneId } from "./nav.ts";
+import { asPanes, History, NEW_DRAFT, type PaneId } from "./nav.ts";
 import { defaultCollab } from "./collab.ts";
 import { BotStore } from "./botStore.ts";
 import { AgentsStore } from "./agentsStore.ts";
@@ -119,6 +121,8 @@ export class Store {
   features: string[] = [];
   sessions = new Map<string, Session>();
   private children = new Map<string, Set<Session>>();
+  /** 每个主对话的侧边对话窗格里选中的那个；null 是点了“新开一个”、还没发第一句。没有的按 `sideSession` 的默认。 */
+  private sidePick = new Map<string, string | null>();
   selected: string | null = null;
   memAvailableMb: number | null = null;
   error: string | null = null;
@@ -130,8 +134,10 @@ export class Store {
   defaults = saved.defaults.get();
   private pending = saved.pending.get();
   limits = cachedLimits(saved.limits.get());
-  /** 右侧窗格：改动、后台任务、待办、方案、会话信息。记在本地，切换会话时保留。 */
-  pane: PaneId | null = isNarrow() ? null : asPane(saved.pane.get());
+  /** 右侧窗格，每个会话各记各的（12-22 用户定：一个会话开了，别的不跟着弹），记在本地；窄屏打开时不恢复。 */
+  private panes = isNarrow() ? {} : asPanes(saved.panes.get());
+  /** 窗格是刚点开的，播一次滑入；切会话带出来的不播。 */
+  paneFresh = false;
   /** 详细档：工具调用逐条展开显示，不合并（Ctrl+O 切换）。 */
   verbose = saved.verbose.get();
   /** 窄屏下会话列表是否展开，手机上打开 App 先看列表。 */
@@ -167,6 +173,7 @@ export class Store {
   cache: { open: boolean; info: CacheInfo | null; busy: CacheOp | null; error: string | null } = { open: false, info: null, busy: null, error: null };
   /** 新会话要用的工作区，服务器上的路径。 */
   cwd = saved.cwd.get();
+  private workspaces = saved.workspaces.get();
   showWorkspace = false;
   browse: BrowseState = { device: null, path: null, parent: null, entries: [], error: null, loading: false };
   mounting = false;
@@ -328,23 +335,15 @@ export class Store {
     });
   }
 
+  /** 一个还什么都没有的会话（不在 `sessions` 里）。智能体的专属对话说第一句之前，页面上也先用它。 */
+  blankSession(id: string): Session {
+    return { id, title: "", running: false, updated: 0, active: null, logUpdated: 0, archived: false, syncing: false, deviceOnline: true, attached: false, thread: newThread(), queue: [] };
+  }
+
   private session(info: SessionInfo): Session {
     let session = this.sessions.get(info.id);
     if (!session) {
-      session = {
-        id: info.id,
-        title: info.title ?? "未命名会话",
-        running: false,
-        updated: 0,
-        active: info.active,
-        logUpdated: 0,
-        archived: false,
-        syncing: false,
-        deviceOnline: true,
-        attached: false,
-        thread: newThread(),
-        queue: [],
-      };
+      session = { ...this.blankSession(info.id), title: info.title ?? "未命名会话", active: info.active };
       this.sessions.set(info.id, session);
     }
     if (info.parent && !session.parent) {
@@ -359,12 +358,34 @@ export class Store {
     return session;
   }
 
+  /** 一个主对话的侧边对话，最近说过话的在前；关掉过的也在（窗格右上角的历史）。 */
+  sides(parent: string): Session[] {
+    return [...(this.children.get(parent) ?? [])].sort((a, b) => sortKey(b) - sortKey(a));
+  }
+
+  /** 侧边对话窗格里显示的那个：选过的；没选过就是最近说过话、没关掉的。点了“新开一个”、还没发第一句时没有。 */
   sideSession(parent: string): Session | undefined {
-    let latest: Session | undefined;
-    for (const side of this.children.get(parent) ?? []) {
-      if (!side.archived && (!latest || (side.forkedAt ?? 0) > (latest.forkedAt ?? 0))) latest = side;
+    const pick = this.sidePick.get(parent);
+    if (pick === null) return undefined;
+    const sides = this.sides(parent);
+    return sides.find((s) => s.id === pick) ?? sides.find((s) => !s.archived);
+  }
+
+  /** 侧边对话窗格换到以前的一个（关掉过的先恢复，才接得上）；null 是新开一个，发出第一句时才真的分叉。旧的都不关。 */
+  pickSide(main: Session, id: string | null): void {
+    const side = id ? this.sessions.get(id) : undefined;
+    if (side?.archived) {
+      side.archived = false;
+      void this.send({ type: "archive", session: side.id, archived: false });
     }
-    return latest;
+    this.sidePick.set(main.id, id);
+    this.changed();
+  }
+
+  /** 窗格里显示着这个侧边对话：订阅它，并认准它（别的设备上又开了新的，也不会自己换过去）；已经换成别的、点了新开的不动。 */
+  viewSide(side: Session): void {
+    if (this.sideSession(side.parent!) === side) this.sidePick.set(side.parent!, side.id);
+    this.attach(side);
   }
 
   /** 侧栏的“等你”：Claude 的卡片、提醒，或这个对话里服务器上的智能体等你批准的请示（`sidebar.ts` 的 `waitsFor`）。 */
@@ -382,8 +403,19 @@ export class Store {
     return !!session.parent && this.sessions.has(session.parent);
   }
 
+  /** 会话栏里的会话：不含侧边对话、智能体的专属对话。 */
   mainSessions(archived = false): Session[] {
-    return [...this.sessions.values()].filter((s) => !this.isSide(s) && s.archived === archived);
+    return [...this.sessions.values()].filter((s) => !this.isSide(s) && !ownChatOf(s.id) && s.archived === archived);
+  }
+
+  /** 每个智能体的专属对话（设备页里它右边的那个，见 `agentPage.ts`），按 `<设备>/<种类>`。 */
+  ownChats(): Map<string, Session> {
+    return ownChats(this.sessions.values());
+  }
+
+  /** 有几个专属对话在等你：图标栏「设备」的角标。 */
+  agentsWaiting(): number {
+    return [...this.ownChats().values()].filter((s) => this.waits(s)).length;
   }
 
   /** hubd 说它支持这个功能（见 `features`）。 */
@@ -426,6 +458,9 @@ export class Store {
           // 运行中的都订阅，这样才能知道哪个在等人决定。
           if (info.running || info.id === this.selected) this.attach(session);
         }
+        this.rememberWorkspaces([...this.sessions.values()].filter((s) => !ownChatOf(s.id)));
+        // 会话目录被清理掉的，记着的窗格也不留。
+        for (const id of Object.keys(this.panes)) if (id !== NEW_DRAFT && !this.sessions.has(id)) this.setPane(id, null);
         {
           // 窗口一打开就更新模型列表，新会话页也要用。
           const running = event.sessions.find((info) => info.running);
@@ -450,6 +485,8 @@ export class Store {
           // 不改 active：事件到达不能影响侧边栏顺序。
           session.updated = Math.floor(Date.now() / 1000);
           if (session.queue.length) this.settleQueue(session, interrupting);
+          // 对话里改好了智能体的一项（`cc-agents` 的输出里有 said，在结果里是转义过的）；回放的历史不算。
+          if (!session.syncing && event.payload.includes('\\"said\\"')) this.agents.tuned();
         }
         break;
       }
@@ -535,6 +572,7 @@ export class Store {
         break;
       case "agents":
         this.agents.onEvent(event);
+        if (event.op === "list") this.closeRemoved();
         break;
       case "images":
         // 等着的缩略图自己刷新，不用重画整个界面。
@@ -563,6 +601,16 @@ export class Store {
           }
         }
         break;
+    }
+  }
+
+  /** 智能体移除了（登记表里没有它了）：它的专属对话跟着关掉。登记表读坏了、是空的不算。 */
+  private closeRemoved(): void {
+    const list = this.agents.list.data;
+    if (!list?.agents.length || list.settings.broken) return;
+    for (const s of this.sessions.values()) {
+      const agent = s.archived ? null : ownChatOf(s.id);
+      if (agent && !list.agents.some((a) => a.key === agent)) this.archiveOne(s);
     }
   }
 
@@ -754,20 +802,33 @@ export class Store {
     void this.send({ type: "attach", session: session.id, after: 0 });
   }
 
-  /** `fromHistory`：后退 / 前进触发的切换，不再记进历史。bot 键（`@<bot>`，通知点开、后退前进）打开 bot 对话。 */
+  /**
+   * `fromHistory`：后退 / 前进触发的切换，不再记进历史。bot 键（`@<bot>`，通知点开、后退前进）打开 bot 对话；智能体的专属对话
+   * （通知点开）打开「设备」页里的它。
+   */
   select(id: string | null, fromHistory = false): void {
     if (isBotKey(id)) {
       this.openBot(id, fromHistory);
       return;
     }
+    const agent = id && ownChatOf(id);
+    if (agent) {
+      this.openAgents(agent);
+      return;
+    }
     this.setView("home");
     // 侧边对话不单独打开：打开它的主对话，侧边对话在右侧窗格里。
     const target = id ? this.sessions.get(id) : undefined;
-    if (target?.parent && this.isSide(target)) {
-      id = target.parent;
+    const side = target && this.isSide(target) ? target : undefined;
+    if (side) id = side.parent!;
+    this.selected = id;
+    this.paneFresh = false;
+    // 窄屏上窗格盖住整个对话：切过去先看对话，点通知进来时卡片才看得见。
+    if (isNarrow()) this.setPane(id, null);
+    if (side) {
+      this.pickSide(this.sessions.get(id!)!, side.id);
       this.openPane("side");
     }
-    this.selected = id;
     if (!fromHistory) this.history.remember(id);
     this.showSettings = false;
     this.showDrawer = false;
@@ -901,11 +962,18 @@ export class Store {
     this.changed();
   }
 
-  /** 选择工作区弹窗：顺带刷新设备在线状态（设备列表里显示）。 */
-  openWorkspace(): void {
+  /** 新会话页换设备：选上这台最近用过的项目；一个都没用过就直接打开它的文件夹，没选的话还是原来的。 */
+  chooseDevice(device: string): void {
+    const last = projectsOn(this.recentWorkspaces(), device)[0];
+    if (last) this.chooseWorkspace(last.cwd);
+    else this.openWorkspace(device);
+  }
+
+  /** 打开文件夹弹窗：带 `device` 直接进那台设备，不带先选设备。顺带刷新设备在线状态（设备列表里显示）。 */
+  openWorkspace(device?: string): void {
     this.showWorkspace = true;
     this.mountError = null;
-    this.browseTo(null, null);
+    this.browseTo(device === SERVER_GROUP ? SERVER_DEVICE : device ?? null, null);
     this.requestDevices();
   }
 
@@ -933,14 +1001,19 @@ export class Store {
     this.cwd = cwd;
     this.showWorkspace = false;
     saved.cwd.set(cwd);
+    // 新打开的文件夹马上进列表；用过的不动，不然点一下就换了位置。
+    if (!this.workspaces[cwd]) this.rememberWorkspaces([{ cwd, updated: Date.now() / 1000 }]);
     this.changed();
   }
 
-  /** 选过的工作区，最近用过的在前。临时目录是测试留下的，不列出来。 */
+  private rememberWorkspaces(sessions: Iterable<{ cwd?: string; updated: number; active?: number | null }>): void {
+    this.workspaces = mergeWorkspaces(this.workspaces, sessions, Date.now() / 1000);
+    saved.workspaces.set(this.workspaces);
+  }
+
+  /** 用过的项目目录，最近用过的在前。 */
   recentWorkspaces(): string[] {
-    const sessions = [...this.sessions.values()].sort((a, b) => sortKey(b) - sortKey(a));
-    const cwds = sessions.flatMap((s) => (s.cwd && !s.cwd.startsWith("/tmp/") ? [s.cwd] : []));
-    return [...new Set(cwds)];
+    return Object.keys(this.workspaces);
   }
 
   private sendUser(session: Session, text: string, images: MessageImage[] = []): void {
@@ -1065,8 +1138,9 @@ export class Store {
     if (!isDraftKey(key)) this.agents.loadSession(key);
   }
 
-  newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): void {
-    this.startSession(text, cwd, model, effort, images);
+  /** 开一个新对话并切过去；返回它的会话编号（设备页“添加智能体”要把编号记到服务器上）。 */
+  newSession(text: string, cwd: string, model: string, effort?: string, images: MessageImage[] = []): string {
+    return this.startSession(text, cwd, model, effort, images);
   }
 
   forkSession(parent: Session, text: string, images: MessageImage[] = [], model = parent.thread.model, effort: string | null | undefined = parent.thread.effort): void {
@@ -1077,32 +1151,40 @@ export class Store {
     }
     const existing = this.sideSession(parent.id);
     if (existing) this.sendText(existing, text, images);
-    else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, parent);
+    else this.startSession(text, parent.cwd ?? parent.thread.cwd, model, effort ?? undefined, images, { parent });
   }
 
-  private startSession(text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], parent?: Session): void {
+  /** 和一个智能体说第一句：开它的专属对话（听懂、改设置、替你问它的是 Claude，照技能 `tune-agent`；「协同」由服务器固定成只用它）。 */
+  openOwnChat(agent: string, text: string, images: MessageImage[] = []): void {
+    this.startSession(text, "/home", "sonnet", undefined, images, { agent });
+  }
+
+  private startSession(
+    text: string, cwd: string | undefined, model: string | undefined, effort: string | undefined, images: MessageImage[], { parent, agent }: { parent?: Session; agent?: string } = {},
+  ): string {
     const now = Date.now();
-    const id = (parent ? `side-${now}-` : "") + crypto.randomUUID();
+    const id = agent ? ownChatId(agent, now) : (parent ? `side-${now}-` : "") + crypto.randomUUID();
     // 草稿里「协同」选过的先存到新会话的 ID 上再启动：服务器上第一轮就用得上（选过自动的也存：新对话默认关时照样开着）；
     // 没动过的跟默认，不存。没连上时发不出去：草稿留着，重连后再开还在。
     const draftKey = parent ? `side:${parent.id}` : NEW_DRAFT;
-    const collab = this.collabDrafts.get(draftKey);
+    const collab = agent ? undefined : this.collabDrafts.get(draftKey);
     if (collab && this.connection === "connected") {
       this.collabDrafts.delete(draftKey);
       this.agents.setSession(id, collab);
     }
-    const title = text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
+    const title = agent ? `和 ${whoText(agent)} 对话` : text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
     const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });
     session.cwd = cwd;
     session.running = true;
     session.attached = true;
-    if (!parent) {
+    if (parent) this.sidePick.set(parent.id, id);
+    else if (!agent) {
       this.selected = id;
       this.history.remember(id);
       this.showDrawer = false;
     }
     // 第一条消息交给 hubd 在后台概括成标题（`/` 命令不概括），几秒后刷新列表拿到。
-    const prompt = text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
+    const prompt = agent || text.trimStart().startsWith("/") || !text.trim() ? undefined : text;
     const fork = parent && { resume: parent.thread.claudeSessionId, fork: true, parent: parent.id };
     void this.send({ type: "start", session: id, cwd, title, prompt, model: startModel(model), ...fork });
     if (prompt) for (const delay of TITLE_REFRESH_MS) setTimeout(() => this.refresh(), delay);
@@ -1116,6 +1198,7 @@ export class Store {
     this.sendUser(session, text, images);
     this.refresh();
     this.changed();
+    return id;
   }
 
   sendText(session: Session, text: string, images: MessageImage[] = []): void {
@@ -1326,6 +1409,8 @@ export class Store {
     for (const child of this.children.get(session.id) ?? []) {
       if (!child.archived) this.archiveOne(child);
     }
+    this.sidePick.delete(session.id);
+    this.setPane(session.id, null);
     this.changed();
   }
 
@@ -1386,9 +1471,20 @@ export class Store {
     return this.mainSessions(true).sort((a, b) => sortKey(b) - sortKey(a));
   }
 
+  /** 当前会话（或新会话页）开着的右侧窗格。 */
+  get pane(): PaneId | null {
+    return this.panes[this.selected ?? NEW_DRAFT] ?? null;
+  }
+
+  private setPane(id: string | null, pane: PaneId | null): void {
+    if (pane) this.panes[id ?? NEW_DRAFT] = pane;
+    else delete this.panes[id ?? NEW_DRAFT];
+    saved.panes.set(this.panes);
+  }
+
   openPane(pane: PaneId): void {
-    this.pane = pane;
-    saved.pane.set(pane);
+    this.paneFresh = this.pane !== pane;
+    this.setPane(this.selected, pane);
     this.changed();
   }
 
@@ -1399,9 +1495,8 @@ export class Store {
   }
 
   closePane(): void {
-    this.pane = null;
+    this.setPane(this.selected, null);
     this.taskOutput = null;
-    saved.pane.clear();
     this.changed();
   }
 

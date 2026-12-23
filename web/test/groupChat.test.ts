@@ -61,15 +61,17 @@ function shape(entries: GroupEntry[]): string[] {
         return `result ${e.agent}`;
       case "request":
         return `request ${e.approval.id}`;
+      case "change":
+        return `${e.head ? "Claude> " : ""}✓ ${e.said}${e.undone ? "（已改回）" : ""}`;
     }
   });
 }
 
-function entries(items: Item[], extra: { approvals?: Approval[]; output?: (path: string) => string | undefined; phase?: "idle" | "tool" } = {}) {
+function entries(items: Item[], extra: { approvals?: Approval[]; output?: (path: string) => string | undefined; phase?: "idle" | "tool"; quiet?: boolean } = {}) {
   const thread = newThread();
   thread.items.push(...items);
   thread.phase = extra.phase ?? "idle";
-  return groupEntries(groupTools(thread.items), { thread, approvals: extra.approvals ?? [], output: extra.output });
+  return groupEntries(groupTools(thread.items), { thread, approvals: extra.approvals ?? [], output: extra.output, quiet: extra.quiet });
 }
 
 test("有一次认得出的派活或讨论才算群聊；普通对话、只在文字里提到 cc-exec 的不算", () => {
@@ -93,6 +95,22 @@ test("Claude 那一段前面标 Claude：用户消息、别家的话之后的第
   ];
   assert.deepEqual(shape(entries(items)), [
     "u1", "Claude> t1", "fold(g-w1,ask)", "answer laptop/codex", "answer server/antigravity", "Claude> t2", "r1", "u2", "n1", "Claude> t3",
+  ]);
+});
+
+test("答完的提问在原位算你说的话：把 Claude 收起的过程分成前后两行，后面的第一样东西再标 Claude；还在等的提问只有卡片", () => {
+  const question = { questions: [{ question: "现在登录吗？", header: "登录", options: [{ label: "现在登录" }] }] };
+  const items: Item[] = [
+    user("u1", "问问别家，再帮我登录"),
+    bash("ask", "cc-exec ask auto .cc/q.md", talkOut),
+    text("t1", "先装上。"),
+    tool("w1", "Bash", { command: "ls" }, "ok"),
+    { ...tool("q1", "AskUserQuestion", question, "Your questions have been answered: …"), answers: { "现在登录吗？": "现在登录" } },
+    tool("w2", "Bash", { command: "ls" }, "ok"),
+    tool("q2", "AskUserQuestion", question),
+  ];
+  assert.deepEqual(shape(entries(items)), [
+    "u1", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity", "Claude> t1", "fold(w1)", "q1", "Claude> fold(w2)",
   ]);
 });
 
@@ -247,6 +265,15 @@ test("Claude 一段里开头的话、最后的话照常显示，中间跑的命�
   assert.equal(fold.live, null);
 });
 
+test("没写用哪个模型、没发出去的那次（12-22）只算 Claude 的一步：不算问过，也不算没成", () => {
+  const unsent = "Exit code 2\ncc-exec: 这次什么都没发出去：没写用哪个模型。用哪个由你按这次的任务挑。对象写成 server/antigravity:<模型>，重发。\nserver/antigravity 能选的：\n- gemini-helium-<low|high>：日常小活";
+  const answered = `讨论 ${TALK_ID} 第 1 轮：问 server/antigravity（按写的）\n\n==== server/antigravity（gemini-helium-high），用时 11 秒 ====\n用 ss。\n\n讨论编号 ${TALK_ID}。`;
+  const got = entries([user("u1", "问问"), ask("a0", "cc-exec ask gemini q.md", unsent, true), ask("a1", "cc-exec ask gemini:gemini-helium-high q.md", answered)]);
+  const fold = got.find((e) => e.kind === "process");
+  assert.ok(fold?.kind === "process");
+  assert.equal(fold.summary, "用了 1 个工具，问 Antigravity");
+});
+
 test("摘要：只问了一家写它的名字；派活写“派某家干活”；排队的单独计数；只有思考、进展的写“进展”", () => {
   const oneOut = `讨论 ${TALK_ID} 第 1 轮：问 server/antigravity（按写的）\n\n==== server/antigravity（默认模型），用时 11 秒 ====\n用 ss -tulpn。\n\n讨论编号 ${TALK_ID}。`;
   const one = entries([user("u1", "问问"), tool("w1", "Write", { file_path: "/x/q.md", content: "# 问题" }, "ok"), ask("a1", "cc-exec ask gemini q.md", oneOut)]);
@@ -340,4 +367,46 @@ test("还在跑的派活：这台客户端看到过在等你点的请示，定�
   assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked] })), ["u1", "Claude> fold(run)"], "没看到过在等的照旧按开始时间筛");
   thread.tasks.clear();
   assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [clicked], seen })), ["u1", "Claude> fold(run)", "request a-20261216-062130-0f1e2d"], "没有开始时间也留着");
+});
+
+test("改智能体的那一步画成“✓”小条：不收进过程、放在它后面；后来又改回去的（撤最近那次）、记了又忘掉的标出来；只回一个“。”的不显示", () => {
+  const set = (id: string, tier: string, said: string, verb = "set") =>
+    bash(id, verb === "set" ? `cc-agents set agents.laptop/codex.tier '"${tier}"'` : "cc-agents revert laptop/codex", JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", value: tier, said }));
+  const memory = (id: string, verb: string, said: string) => bash(id, `cc-agents memory laptop/codex ${verb} '改接口要改文档'`, JSON.stringify({ ok: true, key: "laptop/codex", memory: [], said }));
+  const items: Item[] = [
+    user("u1", "别让它改代码"),
+    bash("b1", "cc-agents list --json", "{}"),
+    set("s1", "read", "项目只能看，不能改"),
+    text("t1", "以后它只看、不动手。"),
+    { kind: "turn", id: "r1", durationMs: 1000 },
+    user("u2", "只让它查资料，再记住改接口要改文档"),
+    set("s2", "research", "只查资料，不接项目里的活"),
+    memory("m1", "add", "记住：改接口要改文档"),
+    user("u3", "这两个都不要了"),
+    set("s3", "read", "项目只能看，不能改", "revert"),
+    memory("m2", "drop", "忘掉：改接口要改文档"),
+    user("u4", "它怎么看？"),
+    bash("ask", "cc-exec ask laptop/codex q.md", talkOut),
+    text("t2", "。"),
+  ];
+  assert.deepEqual(shape(entries(items)), [
+    "u1", "Claude> fold(b1)", "✓ 项目只能看，不能改", "t1", "r1",
+    "u2", "Claude> ✓ 只查资料，不接项目里的活（已改回）", "✓ 记住：改接口要改文档（已改回）",
+    "u3", "Claude> ✓ 项目只能看，不能改", "✓ 忘掉：改接口要改文档",
+    "u4", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity",
+  ]);
+});
+
+test("智能体的专属对话（quiet）：过程不摆出来，标志留给后面看得见的那一条；别家的话前面不留空的 Claude", () => {
+  const items: Item[] = [
+    user("u1", "别让它改代码"),
+    bash("b1", "cc-agents list --json", "{}"),
+    bash("s1", `cc-agents set agents.laptop/codex.tier '"read"'`, JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", value: "read", said: "项目只能看，不能改" })),
+    text("t1", "以后它只看、不动手。"),
+    user("u2", "它怎么看？"),
+    bash("ask", "cc-exec ask laptop/codex q.md", talkOut),
+    text("t2", "。"),
+  ];
+  const shown = entries(items, { quiet: true }).filter((e) => !(e.kind === "process" && e.quiet));
+  assert.deepEqual(shape(shown), ["u1", "Claude> ✓ 项目只能看，不能改", "t1", "u2", "answer laptop/codex", "answer server/antigravity"]);
 });

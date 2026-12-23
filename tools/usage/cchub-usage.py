@@ -6,11 +6,14 @@ stdout 只输出一行 JSON（格式见 docs / 前端“使用情况”窗格）
 """
 import argparse
 import fcntl
+import http.client
 import json
 import os
+import re
 import sys
 import tempfile
 import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 
 CACHE_VERSION = 2
@@ -18,6 +21,13 @@ CACHE_VERSION = 2
 OUTPUT_VERSION = 2
 # 一个桶的数值字段顺序：回复数、input、output、cacheWrite、cacheRead
 M, I, O, CW, CR = range(5)
+
+PRICE_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+# 价格表各列的表头，按用量四项的顺序：输入、输出、缓存写入（CLI 写的几乎都是 1 小时的）、缓存读取。
+PRICE_COLUMNS = ("Base input tokens", "Output tokens", "1h cache writes", "Cache hits and refreshes")
+PRICE_TIMEOUT = 5  # 秒；取不到不能拖住统计
+PRICE_MAX_AGE = 24 * 3600
+PRICE_RETRY = 3600
 
 
 def parse_ts_hour(ts):
@@ -215,13 +225,44 @@ def save_cache(path, cache):
         raise
 
 
-def build_output(cache, tz):
+def opened_dir(folder, cwd):
+    """会话打开时的目录：`cwd` 自己或它的某一级上级，换名后等于存记录的文件夹名 `folder`；都不是时返回 None。
+    CLI 按打开时的目录存记录，文件夹名是把路径里字母数字以外的字符都换成 `-`。"""
+    while cwd and cwd != os.path.dirname(cwd):
+        if re.sub(r"[^A-Za-z0-9]", "-", cwd) == folder:
+            return cwd
+        cwd = os.path.dirname(cwd)
+    return None
+
+
+def project_dirs(cache, root):
+    """{(记录文件, 回复时所在的目录): 算给哪个项目}。
+
+    会话中途会 cd 进子文件夹，或去改项目外面的目录，都算会话打开时的项目，和侧栏的归属一致。
+    不同路径换名后可能同名（中文都变成 `-`），所以先看这个文件自己的目录，再看同文件夹的其他会话，
+    还是定不下来就保留原目录。在输出时推算，缓存格式不变，已被 CLI 清理的会话也能归位。"""
+    cwds, opened = {}, {}
+    for path, ent in list(cache["files"].items()) + list(cache.get("gone", {}).items()):
+        folder = os.path.relpath(path, root).split(os.sep)[0]
+        cwds[path] = {cwd: opened_dir(folder, cwd) for b in ent["buckets"].values() for cwd in b["projects"]}
+        opened.setdefault(folder, set()).update(d for d in cwds[path].values() if d)
+    result = {}
+    for path, dirs in cwds.items():
+        own = {d for d in dirs.values() if d}
+        known = own or opened[os.path.relpath(path, root).split(os.sep)[0]]
+        only = next(iter(known)) if len(known) == 1 else None
+        for cwd, d in dirs.items():
+            result[path, cwd] = d or (cwd and only) or cwd
+    return result
+
+
+def build_output(cache, tz, root):
     shift = timedelta(hours=round(tz / 60))  # 半小时时区四舍五入到小时
     days = {}
     day_sessions = {}
     parsed = {}
-    entries = list(cache["files"].values()) + list(cache.get("gone", {}).values())
-    for fi, ent in enumerate(entries):
+    project_of = project_dirs(cache, root)
+    for path, ent in list(cache["files"].items()) + list(cache.get("gone", {}).items()):
         for hk, b in ent["buckets"].items():
             lt = parsed.get(hk)
             if lt is None:
@@ -249,13 +290,16 @@ def build_output(cache, tz):
                 for x in range(4):
                     m[x] += v[x]
                 d["hourTokens"].setdefault(k, [0] * 24)[lt.hour] += v[0] + v[1] + v[2] + v[3]
-            for k, v in b["projects"].items():
-                d["projects"][k] = d["projects"].get(k, 0) + v
-            # 缓存里只按项目记了回复数。桶按文件和小时分，一个会话文件通常只有一个目录，
-            # 这时整桶的 token 都归它（精确）；偶尔有多个目录时按回复数分摊（近似）。
+            projects = {}
+            for cwd, v in b["projects"].items():
+                pk = project_of[path, cwd]
+                projects[pk] = projects.get(pk, 0) + v
+            # 缓存里只按目录记了回复数。桶按文件和小时分，一个会话文件归位后通常只有一个项目，
+            # 这时整桶的 token 都归它（精确）；定不下来、还有多个目录时按回复数分摊（近似）。
             # 在输出时推算，缓存格式不变，已被 CLI 清理的会话也有数据。
-            total = sum(b["projects"].values())
-            for pk, count in b["projects"].items():
+            total = sum(projects.values())
+            for pk, count in projects.items():
+                d["projects"][pk] = d["projects"].get(pk, 0) + count
                 share = count / total if total else 0
                 pt = d["projectTokens"].setdefault(pk, {})
                 for k, v in b["models"].items():
@@ -264,7 +308,7 @@ def build_output(cache, tz):
                         m[x] += v[x] * share
             d["hours"][lt.hour] += n[M]
             if ent.get("main") and n[M] > 0:
-                day_sessions.setdefault(date, set()).add(fi)
+                day_sessions.setdefault(date, set()).add(path)
     for date, s in day_sessions.items():
         days[date]["sessions"] = len(s)
     for d in days.values():
@@ -279,11 +323,59 @@ def build_output(cache, tz):
     }
 
 
+def parse_prices(text):
+    """官方价目页（Markdown）里的模型价格表 -> {模型 ID: 每百万 token 的美元价，顺序同 PRICE_COLUMNS}。
+    按表头认列；认不出来的行跳过。同一个模型按提示长度分档时取第一档。"""
+    prices, cols = {}, None
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not line.startswith("|"):
+            cols = None
+        elif all(c in cells for c in PRICE_COLUMNS):
+            cols = [cells.index(c) for c in PRICE_COLUMNS]
+        elif cols and len(cells) > max(cols):
+            name = re.match(r"Claude ([A-Z][a-z]+) (\d+(?:\.\d+)?)(?: \(|$)", cells[0])
+            values = [re.match(r"\$(\d+(?:\.\d+)?) / MTok", cells[c]) for c in cols]
+            if name and all(values):
+                mid = "claude-%s-%s" % (name[1].lower(), name[2].replace(".", "-"))
+                prices.setdefault(mid, [float(v[1]) for v in values])
+    return prices
+
+
+def load_prices(path, url, used):
+    """价格缓存 {"fetchedAt", "triedAt", "prices"}。每天从官方价目页取一次；`used` 里有模型还没价格时
+    （新模型刚上线）不等满一天。两次尝试至少隔 1 小时；取不到就沿用上次的，页面上撤掉的模型价格也留着。"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = {"fetchedAt": 0, "triedAt": 0, "prices": {}}
+    now = int(time.time())
+    missing = any(m.startswith("claude-") and re.sub(r"-\d{8}$", "", m) not in saved["prices"] for m in used)
+    if not url or now - saved["triedAt"] < PRICE_RETRY or (now - saved["fetchedAt"] < PRICE_MAX_AGE and not missing):
+        return saved
+    saved["triedAt"] = now
+    try:
+        # 不写 User-Agent 时用的是 Python-urllib，会被这个网站拒绝（403）。
+        req = urllib.request.Request(url, headers={"User-Agent": "usage-stats/1.0"})
+        with urllib.request.urlopen(req, timeout=PRICE_TIMEOUT) as r:
+            prices = parse_prices(r.read(4 << 20).decode("utf-8"))
+        if not prices:
+            raise ValueError("页面里没有认出价格表")
+        saved["prices"].update(prices)
+        saved["fetchedAt"] = now
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        sys.stderr.write("cchub-usage: 没取到官方价格，沿用上次的：%s\n" % e)
+    save_cache(path, saved)
+    return saved
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="汇总 Claude Code 会话记录的用量，输出一行 JSON")
     ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/cchub-usage/cache-v2.json"))
     ap.add_argument("--tz", type=int, default=0, help="相对 UTC 往东的分钟数（UTC+8 为 480）")
+    ap.add_argument("--price-url", default=PRICE_URL, help="官方价目页；为空时不取价格")
     args = ap.parse_args(argv)
     root = os.path.abspath(args.root)
     cache_path = os.path.abspath(args.cache)
@@ -293,7 +385,12 @@ def main(argv=None):
         cache = load_cache(cache_path, root)
         update_cache(root, cache)
         save_cache(cache_path, cache)
-        out = build_output(cache, args.tz)
+        out = build_output(cache, args.tz, root)
+    # 放在锁外面：网络慢时不挡住别的统计。
+    prices = load_prices(os.path.join(os.path.dirname(cache_path), "prices.json"), args.price_url,
+                         {m for d in out["days"] for m in d["models"]})
+    if prices["prices"]:
+        out.update(prices=prices["prices"], pricesAt=prices["fetchedAt"])
     sys.stdout.write(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 

@@ -2,7 +2,8 @@
  * 群聊式显示的组件（12-16「协同」放开权限，用户定；设计仓库 `plans/agents-open.md` 第 9 条和轮 2 返工）：说话人那一行
  * （Claude 和各家一个样子：标志 + 名字 + 灰色小字）、Claude 一段里收起来的过程（一行摘要，在跑时说正在做什么，点开是
  * 原样明细，派活和讨论那一行也在里面）、别家的一条（讨论的回答、派活的结论，正文和 Claude 的一样，不套卡片；长的先显示
- * 几行，“展开全文”）、请示（等你点时是卡片，定了缩成一行）。哪条放哪都在 `groupChat.ts`；对话里怎么摆在 `Thread.tsx`。
+ * 几行，“展开全文”）、请示（等你点时是卡片，定了缩成一行）、改好了智能体的“✓”小条。哪条放哪都在 `groupChat.ts`；对话里
+ * 怎么摆在 `Thread.tsx`。
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentIcon, ClaudeIcon } from "./AgentIcon.tsx";
@@ -21,6 +22,7 @@ type ProcessEntry = Extract<GroupEntry, { kind: "process" }>;
 type AnswerEntry = Extract<GroupEntry, { kind: "answer" }>;
 type ResultEntry = Extract<GroupEntry, { kind: "result" }>;
 type RequestEntry = Extract<GroupEntry, { kind: "request" }>;
+type ChangeEntry = Extract<GroupEntry, { kind: "change" }>;
 type Output = { text: string | null; error: string | null };
 
 /** 后台在跑时每隔这么久再读一次输出（同后台任务窗格），各家的话才跟得上。 */
@@ -38,6 +40,7 @@ export const TONE: Record<ExecStatus, string> = {
   failed: "bad",
   blocked: "bad",
   cancelled: "quiet",
+  unsent: "quiet",
   unknown: "quiet",
 };
 
@@ -48,6 +51,18 @@ export function ClaudeHead() {
       <ClaudeIcon size={18} />
       <b>Claude</b>
     </div>
+  );
+}
+
+/** 改好了智能体的一项：“✓ 项目只能看，不能改”；后来又改回去的划掉。 */
+export function ChangeLine({ entry: { head, said, undone } }: { entry: ChangeEntry }) {
+  return (
+    <>
+      {head ? <ClaudeHead /> : null}
+      <p className={`ag-said${undone ? " undone" : ""}`}>
+        <Icon name={undone ? "reset" : "check"} size={13} /><span>{said}</span>{undone ? <small>已改回</small> : null}
+      </p>
+    </>
   );
 }
 
@@ -151,7 +166,7 @@ export const GroupCall = memo(function GroupCall({ entry, output, read }: { entr
   return (
     <div className="gc-call">
       <Step icon={<Icons refs={entry.who.filter((w) => w !== "auto")} />} label={label} tail={tail} className={`exec-step ${TONE[state.status]}`} anchor={entry.tool.id}>
-        {raw ? <div className="body exec-body"><pre className="output">{linkify(raw)}</pre></div> : undefined}
+        {raw ? <div className="body"><pre className="output">{linkify(raw)}</pre></div> : undefined}
       </Step>
       {state.reason ? <p className={`gc-reason ${TONE[state.status]}`}>{state.reason}</p> : null}
       {entry.note ? <p className="gc-reason warn">{entry.note}</p> : null}
@@ -190,6 +205,7 @@ export function ProcessLine({ entry, cwd, peek, read, renderPart }: {
   entry: ProcessEntry; cwd?: string; peek?: ReactNode; read?: (path: string) => void; renderPart: (part: ProcessPart) => ReactNode;
 }) {
   useReadOutputs(entry.parts.filter((p): p is CallEntry => p.kind === "call"), read);
+  if (entry.quiet) return null;
   const live = entry.live;
   let label: ReactNode = entry.summary;
   if (live?.kind === "call") {

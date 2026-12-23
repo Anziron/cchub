@@ -4,7 +4,9 @@ import approval from "../../testdata/recordings/approval/stream.jsonl?raw";
 import interrupt from "../../testdata/recordings/interrupt/stream.jsonl?raw";
 import plan from "../../testdata/recordings/plan/stream.jsonl?raw";
 import question from "../../testdata/recordings/question/stream.jsonl?raw";
-import { demoAgents, GROUP_RUN } from "./demoAgents.ts";
+import { ownChatOf } from "./agentPage.ts";
+import { REPLY_PREFIX, SKIPPED } from "./answers.ts";
+import { demoAgents, demoTune, GROUP_RUN } from "./demoAgents.ts";
 import { demoBotAttach, demoBotInput, demoBots } from "./demoBots.ts";
 import type { HostLoad } from "./generated/HostLoad.ts";
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -17,7 +19,11 @@ const scene = params.get("scene");
 localStorage.setItem("cchub.url", "ws://demo");
 if (params.get("theme")) localStorage.setItem("cchub.theme", params.get("theme")!);
 // `?pane=changes` 等：打开指定窗格，`?pane=` 关闭。
-if (params.has("pane")) localStorage.setItem("cchub.pane", params.get("pane")!);
+// 窗格每个会话各记各的：给 `?s=` 选中的那个会话打开；不带参数就都不开，免得上一张截图的带到下一张。
+localStorage.setItem("cchub.panes", JSON.stringify({ [params.get("s") ?? NEW_DRAFT]: params.get("pane") }));
+// 新会话页选中的项目（`?cwd=<目录>`，`?cwd=` 是一个都没选过）；用过的项目从会话列表里来。
+localStorage.setItem("cchub.cwd", params.get("cwd") ?? "/mnt/laptop/d/demo-api");
+localStorage.removeItem("cchub.workspaces");
 // `?sidew=<px>` `?panew=<px>`：会话栏、窗格宽度；`?collapsed=1|0`：会话栏收起（和拖动、收起后的存储一样，但每次加载不带参数就清掉）。
 // 截图用的无头浏览器会保留 localStorage，所以不写参数就回到默认，免得上一张的设置带到下一张。
 // `?device=<设备名>`：侧栏设备切换器选中的设备（同样不带就回到“全部设备”）。
@@ -198,12 +204,8 @@ const userWithImages = (text: string, images: { mediaType: string; data: string;
   });
 
 const rich = [
+  JSON.stringify({ type: "system", subtype: "init", session_id: "demo-rich" }),
   user("帮我修一下登录接口，并跑一遍相关测试。"),
-  assistant("m1", [{ type: "tool_use", id: "todo", name: "TodoWrite", input: { todos: [
-    { content: "定位登录接口", status: "completed" },
-    { content: "补充失败用例", status: "completed" },
-    { content: "运行完整测试并汇报", status: "in_progress", activeForm: "运行完整测试并汇报" },
-  ] } }]),
   assistant("m1", [{ type: "thinking", thinking: "账号不存在和密码错误应该返回同一条提示，避免泄露账号是否存在。" }]),
   assistant("m1", [{ type: "text", text: "我先看了现有实现。问题在于账号不存在和密码错误走了**两条分支**，返回的提示不一致，这会泄露账号是否存在。修改后在 `sign_in` 里返回同一条错误：\n\n```python\ndef sign_in(email, password):\n    account = users.find(email)\n    if not account or not verify(password, account.hash):\n        return {\"ok\": False, \"error\": \"账号或密码错误\"}\n    return create_session(account.id)\n```" }]),
   assistant("m1", [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/work/src/auth.py" } }]),
@@ -404,8 +406,85 @@ const groupLines = [
   collabTool("g-live", "Bash", { command: `cd ${COLLAB_DIR} && cc-exec run antigravity .cc/task-store.md`, description: "派 Antigravity 改代码" }),
   JSON.stringify({ type: "system", subtype: "task_started", task_id: "glive01", tool_use_id: "g-live", description: "派 Antigravity 改代码", task_type: "local_bash", is_backgrounded: false }),
 ];
+/**
+ * `?s=ask-long`（12-21）：问题里写着几百个字符的登录网址的提问卡片（网址显示成“打开 / 复制”，不撑出卡片），前面是答完的
+ * 几种记录：答了、跳过、在输入框打字回的、被拒没回答；中间一段正文里的长网址在框内折行。
+ */
+const LOGIN_URL = "https://login.example.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3DQm9ndXNEZW1vQ2hhbGxlbmdlVmFsdWVGb3JUZXN0aW5nT25seQ%26uuid%3D00000000-0000-4000-8000-000000000000%26mode%3Dlogin%26redirectTarget%3Dcli&force_authkit=1";
+const askInput = (header: string, question: string, labels: string[]) =>
+  ({ questions: [{ question, header, multiSelect: false, options: labels.map((label, i) => ({ label, description: i ? "" : `选“${label}”就接着往下做` })) }] });
+const askUse = (id: string, input: ReturnType<typeof askInput>) => assistant(`m-${id}`, [{ type: "tool_use", id, name: "AskUserQuestion", input }]);
+const askAnswered = (id: string, input: ReturnType<typeof askInput>, answer: string) => JSON.stringify({
+  type: "user",
+  message: { content: [{ type: "tool_result", tool_use_id: id, content: `Your questions have been answered: "${input.questions[0]!.question}"="${answer}". You can now continue with these answers in mind.` }] },
+  tool_use_result: { ...input, answers: { [input.questions[0]!.question]: answer } },
+});
+const askFailed = (id: string, text: string) =>
+  JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: true }] }, tool_use_result: `Error: ${text}` });
+const askLogin = askInput("登录", `在任一台设备的浏览器里打开下面这个网址，登录并批准（页面可能显示别的品牌名，属正常）：\n${LOGIN_URL}\n浏览器显示登录成功后点“我登好了”。如果页面给了一串授权码要你贴回，把授权码贴进“其他”。`, ["我登好了", "过期了，重来", "先不登"]);
+const askNow = askInput("现在登录", "已经装好了。现在登录吗？会给你一个网址，在任一台设备的浏览器里批准。", ["现在登录", "晚点"]);
+const askKind = askInput("账号种类", "登录页先让选账号种类：你的额度在哪个账号上？", ["工作账号", "个人账号"]);
+const askRegion = askInput("区域", "服务开在哪个区域？", ["东京", "新加坡"]);
+const askPlan = askInput("套餐", "要不要顺便开通付费套餐？", ["开通", "不开通"]);
+const askLongLines = [
+  user("把演示服务装上，登录我来做。"),
+  askUse("ak1", askNow), askAnswered("ak1", askNow, "现在登录"),
+  askUse("ak2", askKind), askFailed("ak2", SKIPPED),
+  askUse("ak3", askRegion), askFailed("ak3", `${REPLY_PREFIX}先用默认的，之后再改`),
+  askUse("ak4", askPlan), askFailed("ak4", "The user doesn't want to proceed with this tool use. The tool use was rejected."),
+  assistant("m-ak5t", [{ type: "text", text: `上一次生成的登录页在这里：${LOGIN_URL} ，过期了就重新生成。` }]),
+  askUse("ak5", askLogin),
+  JSON.stringify({ type: "control_request", request_id: "ak-r5", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "ak5", input: askLogin, requires_user_interaction: true } }),
+];
+/** `?s=ask-many`（12-22）：一次问四题的提问，前面是答完的记录（`&click=.step.qa>summary` 点开看每题一段），后面是还在等的卡片。 */
+const askMany = { questions: [
+  { header: "导出格式", question: "账单导出成哪种格式？\n现在只有网页能看，对账的人要拿去表格里算。", multiSelect: false, options: [{ label: "Excel（推荐）", description: "能直接算，带每月一页" }, { label: "CSV", description: "谁都能打开，没有分页和格式" }] },
+  { header: "谁能导出", question: "哪些人能导出？\n已经定的：普通成员只能看自己的。", multiSelect: false, options: [{ label: "只有管理员（推荐）", description: "账单里有所有人的用量" }, { label: "所有人", description: "每人只能导出自己的" }] },
+  { header: "放在哪", question: "导出按钮放在哪？", multiSelect: false, options: [{ label: "列表右上角（推荐）", description: "和筛选在一排，先筛再导" }, { label: "每一行后面", description: "一次只导一个月" }] },
+  { header: "其余做法", question: "其余的我按下面这样做，约 1 小时。可以吗？\n- **金额**：保留两位小数，和页面上一致\n- **时间**：按北京时间，写到分钟\n- **大文件**：超过 5 万行分成几份，打成一个压缩包", multiSelect: false, options: [{ label: "可以，就这样做（推荐）", description: "现在开工" }, { label: "先给我看样表", description: "做一份假数据的，看过再写正式的" }] },
+] };
+const askManyAnswers = Object.fromEntries(askMany.questions.map((q, i) => [q.question, i === 3 ? "分成几份是啥意思，别的没问题" : q.options[0]!.label]));
+const askManyLines = [
+  user("账单页加一个导出。"),
+  assistant("m-am1", [{ type: "tool_use", id: "am1", name: "AskUserQuestion", input: askMany }]),
+  JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "am1", content: "Your questions have been answered." }] }, tool_use_result: { ...askMany, answers: askManyAnswers } }),
+  assistant("m-am2t", [{ type: "text", text: "“分成几份”是说：一个表格放不下五万行以上，就拆成几个文件，下载下来是一个压缩包。\n\n还有几处要你定。" }]),
+  assistant("m-am2", [{ type: "tool_use", id: "am2", name: "AskUserQuestion", input: askMany }]),
+  JSON.stringify({ type: "control_request", request_id: "am-r2", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "am2", input: askMany, requires_user_interaction: true } }),
+];
+/**
+ * 智能体的专属对话（12-22，`?view=agents&agent=laptop/codex`；别的几个没说过话）：改了一项、又不要了、问它一句。
+ * `?scene=agents-asking` 它还在答，`?scene=agents-confirm` 放宽等你确认。`ownReply` 是演示里的假回话：句子里有“改代码”就真的
+ * 改这一项（左边跟着变），别的都当问它的。
+ */
+const ownTool = (id: string, command: string, output?: string) => [collabTool(id, "Bash", { command, description: "" }), ...(output === undefined ? [] : [collabResult(id, output)])];
+const ownSaid = (said: string) => JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", said });
+const ownAsk = (id: string, agent: string, answer?: string) => ownTool(id, `cc-exec ask ${agent}:gpt-6.1-sol /tmp/q-${id}.md`, answer && `讨论 ${TALK_ID} 第 1 轮：问 ${agent}\n\n==== ${agent}（gpt-6.1-sol / medium），用时 12 秒 ====\n${answer}\n\n讨论编号 ${TALK_ID}。`);
+const ownText = (id: string, text: string) => [assistant(`m-${id}`, [{ type: "text", text }]), JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 9000, num_turns: 2 })];
+const ownConfirm = askInput("让 ChatGPT 改代码", "让它能改代码？它能改项目里的代码、跑测试；装软件、往外发东西还是会先问你。", ["可以改代码", "先不改"]);
+const ownLines = [
+  demoInit("demo-own"),
+  user("别让它改代码"), ...ownTool("o1", `cc-agents set agents.laptop/codex.tier '"read"' --why '别让它改代码'`, ownSaid("项目只能看，不能改")), ...ownText("o2", "改好了，它能看项目，不能改。"),
+  user("刚才那个不要了"), ...ownTool("o3", "cc-agents revert laptop/codex --why '刚才那个不要了'", ownSaid("可以改代码")), ...ownText("o4", "改回去了。"),
+  user("登录失败一般从哪查起？"),
+  ...(scene === "agents-asking" ? ownAsk("o5", "laptop/codex") : [...ownAsk("o5", "laptop/codex", "先看**令牌刷新**那一步：\n\n1. 服务端日志里有没有 401\n2. 请求带没带当前租户\n3. 重试时用的是不是旧令牌"), ...ownText("o6", "。")]),
+  ...(scene === "agents-confirm" ? [
+    user("让它做什么都不用问我"), askUse("o7", ownConfirm),
+    JSON.stringify({ type: "control_request", request_id: "own-r7", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "o7", input: ownConfirm, requires_user_interaction: true } }),
+  ] : []),
+];
+function ownReply(session: string, line: string): void {
+  const text = String(JSON.parse(line).message.content), agent = ownChatOf(session)!, id = crypto.randomUUID();
+  const value = /别|不/.test(text) ? "read" : "write";
+  const reply = text.includes("改代码")
+    ? () => [...ownTool(id, `cc-agents set agents.${agent}.tier '"${value}"'`, demoTune(agent, "tier", value, text)), ...ownText(`${id}t`, "改好了。")]
+    : () => [...ownAsk(id, agent, "这是演示版，正式版里这句由我自己回答。"), ...ownText(`${id}t`, "。")];
+  const send = (payload: string) => emit({ type: "event", session, class: "durable", seq: 0, payload });
+  send(line);
+  setTimeout(() => reply().forEach((payload, i) => setTimeout(() => send(payload), i * 200)), 300);
+}
 const DISPATCH_CMD = "cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task-retry.md";
-const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string }[] = [
+const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; parent?: string; archived?: boolean; cwd?: string; /** 多少秒前说过话，不写按排列先后。 */ ago?: number }[] = [
   { id: "approval", title: "修登录接口", running: true, lines: [user("把 hi 写进 marker，再写一句话。"), ...until(approval, '"can_use_tool"')] },
   { id: "plan", title: "拆分账单模块", running: true, lines: [user("先出方案，确认后再写 hello.txt。"), ...until(plan, '"can_use_tool"')] },
   { id: "question", title: "选择登录入口", running: true, lines: [user("问我选哪个颜色。"), ...until(question, '"can_use_tool"')] },
@@ -418,6 +497,8 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
     assistant(`n${i}`, [{ type: "text", text: Array.from({ length: 3 + (i % 3) }, (_, k) => `第 ${i + 1} 轮回复第 ${k + 1} 段。这里是一段足够长的说明文字，用来把消息流撑高，方便检查滚动时当前轮的高亮是否跟着变化。`).join("\n\n") }]),
   ]).flat() },
   // `?s=long`：超过 20 轮、夹着工具行和长回复的会话，检查打开和切回时是否贴底。
+  ...(params.get("s") === "ask-long" ? [{ id: "ask-long", title: "长网址提问", running: true, lines: askLongLines }] : []),
+  ...(params.get("s") === "ask-many" ? [{ id: "ask-many", title: "账单导出", running: true, lines: askManyLines }] : []),
   ...(params.get("s") === "long" ? [{ id: "long", title: "长会话", running: false, lines: Array.from({ length: 60 }, (_, i) => [
     user(`长会话第 ${i + 1} 轮`),
     ...Array.from({ length: i % 4 }, (_, k) => [
@@ -438,6 +519,7 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
   ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
   ...(params.get("s") === "group" ? [{ id: "group", title: "重试逻辑交给 Antigravity", running: true, cwd: COLLAB_DIR, lines: groupLines }] : []),
+  { id: "ag_laptop_codex_demo", title: "和 ChatGPT 对话", running: true, cwd: "/home", lines: ownLines },
   // `?scene=agents-todo`：Claude 派 codex 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。
   ...(scene === "agents-todo" ? [{ id: "dispatch", title: "重试逻辑抽成函数", running: true, lines: [
     user("把重试逻辑抽成一个函数，改代码交给 codex。"),
@@ -450,6 +532,20 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
     assistant("side-answer", [{ type: "text", text: "可以写「账号或密码错误，请重新输入」。" }]),
     JSON.stringify({ type: "result", subtype: "success" }),
   ] },
+  // `?scene=sides`：主对话（整理认证测试）有几个侧边对话，看右上角的历史：一个在等你批准，一个是几天前关掉的。
+  ...(scene === "sides" ? [
+    { id: "sides-1", title: "覆盖率现在是多少", parent: "rich", running: true, ago: 1500, lines: [
+      demoInit("demo-sides-1"), user("覆盖率现在是多少？"),
+      assistant("sd1", [{ type: "text", text: "主对话最近一次量到的是认证分支 **86%**。它这会儿还在跑完整测试，跑完会有新的数。" }]),
+      JSON.stringify({ type: "result", subtype: "success" }),
+    ] },
+    { id: "sides-2", title: "写一份登录流程说明放到 docs", parent: "rich", running: true, ago: 5400, lines: [user("写一份登录流程说明，放到 docs。"), ...until(approval, '"can_use_tool"')] },
+    { id: "sides-3", title: "两条分支为什么会泄露账号是否存在，给新来的同事讲一遍", parent: "rich", running: false, archived: true, ago: 3 * 86400, lines: [
+      demoInit("demo-sides-3"), user("两条分支为什么会泄露账号是否存在？给新来的同事讲一遍。"),
+      assistant("sd3", [{ type: "text", text: "提示不一样，外人试几个邮箱就能看出哪些注册过。" }]),
+      JSON.stringify({ type: "result", subtype: "success" }),
+    ] },
+  ] : []),
 ];
 
 let emit: (event: UiEvent) => void = () => {};
@@ -622,6 +718,7 @@ export const demoHub: Hub = {
       const request = JSON.parse(msg.line);
       // 和 hubd 一样对每条 input 回执，不然界面一直“发送中”。
       queueMicrotask(() => emit({ type: "ack", session: msg.session, id: msg.id, error: null }));
+      if (request.type === "user" && ownChatOf(msg.session)) ownReply(msg.session, msg.line);
       if (request.request?.subtype === "initialize") {
         const models = [
           { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
@@ -653,7 +750,7 @@ export const demoHub: Hub = {
         type: "sessions",
         mem_available_mb: 412,
         // ?scene=devices：会话分到几台设备和服务器上，看侧栏的设备分段
-        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - i * 60, active: now - i * 60, archived: s.archived ?? false })),
+        sessions: SESSIONS.map((s, i) => ({ id: s.id, title: s.title, parent: s.parent, cwd: s.cwd ?? (scene === "devices" ? DEVICE_CWDS[i % DEVICE_CWDS.length] : "/mnt/laptop/d/demo-api"), running: s.running, updated: now - (s.ago ?? i * 60), active: now - (s.ago ?? i * 60), archived: s.archived ?? false })),
         bots: demoBots(scene),
         // `?scene=side-old`：旧 hubd 不说支持分叉，侧边对话提示升级、发不出去。
         features: scene === "side-old" ? undefined : ["fork"],

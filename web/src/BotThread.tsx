@@ -335,7 +335,7 @@ export function BotMain({ store }: { store: Store }) {
       {store.error ? (
         <div className="notice on"><Icon name="alert" /><span>{store.error}</span><button onClick={() => store.dismissError()}>知道了</button></div>
       ) : null}
-      <div className="body">
+      <div className="main-body">
         <div className="chat">
           {chat ? (
             <BotThread key={chat.key} store={store} chat={chat} />

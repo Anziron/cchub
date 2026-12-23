@@ -1,7 +1,7 @@
 // 后退 / 前进的历史和窗格名。Store 里的配合见 store.test.ts。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asPane, History } from "../src/nav.ts";
+import { asPanes, History } from "../src/nav.ts";
 
 const all = () => true;
 
@@ -35,8 +35,7 @@ test("最多记 50 个位置", () => {
   assert.equal(steps, 49);
 });
 
-test("本地存的窗格名不认识就不用", () => {
-  assert.equal(asPane("tasks"), "tasks");
-  assert.equal(asPane("nope"), null);
-  assert.equal(asPane(""), null);
+test("本地存的窗格：不认识的名字（删掉的「待办」「方案」、手改坏的）不用", () => {
+  assert.deepEqual(asPanes({ s1: "tasks", s2: "todos", s3: "plan", s4: 3, "": "usage" }), { s1: "tasks", "": "usage" });
+  for (const bad of [null, undefined, "side", 7]) assert.deepEqual(asPanes(bad), {});
 });
