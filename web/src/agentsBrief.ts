@@ -2,10 +2,10 @@
  * 「设备」页的一句话（12-15 减负，用户定：总览一句结论、只列要你处理的；一行一句、细节点开看）。
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
-import { agentName, agentText, agoText, deviceName, isTime, requestText, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Approval, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
+import { agentBrand, agentName, agentText, agoText, deviceName, isTime, requestText, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Approval, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
 import { ownChatOf, ownChats } from "./agentPage.ts";
 import { CODEX_RO_COMMAND, execCall, withoutHeredocs } from "./collabSteps.ts";
-import { pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
+import { autoUpgrades, pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import { needsYou, type Thread } from "./model.ts";
 import { waitHint } from "./sidebar.ts";
 
@@ -49,7 +49,7 @@ export interface Todo {
   action: TodoAction;
 }
 
-/** “laptop 的 codex”；中枢自己写“服务器的 antigravity”。 */
+/** “laptop 的 ChatGPT”；中枢自己写“服务器的 antigravity”。 */
 const whose = (a: Pick<AgentInfo, "device" | "exec">) => agentText(`${a.device}/${a.exec}`);
 
 /**
@@ -112,7 +112,7 @@ export function dispatchText(command: string): string | null {
     return call.targets[0] === "auto" ? zh("要自动挑人派活", doing) : zh("要派", agentText(call.targets[0]!), doing);
   }
   if (call) return zh("要问", askTargets(call.targets.join(",")));
-  if (CODEX_RO_COMMAND.test(withoutHeredocs(command))) return "要派 codex 只读调查";
+  if (CODEX_RO_COMMAND.test(withoutHeredocs(command))) return "要派 ChatGPT 只读调查";
   return null;
 }
 
@@ -280,10 +280,14 @@ export function statsText(s: AgentStats): string {
   return s.failed ? `派了 ${s.total} 次，失败 ${s.failed} 次` : `派了 ${s.total} 次，没有失败`;
 }
 
-/** 托管自动升级的只有 npm 装的 codex（同 managed.ts 的 `managedMark`）。 */
-export const autoUpgrades = (a: Pick<AgentInfo, "exec" | "observed">): boolean => a.exec === "codex" && a.observed?.install === "npm";
+/** 版本下面那句：为什么不自动升级；托管着、手动固定了的上面已经说了，是空串。 */
+export function upgradeNote(a: Pick<AgentInfo, "exec" | "device" | "observed" | "locked">): string {
+  if (autoUpgrades(a) || a.locked.includes("version")) return "";
+  if (agentBrand(a.exec) === "chatgpt" && a.device === "server") return "服务器上的 ChatGPT 不自动升级，要升级就在它的对话里说一声。";
+  return "托管只给 npm 装的 ChatGPT 自动升级，这一种自己升级。";
+}
 
-/** 设备上装的版本：登记表记的（托管升级的 codex），没有看探测到的。 */
+/** 设备上装的版本：登记表记的（托管升级的 ChatGPT），没有看探测到的。 */
 export const versionOf = (a: Pick<AgentInfo, "version" | "observed">): string => a.version || a.observed?.version || "";
 
 /** 要你处理的事：等批准的派活、智能体的请示、在等你的专属对话、用不了的智能体、离线设备上排着的活（按这个顺序）。 */

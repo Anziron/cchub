@@ -268,7 +268,7 @@ function OverviewView({ store }: { store: Store }) {
 
 // ---- 主区域 ----
 
-/** 顶上的路径：设备 / 总览、派活记录、托管记录或“laptop 的 codex” / 第二层；前面的能点回去（用户 12-15 认可）。`agent` 是智能体的键。 */
+/** 顶上的路径：设备 / 总览、派活记录、托管记录或“laptop 的 ChatGPT” / 第二层；前面的能点回去（用户 12-15 认可）。`agent` 是智能体的键。 */
 function Crumbs({ store, agent }: { store: Store; agent?: string }) {
   const a = store.agents;
   const sel = a.current;

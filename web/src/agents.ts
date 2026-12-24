@@ -112,7 +112,7 @@ export interface AgentInfo {
   stats: AgentStats;
   /** 手动改过、托管不再动的字段（`cc-agents unlock` 交回托管）。 */
   locked: string[];
-  /** 登记表记的版本（托管自动升级的 codex 有）；空串看 `observed.version`。 */
+  /** 登记表记的版本（托管自动升级的 ChatGPT 有）；空串看 `observed.version`。 */
   version: string;
   /** `subscription`（账号登录）/ `metered`（API key，按量计费）/ null 不知道。 */
   billing: string | null;
@@ -124,7 +124,7 @@ export interface AgentInfo {
   tier: string;
   /** 公司项目（git 远端不是你自己的 GitHub）放不放行：放行了「协同」自动派活才会挑它，点名的照常派。 */
   company: boolean;
-  /** 接不接派活：设备上只有 codex，服务器上的都接；权限档是查资料的谁都不接（只讨论）。 */
+  /** 接不接派活：设备上只有 ChatGPT，服务器上的都接；权限档是查资料的谁都不接（只讨论）。 */
   works: boolean;
   /** 能不能从服务器上移除（服务器上的为真；旧服务器没有这个字段，是假）。 */
   removable: boolean;
@@ -859,6 +859,9 @@ export function isAgentsUnsupported(message: string): boolean {
   return message.startsWith("无法解析消息：unknown variant `agents`");
 }
 
+/** 服务器没装登记表（`cc-agents` 没公开，别人自己装的 hubd 都没有）时每个操作回的话；后一种是 12-24 前的 hubd 转来的 systemd 原话。 */
+export const isAgentsAbsent = (message: string): boolean => message === "服务器没有配置登记表命令" || message.startsWith("Failed to find executable ");
+
 // ---- 请求体 ----
 
 /** `set` 能改的路径。 */
@@ -976,7 +979,7 @@ const LATIN = /[A-Za-z0-9.)\]]/;
 /** 中文标点：前后都不空格。 */
 const PUNCT = /[，。：；！？、（）「」《》“”]/;
 
-/** 拼成一句：中文和英文、数字之间空一格，中文和中文之间、挨着中文标点的不空（“laptop 的 codex”“服务器的 antigravity”“codex：…”）。 */
+/** 拼成一句：中文和英文、数字之间空一格，中文和中文之间、挨着中文标点的不空（“laptop 的 ChatGPT”“服务器的 antigravity”“ChatGPT：…”）。 */
 export function zh(...parts: string[]): string {
   return parts.filter(Boolean).reduce((text, part) => {
     const a = text.slice(-1);
@@ -987,10 +990,10 @@ export function zh(...parts: string[]): string {
 }
 
 /**
- * 别名 → 种类（cc-exec、钩子 `collab-context` 认的同一套：gemini、反重力、agy 是 antigravity，chatgpt 是 codex；
- * 大小写都行）；不是别名的原样返回。
+ * 别名 → 种类（cc-exec、钩子 `collab-context` 认的同一套，大小写都行）；不是别名的原样返回。ChatGPT 的种类 12-24 前叫 codex：
+ * 旧对话里写的、没升级的服务器给的还是它。
  */
-const ALIASES: Record<string, string> = { gemini: "antigravity", 反重力: "antigravity", agy: "antigravity", chatgpt: "codex" };
+const ALIASES: Record<string, string> = { gemini: "antigravity", 反重力: "antigravity", agy: "antigravity", codex: "chatgpt" };
 /** 服务器给的叫法（读到登记表时由 `setServerNames` 换上）；没读到之前用这里内置的 `ALIASES`、`AGENT_NAMES`。 */
 let serverNames: Record<string, AgentName> = {};
 /** 读到登记表时调用（`agentsStore.ts`）：显示名、@ 菜单、认 @ 都改按服务器给的叫法（12-17 起叫法只在服务器写一份）。 */
@@ -1002,6 +1005,11 @@ export const kindOfAlias = (name: string): string => {
   for (const [kind, v] of Object.entries(serverNames)) if (kind === n || v.aliases.includes(n)) return kind;
   return ALIASES[n] ?? name;
 };
+/** 种类或 `<设备>/<种类>`：种类换成登记表里的那个（旧对话的输出、专属对话的编号里可能是旧的）。 */
+export const refOf = (ref: string): string => {
+  const at = ref.lastIndexOf("/") + 1;
+  return ref.slice(0, at) + kindOfAlias(ref.slice(at));
+};
 /** @ 认哪些名字（小写）：服务器给了就是它的所有叫法和显示名，没给是内置的。 */
 export const mentionNames = (): string[] => {
   const known = Object.entries(serverNames);
@@ -1009,8 +1017,8 @@ export const mentionNames = (): string[] => {
   return [...new Set(known.flatMap(([kind, v]) => [kind, v.shown.toLowerCase(), ...v.aliases]))];
 };
 
-/** 智能体的显示名，大小写照官方（用户 12-15 定：codex 叫 ChatGPT）；种类本身（登记表、命令里的 `codex`）不变，别名照种类，别的种类原样。 */
-const AGENT_NAMES: Record<string, string> = { codex: "ChatGPT", grok: "Grok", antigravity: "Antigravity" };
+/** 智能体的显示名，大小写照官方；别名照种类，别的种类原样。 */
+const AGENT_NAMES: Record<string, string> = { chatgpt: "ChatGPT", grok: "Grok", antigravity: "Antigravity" };
 export const agentName = (kind: string): string => serverNames[kindOfAlias(kind)]?.shown ?? AGENT_NAMES[kindOfAlias(kind)] ?? kind;
 
 /** `<设备>/<种类>` 写成“laptop 的 ChatGPT”（中枢自己写“服务器的 Antigravity”）；只有种类的写显示名。 */
@@ -1026,13 +1034,17 @@ export function requestText(a: Pick<Approval, "agent" | "where" | "what">): stri
 }
 
 /** 有产品标志的种类（`AgentIcon.tsx` 画）。 */
-export type AgentBrand = "codex" | "grok" | "antigravity";
-const BRANDS: readonly string[] = ["codex", "grok", "antigravity"] satisfies AgentBrand[];
+export type AgentBrand = "chatgpt" | "grok" | "antigravity";
+const BRANDS: readonly string[] = ["chatgpt", "grok", "antigravity"] satisfies AgentBrand[];
 
-/** 种类或 `<设备>/<种类>` 用哪个产品标志（用户 12-15 要真实的产品图标）；别的种类、空的是 null，画通用图标。 */
+/**
+ * 种类或 `<设备>/<种类>` 用哪个产品标志（用户 12-15 要真实的产品图标）；别的种类、空的是 null，画通用图标。认“是不是 ChatGPT”
+ * 也用它：没升级的服务器登记表里还是旧的种类名。
+ */
 export const agentBrand = (ref: string): AgentBrand | null => {
   const kind = kindOfAlias(ref.slice(ref.lastIndexOf("/") + 1));
-  return BRANDS.includes(kind) ? (kind as AgentBrand) : null;
+  const brand = ALIASES[kind] ?? kind;
+  return BRANDS.includes(brand) ? (brand as AgentBrand) : null;
 };
 
 /** 没有产品标志的种类画的圆形里写的字：显示名的第一个字（字母大写）；空的写“?”。 */

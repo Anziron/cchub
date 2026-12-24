@@ -8,11 +8,11 @@ import { changesOf, execCall, execContext, execState, execTitle, parseDispatch, 
 import { newThread, type Item, type ToolItem } from "../src/model.ts";
 
 test("认出派活和讨论的命令：前面带 cd、timeout、环境变量、路径、bash -c，后面接管道和重定向都认", () => {
-  assert.deepEqual(execCall("cc-exec run codex ro .cc/task.md"), { kind: "dispatch", targets: ["codex"], mode: "ro", file: ".cc/task.md" });
-  assert.deepEqual(execCall("cd /mnt/laptop/d/app && timeout 900 cc-exec run codex rw .cc/fix.md -m gpt-6.1-sol -e high -t fix 2>&1 | tail -40"),
-    { kind: "dispatch", targets: ["codex"], mode: "rw", file: ".cc/fix.md" });
+  assert.deepEqual(execCall("cc-exec run chatgpt ro .cc/task.md"), { kind: "dispatch", targets: ["chatgpt"], mode: "ro", file: ".cc/task.md" });
+  assert.deepEqual(execCall("cd /mnt/laptop/d/app && timeout 900 cc-exec run chatgpt rw .cc/fix.md -m gpt-6.1-sol -e high -t fix 2>&1 | tail -40"),
+    { kind: "dispatch", targets: ["chatgpt"], mode: "rw", file: ".cc/fix.md" });
   assert.deepEqual(execCall("FOO=1 /usr/local/bin/cc-exec ask auto /tmp/q.md"), { kind: "talk", targets: ["auto"], file: "/tmp/q.md" });
-  assert.deepEqual(execCall("bash -c 'cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md'"), { kind: "talk", targets: ["codex:gpt-6.1-sol@high", "laptop/grok"], file: "q.md" });
+  assert.deepEqual(execCall("bash -c 'cc-exec ask chatgpt:gpt-6.1-sol@high,laptop/grok q.md'"), { kind: "talk", targets: ["chatgpt:gpt-6.1-sol@high", "laptop/grok"], file: "q.md" });
   assert.deepEqual(execCall("cc-exec ask --follow t-20261214-101500-9f3c2a auto q2.md --timeout 600"),
     { kind: "talk", targets: ["auto"], file: "q2.md", follow: "t-20261214-101500-9f3c2a" });
 });
@@ -27,14 +27,22 @@ test("新写法的派活（12-16 起服务器上的智能体）：cc-exec run <�
   assert.equal(execCall("cc-exec run --tier read t.md"), null);
 });
 
-test("写问题文件的 heredoc 正文不算；只查用法、一条命令里跑两次、参数不全、不是 codex 的派活都不算（照普通命令显示）", () => {
-  assert.deepEqual(execCall("cat > q.md <<'EOF'\n要不要用 cc-exec run codex rw 去改？\nEOF\ncc-exec ask auto q.md"), { kind: "talk", targets: ["auto"], file: "q.md" });
-  assert.equal(execCall("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
+test("12-24 前的旧对话里 ChatGPT 写的是旧代号 codex：派活、讨论照样认，谁做的、谁答的换成现在的代号", () => {
+  assert.deepEqual(execCall("cc-exec run codex ro .cc/task.md"), { kind: "dispatch", targets: ["codex"], mode: "ro", file: ".cc/task.md" });
+  const run = parseDispatch("[14:02:11] 在 laptop 上运行 codex（可写，gpt-6.1-sol），派活编号 20261215-140211-a1b2c3，日志 .cc/codex.log\n[14:07:11] 结束，用时 300 秒，退出码 0")!;
+  assert.deepEqual([run.agent, run.exec], ["laptop/chatgpt", "chatgpt"]);
+  const talk = parseTalk("讨论 t-20261214-071751-ad79e6 第 1 轮：问 laptop/codex、server/antigravity（按写的）\n\n==== laptop/codex（默认模型），用时 14 秒 ====\n选 SQLite。")!;
+  assert.deepEqual([talk.asked, talk.answers.map((a) => a.agent)], [["laptop/chatgpt", "server/antigravity"], ["laptop/chatgpt"]]);
+});
+
+test("写问题文件的 heredoc 正文不算；只查用法、一条命令里跑两次、参数不全、不是 ChatGPT 的派活都不算（照普通命令显示）", () => {
+  assert.deepEqual(execCall("cat > q.md <<'EOF'\n要不要用 cc-exec run chatgpt rw 去改？\nEOF\ncc-exec ask auto q.md"), { kind: "talk", targets: ["auto"], file: "q.md" });
+  assert.equal(execCall("cat > .cc/t.md <<'EOF'\ncc-exec run chatgpt rw 任务单里的一行\nEOF\necho 写好了"), null);
   assert.equal(execCall("cc-exec ask --help"), null);
   assert.equal(execCall("cc-exec run -h"), null);
   assert.equal(execCall("cc-exec ask auto q1.md; cc-exec ask auto q2.md"), null);
   assert.equal(execCall("cc-exec ask auto"), null);
-  assert.equal(execCall("cc-exec run codex ro"), null);
+  assert.equal(execCall("cc-exec run chatgpt ro"), null);
   assert.equal(execCall("cc-exec run cursor ro t.md"), null);
   assert.equal(execCall("cc-exec runs"), null);
   assert.equal(execCall("cc-exec run-queued 20261214-065840-0bb32a"), null);
@@ -44,10 +52,10 @@ test("写问题文件的 heredoc 正文不算；只查用法、一条命令里�
 const TALK_ID = "t-20261214-071751-ad79e6";
 const talkFooter = `讨论编号 ${TALK_ID}。追问：把新问题写进文件，cc-exec ask auto <文件> --follow ${TALK_ID}（auto 就是这一轮这几家）；各家原话：cc-agents talk get ${TALK_ID}`;
 const talkOutput = [
-  `讨论 ${TALK_ID} 第 1 轮：问 laptop/codex、laptop/grok、server/antigravity（按写的）`,
-  "（laptop/codex 是按量计费的）",
+  `讨论 ${TALK_ID} 第 1 轮：问 laptop/chatgpt、laptop/grok、server/antigravity（按写的）`,
+  "（laptop/chatgpt 是按量计费的）",
   "",
-  "==== laptop/codex（gpt-6.1-sol / low），用时 14 秒 ====",
+  "==== laptop/chatgpt（gpt-6.1-sol / low），用时 14 秒 ====",
   "按会话分文件，优点是结构简单。",
   "",
   "第二段。",
@@ -64,9 +72,9 @@ test("讨论的输出：编号、第几轮、问了谁，各家原话或没答�
   assert.deepEqual(parseTalk(talkOutput), {
     id: TALK_ID,
     round: 1,
-    asked: ["laptop/codex", "laptop/grok", "server/antigravity"],
+    asked: ["laptop/chatgpt", "laptop/grok", "server/antigravity"],
     answers: [
-      { agent: "laptop/codex", model: "gpt-6.1-sol / low", seconds: 14, text: "按会话分文件，优点是结构简单。\n\n第二段。" },
+      { agent: "laptop/chatgpt", model: "gpt-6.1-sol / low", seconds: 14, text: "按会话分文件，优点是结构简单。\n\n第二段。" },
       { agent: "laptop/grok", model: "默认模型", error: "超过 20 分钟没答完", text: "" },
       { agent: "server/antigravity", model: "默认模型", seconds: 42, text: "选 SQLite。" },
     ],
@@ -85,7 +93,7 @@ const runFoot = `派活编号 ${RUN_ID}：审查完运行 cc-exec review ${RUN_I
 
 test("派活的输出：在哪台、怎么跑的、用时，执行器的结论和自动核对，核对通过", () => {
   const out = [
-    `[14:02:11] 在 laptop 上运行 codex（只读，每条命令逐条把关，gpt-6.1-sol / high），派活编号 ${RUN_ID}，日志 .cc/codex.log`,
+    `[14:02:11] 在 laptop 上运行 chatgpt（只读，每条命令逐条把关，gpt-6.1-sol / high），派活编号 ${RUN_ID}，日志 .cc/chatgpt.log`,
     "[14:09:40] 结束，用时 449 秒，退出码 0",
     "==== 结论 ====",
     "查到三处调用：",
@@ -97,7 +105,7 @@ test("派活的输出：在哪台、怎么跑的、用时，执行器的结论�
     runFoot,
   ].join("\n");
   assert.deepEqual(parseDispatch(out), {
-    id: RUN_ID, agent: "laptop/codex", device: "laptop", exec: "codex", how: "只读，每条命令逐条把关，gpt-6.1-sol / high", seconds: 449, code: 0,
+    id: RUN_ID, agent: "laptop/chatgpt", device: "laptop", exec: "chatgpt", how: "只读，每条命令逐条把关，gpt-6.1-sol / high", seconds: 449, code: 0,
     conclusion: "查到三处调用：\n- a.ts\n- b.ts", check: "✓ 只读任务没有改动文件", verdict: "pass",
   });
 });
@@ -129,9 +137,9 @@ test("服务器上的智能体派活（12-16）：是谁写 server/<种类>，�
 
 test("派活核对有问题：范围外的改动、重跑的命令失败都算进自动核对；不逐条把关时执行器的末尾输出不算结论", () => {
   const out = [
-    `[14:02:11] 在 laptop 上运行 codex（可写，gpt-6.1-sol），派活编号 ${RUN_ID}，日志 .cc/codex.log`,
+    `[14:02:11] 在 laptop 上运行 chatgpt（可写，gpt-6.1-sol），派活编号 ${RUN_ID}，日志 .cc/chatgpt.log`,
     "[14:07:11] 结束，用时 300 秒，退出码 0",
-    "codex 的最后几行输出",
+    "ChatGPT 的最后几行输出",
     "==== 结论 ====",
     "改好了。",
     "==== 自动核对 ====",
@@ -151,13 +159,13 @@ test("派活核对有问题：范围外的改动、重跑的命令失败都算�
 });
 
 test("设备离线时排进队列：认出那句话和派活编号；不是派活的输出返回 null", () => {
-  const queued = `laptop 离线，这次没跑：已排队，派活编号 ${RUN_ID}。设备上线后由 botd 派给 laptop/codex，结果写进 cchub bot 视图的“派活”对话；12-16 22:00（北京时间） 前没上线就作废。撤销：cc-agents queue drop ${RUN_ID}`;
+  const queued = `laptop 离线，这次没跑：已排队，派活编号 ${RUN_ID}。设备上线后由 botd 派给 laptop/chatgpt，结果写进 cchub bot 视图的“派活”对话；12-16 22:00（北京时间） 前没上线就作废。撤销：cc-agents queue drop ${RUN_ID}`;
   assert.deepEqual(parseDispatch(queued), { id: RUN_ID, device: "laptop", queued });
   assert.equal(parseDispatch(talkOutput), null);
   assert.equal(parseDispatch("Exit code 1\n找不到任务文件 .cc/t.md（相对项目根目录）"), null);
 });
 
-const RUN: ExecCall = { kind: "dispatch", targets: ["codex"], mode: "ro", file: ".cc/t.md" };
+const RUN: ExecCall = { kind: "dispatch", targets: ["chatgpt"], mode: "ro", file: ".cc/t.md" };
 const ASK: ExecCall = { kind: "talk", targets: ["auto"], file: "/tmp/q.md" };
 const OUT_PATH = "/tmp/claude-0/-mnt-laptop-d-app/0b5a2c1e/tasks/b1x2y3z4.output";
 const BG = `Command running in background with ID: b1x2y3z4. Output is being written to: ${OUT_PATH}. You will be notified when it completes. To check interim output, use Read on that file path.`;
@@ -194,7 +202,7 @@ test("前台跑完按退出码：0 做完 / 答了，3 核对有问题，4 排�
 });
 
 // agent-config 的 server/lib/cc_models.py `menu`：Claude 没写用哪个模型，cc-exec 什么都没发，把能选的列给它。
-const UNSENT = "cc-exec: 这次什么都没发出去：没写用哪个模型。用哪个由你按这次的任务挑（用户定的：不自动用官方默认，要用它也得是你挑的）。在刚才的命令里写上 -m <模型>，重发。\nlaptop/codex 能选的：\n- m-big：难活\n- m-small：小活";
+const UNSENT = "cc-exec: 这次什么都没发出去：没写用哪个模型。用哪个由你按这次的任务挑（用户定的：不自动用官方默认，要用它也得是你挑的）。在刚才的命令里写上 -m <模型>，重发。\nlaptop/chatgpt 能选的：\n- m-big：难活\n- m-small：小活";
 
 test("没写用哪个模型、什么都没发的那次（12-22）不是失败：写缺什么；后面接了管道、转到后台的一样", () => {
   assert.deepEqual(execState(RUN, { isError: true, result: `Exit code 2\n${UNSENT}` }), { status: "unsent", label: "没发", reason: "没写用哪个模型", output: UNSENT });
@@ -206,7 +214,7 @@ test("没写用哪个模型、什么都没发的那次（12-22）不是失败：
 test("转到后台跑的看后台任务：在跑读秒、结束了按 summary 里的退出码、停掉算中断；没有任务信息时（子任务记录）只说转到后台了", () => {
   assert.deepEqual(execState(RUN, { result: BG }, { live: true, task: { status: "running", startedAt: 2000, backgrounded: true } }),
     { status: "running", label: "在做", since: 2000, outputPath: OUT_PATH });
-  assert.deepEqual(execState(RUN, { result: MOVED }, { task: { status: "failed", summary: 'Background command "派 codex 查调用" failed with exit code 3', backgrounded: true, outputFile: OUT_PATH } }),
+  assert.deepEqual(execState(RUN, { result: MOVED }, { task: { status: "failed", summary: 'Background command "派 ChatGPT 查调用" failed with exit code 3', backgrounded: true, outputFile: OUT_PATH } }),
     { status: "problems", label: "核对有问题", outputPath: OUT_PATH });
   assert.deepEqual(execState(ASK, { result: BG }, { task: { status: "completed", summary: 'Background command "问几家" completed (exit code 0)', backgrounded: true } }),
     { status: "done", label: "答了", outputPath: OUT_PATH });
@@ -218,7 +226,7 @@ const tool = (id: string, name: string, input: Record<string, unknown>, result =
 const bashExec = (id: string, command: string) => tool(id, "Bash", { command });
 
 test("标题取对话里写任务单的那一步（Write）的第一行，同一个文件写过几次取这次调用之前最近的一次", () => {
-  const call = bashExec("b1", "cc-exec run codex ro .cc/task.md");
+  const call = bashExec("b1", "cc-exec run chatgpt ro .cc/task.md");
   const items: Item[] = [
     tool("w0", "Write", { file_path: "/mnt/laptop/d/app/.cc/task.md", content: "# 旧任务" }),
     tool("w1", "Write", { file_path: "/mnt/laptop/d/app/.cc/task.md", content: "\n# 查一下哪些地方调用了 saveDraft\n\n范围：src/" }),
@@ -234,7 +242,7 @@ test("标题也认命令里 cat > 文件 <<EOF 写的问题；找不到写文件
   const write = bashExec("b3", "cat <<EOF > q2.md\n那 SQLite 的文件放哪？\nEOF");
   const follow = bashExec("b4", "cc-exec ask auto q2.md --follow t-20261214-071751-ad79e6");
   assert.equal(execTitle([write, follow], follow, execCall(String(follow.input.command))!), "追问：那 SQLite 的文件放哪？");
-  const lonely = bashExec("b5", "cc-exec run codex rw .cc/fix-login.md");
+  const lonely = bashExec("b5", "cc-exec run chatgpt rw .cc/fix-login.md");
   assert.equal(execTitle([lonely], lonely, execCall(String(lonely.input.command))!), "fix-login.md");
   const long = tool("w3", "Write", { file_path: "/tmp/long.md", content: "很".repeat(100) });
   const ask = bashExec("b6", "cc-exec ask laptop/grok /tmp/long.md");
@@ -244,9 +252,9 @@ test("标题也认命令里 cat > 文件 <<EOF 写的问题；找不到写文件
 // ---- 独立审查后补的（12-15） ----
 
 test("命令用 \\ 换行续写、参数带引号和空格也认得", () => {
-  assert.deepEqual(execCall("cc-exec run codex ro \\\n  .cc/t.md -m gpt-6.1-sol"), { kind: "dispatch", targets: ["codex"], mode: "ro", file: ".cc/t.md" });
+  assert.deepEqual(execCall("cc-exec run chatgpt ro \\\n  .cc/t.md -m gpt-6.1-sol"), { kind: "dispatch", targets: ["chatgpt"], mode: "ro", file: ".cc/t.md" });
   assert.deepEqual(execCall("cc-exec ask auto q.md \\\n  --follow t-20261214-071751-ad79e6"), { kind: "talk", targets: ["auto"], file: "q.md", follow: "t-20261214-071751-ad79e6" });
-  assert.deepEqual(execCall('cc-exec run codex rw .cc/t.md -t "my tag"'), { kind: "dispatch", targets: ["codex"], mode: "rw", file: ".cc/t.md" });
+  assert.deepEqual(execCall('cc-exec run chatgpt rw .cc/t.md -t "my tag"'), { kind: "dispatch", targets: ["chatgpt"], mode: "rw", file: ".cc/t.md" });
   assert.deepEqual(execCall("cc-exec ask laptop/grok '问题 草稿.md'"), { kind: "talk", targets: ["laptop/grok"], file: "问题 草稿.md" });
 });
 
@@ -258,9 +266,9 @@ test("你在卡片下面回的话里带 interrupted 也是没批准；讨论退�
 });
 
 test("命令后面接了管道（| tail）退出码变成 0：按输出补判核对有问题、排队、都没答出来；后台的读到输出后也补判", () => {
-  const problems = `[14:02:11] 在 laptop 上运行 codex（可写，gpt-6.1-sol），派活编号 ${RUN_ID}，日志 .cc/codex.log\n==== 结论 ====\n改好了\n==== 自动核对 ====\n✗ 范围外的改动\n核对结果：有问题，见上面的 ✗`;
+  const problems = `[14:02:11] 在 laptop 上运行 chatgpt（可写，gpt-6.1-sol），派活编号 ${RUN_ID}，日志 .cc/chatgpt.log\n==== 结论 ====\n改好了\n==== 自动核对 ====\n✗ 范围外的改动\n核对结果：有问题，见上面的 ✗`;
   assert.equal(execState(RUN, { result: problems }).status, "problems");
-  assert.equal(execState(RUN, { result: `laptop 离线，这次没跑：已排队，派活编号 ${RUN_ID}。设备上线后由 botd 派给 laptop/codex` }).status, "queued");
+  assert.equal(execState(RUN, { result: `laptop 离线，这次没跑：已排队，派活编号 ${RUN_ID}。设备上线后由 botd 派给 laptop/chatgpt` }).status, "queued");
   const none = `讨论 ${TALK_ID} 第 1 轮：问 laptop/grok（按写的）\n\n==== laptop/grok（默认模型） ✗ 没登录 ====\n\n${talkFooter}`;
   assert.deepEqual(execState(ASK, { result: none }), { status: "failed", label: "都没答出来", output: none });
   assert.deepEqual(execState(RUN, { result: BG }, { task: { status: "completed", summary: 'Background command "派活" completed (exit code 0)', backgrounded: true }, output: problems }),
@@ -272,7 +280,7 @@ test("这一轮在进行时，还在跑的调用才算在做：看它自己的�
   const pending = (id: string, command: string) => ({ ...bashExec(id, command), result: undefined });
   const killed = pending("killed", "cc-exec ask auto q.md");
   const ended = pending("ended", "cc-exec ask auto q2.md");
-  const now = pending("now", "cc-exec run codex ro .cc/t.md");
+  const now = pending("now", "cc-exec run chatgpt ro .cc/t.md");
   thread.items.push(
     { kind: "user", id: "u1", text: "问问" }, killed,
     { kind: "user", id: "u2", text: "再问" }, ended, { kind: "turn", id: "r2" },
@@ -308,20 +316,20 @@ test("后面接了 | head、结尾被截掉的成功输出：开头认得出（�
 
 test("改智能体设置那一步（cc-agents set / memory / unlock / revert）：输出里每一行带 said 的就是改成了一项；试算、报错、别的命令都不算", () => {
   const run = (command: string, result?: string) => changesOf({ name: "Bash", input: { command }, result });
-  const tier = '{"ok": true, "path": "agents.laptop/codex.tier", "value": "read", "said": "项目只能看，不能改"}';
-  const note = '{"ok": true, "key": "laptop/codex", "memory": [{"text": "大活先拆开再派", "at": "2026-12-23T02:00:00Z", "from": "user"}], "said": "记住：大活先拆开再派"}';
-  assert.deepEqual(run(`cc-agents set agents.laptop/codex.tier '"read"' --why '别让它改代码' && cc-agents memory laptop/codex add '大活先拆开再派'`, `${tier}\n${note}\n`), [
-    { said: "项目只能看，不能改", what: "agents.laptop/codex.tier", undo: false },
+  const tier = '{"ok": true, "path": "agents.laptop/chatgpt.tier", "value": "read", "said": "项目只能看，不能改"}';
+  const note = '{"ok": true, "key": "laptop/chatgpt", "memory": [{"text": "大活先拆开再派", "at": "2026-12-23T02:00:00Z", "from": "user"}], "said": "记住：大活先拆开再派"}';
+  assert.deepEqual(run(`cc-agents set agents.laptop/chatgpt.tier '"read"' --why '别让它改代码' && cc-agents memory laptop/chatgpt add '大活先拆开再派'`, `${tier}\n${note}\n`), [
+    { said: "项目只能看，不能改", what: "agents.laptop/chatgpt.tier", undo: false },
     { said: "记住：大活先拆开再派", what: "记忆：大活先拆开再派", undo: false },
   ]);
-  assert.deepEqual(run("cc-agents revert laptop/codex --why '刚才那个不要了'", '{"ok": true, "path": "agents.laptop/codex.tier", "value": "write", "said": "可以改代码"}'),
-    [{ said: "可以改代码", what: "agents.laptop/codex.tier", undo: true }], "revert 的输出和 set 一样，看命令才知道是改回");
-  assert.deepEqual(run("cc-agents memory laptop/codex drop 拆开", '{"ok": true, "key": "laptop/codex", "memory": [], "said": "忘掉：大活先拆开再派"}'),
+  assert.deepEqual(run("cc-agents revert laptop/chatgpt --why '刚才那个不要了'", '{"ok": true, "path": "agents.laptop/chatgpt.tier", "value": "write", "said": "可以改代码"}'),
+    [{ said: "可以改代码", what: "agents.laptop/chatgpt.tier", undo: true }], "revert 的输出和 set 一样，看命令才知道是改回");
+  assert.deepEqual(run("cc-agents memory laptop/chatgpt drop 拆开", '{"ok": true, "key": "laptop/chatgpt", "memory": [], "said": "忘掉：大活先拆开再派"}'),
     [{ said: "忘掉：大活先拆开再派", what: "记忆：大活先拆开再派", undo: true }]);
-  assert.deepEqual(run("cc-agents unlock laptop/codex model", '{"ok": true, "key": "laptop/codex", "locked": [], "said": "模型由 Claude 自己选"}'),
+  assert.deepEqual(run("cc-agents unlock laptop/chatgpt model", '{"ok": true, "key": "laptop/chatgpt", "locked": [], "said": "模型由 Claude 自己选"}'),
     [{ said: "模型由 Claude 自己选", what: "模型由 Claude 自己选", undo: false }], "交回去的输出不带是哪一项");
-  assert.deepEqual(run(`cc-agents set agents.laptop/codex.tier '"full"' --dry-run`, '{"ok": true, "dry": true, "key": "laptop/codex", "field": "tier", "value": "full", "said": "做什么都不用先问", "ask": true}'), [], "试算不是改了");
-  assert.deepEqual(run(`cc-agents set agents.laptop/codex.tier '"most"'`, 'cc-agents: laptop/codex.tier 不能设成 "most"'), []);
-  assert.deepEqual(run("cc-agents set agents.laptop/codex.company true"), [], "还没跑完");
+  assert.deepEqual(run(`cc-agents set agents.laptop/chatgpt.tier '"full"' --dry-run`, '{"ok": true, "dry": true, "key": "laptop/chatgpt", "field": "tier", "value": "full", "said": "做什么都不用先问", "ask": true}'), [], "试算不是改了");
+  assert.deepEqual(run(`cc-agents set agents.laptop/chatgpt.tier '"most"'`, 'cc-agents: laptop/chatgpt.tier 不能设成 "most"'), []);
+  assert.deepEqual(run("cc-agents set agents.laptop/chatgpt.company true"), [], "还没跑完");
   assert.deepEqual(run("cat log.jsonl", tier), [], "别的命令打印出来的不算");
 });

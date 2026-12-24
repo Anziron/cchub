@@ -7,6 +7,8 @@
 // 登记表交给外部命令，用户打开配置页时才跑，经 runner 带超时运行。
 #![allow(clippy::disallowed_methods)]
 
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -19,6 +21,9 @@ const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 /// 报错最多这么多字符。
 const MAX_ERROR_CHARS: usize = 500;
+/// 没配命令，或服务器上没有这个程序（`cc-agents` 没公开）。客户端认这一句，认出来就不显示「设备」页：
+/// 改字要和 `web/src/agents.ts` 的 `isAgentsAbsent` 一起改。
+const ABSENT: &str = "服务器没有配置登记表命令";
 
 /// `^[a-z][a-z-]{0,31}$`：只让操作名进命令行，不能夹带选项或路径。
 fn valid_op(op: &str) -> bool {
@@ -26,6 +31,19 @@ fn valid_op(op: &str) -> bool {
     op.len() <= 32
         && chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c == '-')
+}
+
+/// 有没有这个程序：带 `/` 的就看它，别的在 `PATH` 里找（没有 `PATH` 时不下结论，照常去起）。
+fn installed(program: &str) -> bool {
+    let runnable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return runnable(Path::new(program));
+    }
+    std::env::var_os("PATH")
+        .is_none_or(|dirs| std::env::split_paths(&dirs).any(|dir| runnable(&dir.join(program))))
 }
 
 /// `scope_memory_mb` 大于 0 时放进独立的 systemd scope：`hubd` 自己的 `MemoryMax` 很小。
@@ -57,9 +75,9 @@ fn last_line(stderr: &[u8]) -> Option<String> {
 
 pub fn run(cmd: &str, op: &str, body: &str, scope_memory_mb: u64) -> Result<String, String> {
     let parts: Vec<&str> = cmd.split_whitespace().collect();
-    if parts.is_empty() {
-        return Err("服务器没有配置登记表命令".to_string());
-    }
+    let Some(program) = parts.first() else {
+        return Err(ABSENT.to_string());
+    };
     if !valid_op(op) {
         return Err(format!(
             "操作名不合格：{}",
@@ -68,6 +86,9 @@ pub fn run(cmd: &str, op: &str, body: &str, scope_memory_mb: u64) -> Result<Stri
     }
     if body.len() > MAX_BODY {
         return Err("请求内容过大".to_string());
+    }
+    if !installed(program) {
+        return Err(ABSENT.to_string());
     }
     match runner::run_with_stdin(
         command(&parts, op, scope_memory_mb),
@@ -93,7 +114,7 @@ pub fn run(cmd: &str, op: &str, body: &str, scope_memory_mb: u64) -> Result<Stri
                 None => "登记表命令出错（被信号结束）".to_string(),
             }))
         }
-        Outcome::TimedOut | Outcome::Failed => Err("登记表命令没有安装，或运行超时".to_string()),
+        Outcome::TimedOut | Outcome::Failed => Err("登记表命令起不来，或运行超时".to_string()),
     }
 }
 
@@ -133,7 +154,7 @@ mod tests {
             "../x",
             &"a".repeat(33),
         ] {
-            // 命令不存在也不会走到“没有安装”：校验在起命令之前。
+            // 命令不存在也先说操作名不对：校验在前。
             let error = run("/nonexistent/cc-agents", op, "", 0).unwrap_err();
             assert!(error.starts_with("操作名不合格"), "{op}：{error}");
         }
@@ -170,16 +191,23 @@ mod tests {
         assert_eq!(last_line(&[b'a'; 900]).unwrap().chars().count(), 500);
     }
 
+    /// 客户端只认这一句（`agentsStore.ts` 的 `absent`）：没配、没装都说它，有没有 scope 一样。
     #[test]
-    fn missing_or_empty_command_is_an_error() {
-        assert_eq!(
-            run("/nonexistent/cc-agents hub", "list", "", 0),
-            Err("登记表命令没有安装，或运行超时".to_string())
-        );
-        assert_eq!(
-            run("", "list", "", 0),
-            Err("服务器没有配置登记表命令".to_string())
-        );
+    fn missing_or_empty_command_says_there_is_no_registry() {
+        for (cmd, memory) in [
+            ("", 0),
+            ("/nonexistent/cc-agents hub", 0),
+            ("no-such-cc-agents hub", 0),
+            ("no-such-cc-agents hub", 100),
+            // 有这个文件，但不是能跑的程序。
+            ("/etc/hostname hub", 0),
+        ] {
+            assert_eq!(
+                run(cmd, "list", "", memory),
+                Err("服务器没有配置登记表命令".to_string()),
+                "{cmd}"
+            );
+        }
         assert!(run("true", "list", "", 0).is_err());
     }
 }

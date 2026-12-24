@@ -1,7 +1,7 @@
 // 智能体页的动画检查（12-22 用户：展开收起不能“弹一下弹一下”）：点开、收起、换一行、连着点几行、在右边说一句话，逐帧量五行的
 // 上下边、整列的左边、输入框和对话里原来最后一条的位置。一个动作里走过去又走回来的，就是弹了一下：失败、退出码 1；找不到要点的也算失败。
 // 经 CDP 连已经打开的 demo 页，用设计仓库的工具跑：
-//   tools/worktree-shots.py <工作副本> --check "/?view=agents&agent=laptop/codex&theme=light&pane==1360x860" -- node scripts/fold-check.mjs {port}
+//   tools/worktree-shots.py <工作副本> --check "/?view=agents&agent=laptop/chatgpt&theme=light&pane==1360x860" -- node scripts/fold-check.mjs {port}
 const port = process.argv[2] ?? "9333";
 const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);

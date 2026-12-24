@@ -13,6 +13,7 @@ import type { UiEvent } from "./generated/UiEvent.ts";
 import {
   COLLAB_AUTO,
   decideBody,
+  isAgentsAbsent,
   isAgentsUnsupported,
   OLD_HUBD,
   parseAgentList,
@@ -99,6 +100,8 @@ export class AgentsStore {
   private approvalsJson: string | null = null;
   /** 旧 hubd 不认识 `agents`：不再问，重连后再试。 */
   unsupported = false;
+  /** 服务器没装登记表：「设备」页、「协同」按钮、@ 菜单都不显示，也不再问；重连后问一次，读到了才又显示（中间不闪）。 */
+  absent = false;
   /** 配置页里选中的一项（只在内存里）。 */
   selected: AgentSel = "auto";
   /** 刚点了“添加”、服务器还没回的那一家。 */
@@ -432,9 +435,16 @@ export class AgentsStore {
   /** `agents` 事件。 */
   onEvent(event: Extract<UiEvent, { type: "agents" }>): void {
     const { op, json, error } = event;
+    if (error && isAgentsAbsent(error)) {
+      this.absent = true;
+      this.unsupported = true;
+      this.failAll(error);
+      return;
+    }
     switch (op) {
       case "list":
         this.finishRead("list", json, error, parseAgentList);
+        this.absent = false;
         if (this.list.data) setServerNames(this.list.data.names);
         break;
       case "log":
@@ -568,6 +578,7 @@ export class AgentsStore {
     this.unsupported = false;
     this.approvalsGone = false;
     if (this.open) this.refresh();
+    else if (this.absent) this.read("list");
   }
 
   /** 断线：在等的请求都不会有回复了。 */
