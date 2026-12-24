@@ -1,8 +1,8 @@
-// 智能体的产品标志（用户 12-15 要真实的产品图标）：codex、grok、antigravity 画各家的官方标志，别的种类画通用图标。
+// 智能体的产品标志（用户 12-15 要真实的产品图标）：ChatGPT、Grok、Antigravity 画各家的官方标志，别的种类画通用图标。
 // 群聊里 Claude 的话前面画 Claude 的官方标志（用户 12-16 定：只用来标明哪段是 Claude 说的；应用自己的图标、字体照旧不用
 // Anthropic 的）。标志的 SVG 来自 LobeHub 图标集（`@lobehub/icons-static-svg` 1.107.0，许可见下面），改写成 JSX（检查规则
 // 不许把 HTML 字符串塞进界面）。标志是 OpenAI、xAI、Google、Anthropic 的商标，归各自所有，这里只用来标明是谁说的、谁做的。
-// codex 画 ChatGPT 的标志（OpenAI 的花结；用户 12-15 晚要的，codex 用的是 ChatGPT 账号），和 grok 一样只有单色版、跟文字颜色走；
+// ChatGPT 的标志是 OpenAI 的花结（用户 12-15 晚要的），和 grok 一样只有单色版、跟文字颜色走；
 // antigravity 用彩色版，同一页会画好几个，遮罩、滤镜的 id 用 useId 各取各的。
 /*! 下面四个标志的路径来自 lobe-icons（https://github.com/lobehub/lobe-icons）：
 
@@ -58,7 +58,7 @@ const BLOBS: [string, string, number, number, number, number, number][] = [
 const useSvgId = (): string => `ag${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
 /** 智能体页里各家自己的淡色（头像的光晕、转圈、状态点）；没登记的用样式里的默认灰蓝。 */
-const TINTS: Record<AgentBrand, string> = { codex: "#10a37f", grok: "#5b7fb8", antigravity: "#4a86f0" };
+const TINTS: Record<AgentBrand, string> = { chatgpt: "#10a37f", grok: "#5b7fb8", antigravity: "#4a86f0" };
 export const agentTint = (kind: string): string | undefined => TINTS[agentBrand(kind)!];
 
 type Props = { size: number };
@@ -112,7 +112,7 @@ export function ClaudeIcon({ size = 16 }: { size?: number }) {
 /** 一个智能体的标志：`kind` 是种类或 `<设备>/<种类>`；没有产品标志的种类画显示名首字母的圆形。 */
 export function AgentIcon({ kind, size = 16 }: { kind: string; size?: number }) {
   switch (agentBrand(kind)) {
-    case "codex":
+    case "chatgpt":
       return <ChatGpt size={size} />;
     case "grok":
       return <Grok size={size} />;

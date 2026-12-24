@@ -574,6 +574,7 @@ export class Store {
         break;
       case "agents":
         this.agents.onEvent(event);
+        if (this.agents.absent && this.view === "agents") this.setView("home");
         if (event.op === "list") this.closeRemoved();
         break;
       case "images":

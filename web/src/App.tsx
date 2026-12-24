@@ -89,8 +89,8 @@ const VIEWS: ViewDef[] = [
   { id: "home", label: "新会话", tab: "会话", icon: "home", side: SessionsPane, main: HomeMain, activate: (store) => store.goHome() },
   // 服务器配了 bot 才有；角标是所有 bot 里等你批准的卡片。
   { id: "bots", label: "Bot", icon: "bot", side: BotList, main: BotMain, shown: (store) => store.bots.available, badge: (store) => store.bots.openCount(), badgeHint: "张卡片等你批准" },
-  // 设备 / 智能体登记表：总览、派活记录、各智能体的页面；角标是几个智能体的专属对话在等你。
-  { id: "agents", label: "设备", tab: "设备", icon: "devices", side: AgentsSide, main: AgentsMain, badge: (store) => store.agentsWaiting(), badgeHint: "个智能体在等你" },
+  // 设备 / 智能体登记表：总览、派活记录、各智能体的页面；服务器没装登记表的不显示。角标是几个智能体的专属对话在等你。
+  { id: "agents", label: "设备", tab: "设备", icon: "devices", side: AgentsSide, main: AgentsMain, shown: (store) => !store.agents.absent, badge: (store) => store.agentsWaiting(), badgeHint: "个智能体在等你" },
 ];
 
 const RAIL_WIDTH = 48;

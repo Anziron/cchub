@@ -157,18 +157,13 @@ fn body(a: &Record) -> String {
     format!("等你批准：{} 要{place} {what}", agent_name(kind))
 }
 
-/// 智能体的显示名（同界面 `agents.ts` 的 `agentName`：codex 叫 ChatGPT，别名照种类，别的种类原样）。
+/// 智能体的显示名（同界面 `agents.ts` 的 `agentName`：别名照种类，别的种类原样；没升级的服务器给的种类还是 codex）。
 fn agent_name(kind: &str) -> String {
-    let kind = match kind.to_lowercase().as_str() {
-        "gemini" | "反重力" | "agy" => "antigravity".to_string(),
-        "chatgpt" => "codex".to_string(),
-        _ => kind.to_string(),
-    };
-    match kind.as_str() {
-        "codex" => "ChatGPT".to_string(),
+    match kind.to_lowercase().as_str() {
+        "chatgpt" | "codex" => "ChatGPT".to_string(),
         "grok" => "Grok".to_string(),
-        "antigravity" => "Antigravity".to_string(),
-        _ => kind,
+        "antigravity" | "gemini" | "反重力" | "agy" => "Antigravity".to_string(),
+        _ => kind.to_string(),
     }
 }
 
@@ -343,7 +338,7 @@ mod tests {
         let got = a.reply(
             Some(&list(&[
                 approval("a-1", json!({ "where": "box", "what": "curl -sS https://example.com" })),
-                approval("a-2", json!({ "created": "2026-12-16T06:22:00Z", "agent": "laptop/codex", "what": long })),
+                approval("a-2", json!({ "created": "2026-12-16T06:22:00Z", "agent": "laptop/chatgpt", "what": long })),
             ])),
             None,
             now(),
@@ -356,6 +351,7 @@ mod tests {
             got[1].1.body,
             format!("等你批准：ChatGPT 要在电脑上执行 {}…", "x".repeat(60))
         );
+        assert_eq!(agent_name("codex"), "ChatGPT", "没升级的服务器");
     }
 
     #[test]

@@ -7,7 +7,7 @@ import { Store } from "../src/store.ts";
 beforeEach(() => storage.clear());
 
 const agent = (extra: object = {}) => ({
-  key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "", effort: "", efforts: ["low", "high"], models: [], notes: "", scratch: "", online: true, login: "已登录",
+  key: "laptop/chatgpt", device: "laptop", exec: "chatgpt", enabled: true, model: "", effort: "", efforts: ["low", "high"], models: [], notes: "", scratch: "", online: true, login: "已登录",
   tier: "write", company: true, works: true,
   stats: { total: 0, done: 0, failed: 0, review_pass: 0, review_fail: 0 }, ...extra,
 });
@@ -30,9 +30,9 @@ test("refresh 问 list、log、queue、changes、approvals 各一次（approvals
   agents.refresh();
   assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "log", "queue", "changes", "approvals"]);
   assert.ok(agents.list.loading);
-  hub.emit(reply("list", list()), reply("log", JSON.stringify({ version: 1, records: [{ id: "a", agent: "laptop/codex", at: "t" }] })), reply("queue", JSON.stringify({ version: 1, items: [] })));
+  hub.emit(reply("list", list()), reply("log", JSON.stringify({ version: 1, records: [{ id: "a", agent: "laptop/chatgpt", at: "t" }] })), reply("queue", JSON.stringify({ version: 1, items: [] })));
   assert.ok(!agents.list.loading && agents.list.error === null);
-  assert.equal(agents.list.data!.agents[0]!.key, "laptop/codex");
+  assert.equal(agents.list.data!.agents[0]!.key, "laptop/chatgpt");
   assert.equal(agents.log.data!.length, 1);
   assert.deepEqual(agents.queue.data, []);
 });
@@ -80,28 +80,28 @@ test("改配置：保存中、成功用回复整份替换 list；失败按路径
 test("几个 set 一个个发：回复靠顺序对上路径", async () => {
   const { hub, agents } = await setup();
   agents.set("settings.auto", true);
-  agents.set("agents.laptop/codex.enabled", false);
+  agents.set("agents.laptop/chatgpt.enabled", false);
   assert.equal(hub.of("agents").length, 1, "第二个等第一个回复");
   hub.emit(reply("set", null, "不行"));
   assert.equal(agents.saveState("settings.auto").error, "不行");
   assert.equal(hub.of("agents").length, 2);
-  assert.ok(agents.saveState("agents.laptop/codex.enabled").saving);
+  assert.ok(agents.saveState("agents.laptop/chatgpt.enabled").saving);
   hub.emit(reply("set", list({}, [agent({ enabled: false })])));
-  assert.equal(agents.saveState("agents.laptop/codex.enabled").saving, false);
+  assert.equal(agents.saveState("agents.laptop/chatgpt.enabled").saving, false);
   assert.equal(agents.list.data!.agents[0]!.enabled, false);
 });
 
 const participants = (session: string, collab: object, ps: object[] = []) => JSON.stringify({ version: 1, session, collab, participants: ps });
-const codexOnly = { mode: "only", agent: "codex", model: "", effort: "" };
+const chatgptOnly = { mode: "only", agent: "chatgpt", model: "", effort: "" };
 
 test("参与者和限制：按回复里的 session 对应；出错时这个 op 在等的请求都报错", async () => {
   const { hub, agents } = await setup();
   agents.loadSession("s1");
   agents.loadSession("s2");
   assert.equal(requests(hub).at(-1), `participants ${JSON.stringify({ session: "s2" })}`);
-  hub.emit(reply("participants", participants("s2", { mode: "only", agent: "codex" }, [{ agent: "laptop/codex", at: "2026-12-14T07:00:00Z" }])));
+  hub.emit(reply("participants", participants("s2", { mode: "only", agent: "chatgpt" }, [{ agent: "laptop/chatgpt", at: "2026-12-14T07:00:00Z" }])));
   const s2 = agents.sessionState("s2");
-  assert.deepEqual([s2.collab, s2.participants.length, s2.loaded, s2.loading], [codexOnly, 1, true, false]);
+  assert.deepEqual([s2.collab, s2.participants.length, s2.loaded, s2.loading], [chatgptOnly, 1, true, false]);
   assert.ok(agents.sessionState("s1").loading, "s1 还在等");
   hub.emit(reply("participants", null, "cc-agents: 不认识的操作：participants"));
   assert.equal(agents.sessionState("s1").error, "cc-agents: 不认识的操作：participants");
@@ -110,32 +110,32 @@ test("参与者和限制：按回复里的 session 对应；出错时这个 op �
 
 test("改限制：马上显示新的；保存中读回来的参与者不盖掉正在存的限制；失败退回原来的并说原因", async () => {
   const { hub, agents } = await setup();
-  agents.setSession("s1", codexOnly as never);
-  assert.equal(requests(hub).at(-1), `session-set ${JSON.stringify({ session: "s1", value: { mode: "only", agent: "codex" } })}`);
-  assert.deepEqual(agents.sessionState("s1").collab, codexOnly);
+  agents.setSession("s1", chatgptOnly as never);
+  assert.equal(requests(hub).at(-1), `session-set ${JSON.stringify({ session: "s1", value: { mode: "only", agent: "chatgpt" } })}`);
+  assert.deepEqual(agents.sessionState("s1").collab, chatgptOnly);
   agents.loadSession("s1");
   hub.emit(reply("participants", participants("s1", { mode: "auto" })));
-  assert.deepEqual(agents.sessionState("s1").collab, codexOnly, "保存中不被读回来的旧值盖掉");
-  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: { exec: "codex", model: "", effort: "", fast: false }, collab: { mode: "only", agent: "codex" } })));
+  assert.deepEqual(agents.sessionState("s1").collab, chatgptOnly, "保存中不被读回来的旧值盖掉");
+  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: { exec: "chatgpt", model: "", effort: "", fast: false }, collab: { mode: "only", agent: "chatgpt" } })));
   assert.deepEqual([agents.sessionState("s1").saving, agents.sessionState("s1").error], [false, null]);
   agents.setSession("s1", { mode: "none" });
   assert.deepEqual(agents.sessionState("s1").collab, { mode: "none" });
   hub.emit(reply("session-set", null, "cc-agents: 写不进去"));
-  assert.deepEqual(agents.sessionState("s1").collab, codexOnly);
+  assert.deepEqual(agents.sessionState("s1").collab, chatgptOnly);
   assert.equal(agents.sessionState("s1").error, "cc-agents: 写不进去");
 });
 
 test("连续改两次限制：第一次的回复不提前结束保存、不闪回；第二次失败时退回服务器上已经存下的第一次", async () => {
   const { hub, agents } = await setup();
-  agents.setSession("s1", codexOnly as never);
+  agents.setSession("s1", chatgptOnly as never);
   agents.setSession("s1", { mode: "none" });
-  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: null, collab: { mode: "only", agent: "codex" } })));
+  hub.emit(reply("session-set", JSON.stringify({ version: 1, session: "s1", value: null, collab: { mode: "only", agent: "chatgpt" } })));
   assert.deepEqual([agents.sessionState("s1").collab, agents.sessionState("s1").saving], [{ mode: "none" }, true], "第二次还在存：仍显示刚选的");
   agents.loadSession("s1");
-  hub.emit(reply("participants", participants("s1", { mode: "only", agent: "codex" })));
+  hub.emit(reply("participants", participants("s1", { mode: "only", agent: "chatgpt" })));
   assert.deepEqual(agents.sessionState("s1").collab, { mode: "none" }, "保存中读回来的不盖掉");
   hub.emit(reply("session-set", null, "cc-agents: 写不进去"));
-  assert.deepEqual(agents.sessionState("s1").collab, codexOnly, "退回服务器上存下的那次");
+  assert.deepEqual(agents.sessionState("s1").collab, chatgptOnly, "退回服务器上存下的那次");
   assert.deepEqual([agents.sessionState("s1").saving, agents.sessionState("s1").error], [false, "cc-agents: 写不进去"]);
 });
 
@@ -145,21 +145,21 @@ test("撤销、交回托管和改配置排成一队一个个发；成功用回�
   hub.emit(reply("list", list()), reply("log", JSON.stringify({ version: 1, records: [] })), reply("queue", JSON.stringify({ version: 1, items: [] })), reply("changes", JSON.stringify({ version: 1, changes: [] })));
   const changesReads = () => hub.of("agents").filter((m) => m.op === "changes").length;
   agents.undo("c1");
-  agents.unlock("laptop/codex", "model");
-  agents.set("agents.laptop/codex.notes", "说明");
+  agents.unlock("laptop/chatgpt", "model");
+  agents.set("agents.laptop/chatgpt.notes", "说明");
   assert.equal(requests(hub).at(-1), `undo ${JSON.stringify({ id: "c1" })}`);
-  assert.ok(agents.saveState("undo:c1").saving && agents.saveState("unlock:laptop/codex.model").saving);
+  assert.ok(agents.saveState("undo:c1").saving && agents.saveState("unlock:laptop/chatgpt.model").saving);
   hub.emit(reply("undo", list({}, [agent({ model: "gpt-6.2-sol" })])));
   assert.equal(agents.list.data!.agents[0]!.model, "gpt-6.2-sol");
   assert.deepEqual(agents.saveState("undo:c1"), { saving: false, error: null });
   assert.equal(changesReads(), 2, "撤销成功后重读托管记录");
-  assert.ok(requests(hub).includes(`unlock ${JSON.stringify({ agent: "laptop/codex", field: "model" })}`), "接着发下一个");
-  hub.emit(reply("unlock", null, "cc-agents: 没有这一项：laptop/codex"));
-  assert.equal(agents.saveState("unlock:laptop/codex.model").error, "cc-agents: 没有这一项：laptop/codex");
+  assert.ok(requests(hub).includes(`unlock ${JSON.stringify({ agent: "laptop/chatgpt", field: "model" })}`), "接着发下一个");
+  hub.emit(reply("unlock", null, "cc-agents: 没有这一项：laptop/chatgpt"));
+  assert.equal(agents.saveState("unlock:laptop/chatgpt.model").error, "cc-agents: 没有这一项：laptop/chatgpt");
   assert.equal(agents.list.data!.agents[0]!.model, "gpt-6.2-sol", "失败不动登记表");
   hub.emit(reply("set", list({}, [agent({ notes: "说明" })])));
-  assert.equal(agents.saveState("agents.laptop/codex.notes").saving, false);
-  hub.emit(reply("changes", JSON.stringify({ version: 1, changes: [{ id: "c1", at: "2026-12-14T07:00:00Z", path: "agents.laptop/codex.model", old: "a", new: "b", by: "managed" }] })));
+  assert.equal(agents.saveState("agents.laptop/chatgpt.notes").saving, false);
+  hub.emit(reply("changes", JSON.stringify({ version: 1, changes: [{ id: "c1", at: "2026-12-14T07:00:00Z", path: "agents.laptop/chatgpt.model", old: "a", new: "b", by: "managed" }] })));
   assert.equal(changesReads(), 3, "托管记录在读时又改了：回来后再读一次");
   assert.equal(agents.changes.data!.length, 1);
 });
@@ -170,7 +170,7 @@ test("讨论原话：按编号读，回复按 id 对应；出错时在等的都�
   agents.loadTalk("t-1");
   agents.loadTalk("t-2");
   assert.deepEqual(hub.of("agents").filter((m) => m.op === "talk").map((m) => JSON.parse(m.body).id), ["t-1", "t-2"]);
-  const talk = (id: string) => JSON.stringify({ version: 1, id, session: "s1", rounds: [{ round: 1, question: "分文件还是 SQLite？", agents: ["laptop/codex"], answers: [] }] });
+  const talk = (id: string) => JSON.stringify({ version: 1, id, session: "s1", rounds: [{ round: 1, question: "分文件还是 SQLite？", agents: ["laptop/chatgpt"], answers: [] }] });
   hub.emit(reply("talk", talk("t-2")));
   assert.equal(agents.talk("t-2").data!.rounds[0]!.question, "分文件还是 SQLite？");
   assert.ok(agents.talk("t-1").loading);
@@ -210,6 +210,28 @@ test("旧 hubd：不弹全局错误，标成版本较旧，之后不再问；重
   assert.equal(hub.of("agents").length, sent + 5, "重连后配置页开着，重新读（list、log、queue、changes、approvals）");
 });
 
+test("服务器没装登记表（别人自己装的 hubd 没有 cc-agents）：「设备」页不显示，正停在那页就回到会话；重连时问一次，装上了就又有了", async () => {
+  for (const said of ["服务器没有配置登记表命令", "Failed to find executable cc-agents: No such file or directory"]) {
+    storage.clear();
+    const { store, hub, agents } = await setup();
+    store.openAgents();
+    agents.setOpen(true);
+    agents.refresh();
+    hub.emit(reply("list", null, said));
+    assert.deepEqual([agents.absent, store.view, agents.list.loading], [true, "home", false], said);
+    agents.setOpen(false);
+    const asked = requests(hub).length;
+    agents.ensureList();
+    agents.loadSession("s1");
+    assert.equal(requests(hub).length, asked, "知道没有了就不再问");
+    hub.emit({ type: "connection", state: "disconnected" }, { type: "connection", state: "connected" });
+    assert.ok(agents.absent, "重连后还没读到之前照旧不显示，不闪一下");
+    assert.deepEqual(requests(hub).slice(asked), ["list"]);
+    hub.emit(reply("list", list()));
+    assert.equal(agents.absent, false);
+  }
+});
+
 test("别的 hubd 报错照旧弹出", async () => {
   const { store, hub } = await setup();
   hub.emit({ type: "error", session: null, message: "无法解析消息：unknown variant `usage2`, expected …" });
@@ -247,10 +269,10 @@ test("发送失败：这个请求标错误，不弹全局错误", async () => {
 
 test("选中项：只在内存里，登记表里没有了就回到自动指派", async () => {
   const { hub, agents } = await setup();
-  agents.select("laptop/codex");
+  agents.select("laptop/chatgpt");
   assert.equal(agents.current, "auto", "登记表还没读到");
   hub.emit(reply("list", list()));
-  assert.equal(agents.current, "laptop/codex");
+  assert.equal(agents.current, "laptop/chatgpt");
   hub.emit(reply("list", list({}, [])));
   assert.equal(agents.current, "auto");
   agents.select("log");
@@ -260,7 +282,7 @@ test("选中项：只在内存里，登记表里没有了就回到自动指派",
 test("第二层（右边原地打开）：开在当前选中的那一项里；换选中项、去设备页就关掉；那个智能体从登记表里没了就回到总览，第二层也不在了", async () => {
   const { store, hub, agents } = await setup();
   hub.emit(reply("list", list()));
-  agents.select("laptop/codex");
+  agents.select("laptop/chatgpt");
   assert.equal(agents.layer, null);
   agents.openLayer("model");
   assert.equal(agents.layer, "model");
@@ -274,7 +296,7 @@ test("第二层（右边原地打开）：开在当前选中的那一项里；�
   store.openAgents();
   assert.equal(agents.layer, null, "「协同」的“去设备页”打开的是总览第一层");
   agents.openLayer("rules");
-  store.openAgents("laptop/codex");
+  store.openAgents("laptop/chatgpt");
   assert.equal(agents.layer, null, "从「协同」点进来是第一层");
   agents.openLayer("changes");
   hub.emit(reply("list", list({}, [])));
@@ -284,7 +306,7 @@ test("第二层（右边原地打开）：开在当前选中的那一项里；�
 
 test("第二层：登记表还没读到时打开的（点通知、demo 参数），读到后照样开着；选中的智能体没了、回到总览时打开的是总览的", async () => {
   const { hub, agents } = await setup();
-  agents.select("laptop/codex");
+  agents.select("laptop/chatgpt");
   agents.openLayer("model");
   hub.emit(reply("list", list()));
   assert.equal(agents.layer, "model");
@@ -434,8 +456,8 @@ test("没加成（比如刚在别处登记了）：不再算在添加，原因�
 
 test("记录页：从智能体页的“看历史记录”进去只看它的，从左栏进去看全部；对话里改好了一项，页面开着才重读，正在读的回来后再读一次", async () => {
   const { hub, agents } = await setup();
-  agents.select("changes", "laptop/codex");
-  assert.deepEqual([agents.selected, agents.only], ["changes", "laptop/codex"]);
+  agents.select("changes", "laptop/chatgpt");
+  assert.deepEqual([agents.selected, agents.only], ["changes", "laptop/chatgpt"]);
   agents.select("log");
   assert.equal(agents.only, null);
   agents.tuned();

@@ -2,7 +2,7 @@
 // （AgentPage.tsx）。
 import type { ReactNode } from "react";
 import { agentPath, deviceName, pinned, type AgentInfo, type AgentModel } from "./agents.ts";
-import { autoUpgrades, quotaBrief, versionOf } from "./agentsBrief.ts";
+import { quotaBrief, upgradeNote, versionOf } from "./agentsBrief.ts";
 import { ManagedNote, QuotaBars } from "./AgentsManaged.tsx";
 import { ChoiceRow, Fact, LayerHead, SaveNote, Section, Tag } from "./AgentsParts.tsx";
 import { probeText } from "./managed.ts";
@@ -46,6 +46,7 @@ function Choices({ store, agent, field, title, auto, options }: { store: Store; 
 export function ModelLayer({ store, agent }: { store: Store; agent: AgentInfo }) {
   const quota = quotaBrief(agent);
   const version = versionOf(agent);
+  const note = upgradeNote(agent);
   const probe = agent.observed ? probeText(agent.observed) : null;
   const onDevice = agent.observed?.device_model ?? "";
   return (
@@ -72,7 +73,7 @@ export function ModelLayer({ store, agent }: { store: Store; agent: AgentInfo })
           {probe ? <Fact label="上次检查"><span className={`tone-${probe.tone}`}>{probe.text}</span></Fact> : null}
           {agent.scratch ? <Fact label="临时目录"><code className="ag-mono">{agent.scratch}</code><small>公开仓库的活克隆到这里</small></Fact> : null}
         </div>
-        {autoUpgrades(agent) || agent.locked.includes("version") ? null : <p className="ag-none">托管只给 npm 装的 codex 自动升级，这一种自己升级。</p>}
+        {note ? <p className="ag-none">{note}</p> : null}
       </Section>
     </>
   );

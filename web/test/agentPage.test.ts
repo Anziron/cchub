@@ -13,29 +13,30 @@ const CAN = [
 ];
 /** 照 `cc-agents hub list` 的样子造一个，经真的解析得到。 */
 function agent(extra: object = {}): AgentInfo {
-  const raw = { key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, online: true, login: "已登录", tier: "write", company: true, works: true, can: CAN, ...extra };
+  const raw = { key: "laptop/chatgpt", device: "laptop", exec: "chatgpt", enabled: true, online: true, login: "已登录", tier: "write", company: true, works: true, can: CAN, ...extra };
   const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: true }, agents: [raw] }));
   assert.equal(parsed.error, null);
   return parsed.value!.agents[0]!;
 }
 
 test("专属对话靠编号认：设备、种类和开始的时间都在里面；普通会话、侧边对话不是", () => {
-  const id = ownChatId("old-laptop/codex", 1_766_390_400_000);
-  assert.equal(id, "ag_old-laptop_codex_mjgv8jk0");
-  assert.equal(ownChatOf(id), "old-laptop/codex");
-  for (const other of ["0b7e4f0c-7d5f-4b54-9a53-1c2d3e4f5a6b", "side-1766390400000-0b7e4f0c", "ag_laptop_codex", "ag_laptop_codex_x_y", "@demo-inbox"]) assert.equal(ownChatOf(other), null, other);
+  const id = ownChatId("old-laptop/chatgpt", 1_766_390_400_000);
+  assert.equal(id, "ag_old-laptop_chatgpt_mjgv8jk0");
+  assert.equal(ownChatOf(id), "old-laptop/chatgpt");
+  assert.equal(ownChatOf("ag_old-laptop_codex_mjgv8jk0"), "old-laptop/chatgpt", "12-24 前开的：编号里是旧代号，还是它的");
+  for (const other of ["0b7e4f0c-7d5f-4b54-9a53-1c2d3e4f5a6b", "side-1766390400000-0b7e4f0c", "ag_laptop_chatgpt", "ag_laptop_chatgpt_x_y", "@demo-inbox"]) assert.equal(ownChatOf(other), null, other);
 });
 
 test("同一个智能体有几个专属对话（两台设备同时开过）：用最新的那个；关掉的不算", () => {
   const chat = (key: string, at: number, archived = false) => ({ id: ownChatId(key, at), archived });
-  const [old, last, closed, grok] = [chat("laptop/codex", 1000), chat("laptop/codex", 5_000_000), chat("laptop/codex", 9_000_000, true), chat("server/grok", 10)];
+  const [old, last, closed, grok] = [chat("laptop/chatgpt", 1000), chat("laptop/chatgpt", 5_000_000), chat("laptop/chatgpt", 9_000_000, true), chat("server/grok", 10)];
   const chats = ownChats([last, old, closed, grok, { id: "s1", archived: false }]);
-  assert.deepEqual([...chats], [["laptop/codex", last], ["server/grok", grok]]);
+  assert.deepEqual([...chats], [["laptop/chatgpt", last], ["server/grok", grok]]);
 });
 
 test("状态行：停用 > 离线 > 没登录 > 暂停 > 正在回答 > 自检没过 > 正在做 > 空着；只有在干活时头像才转", () => {
   const pause = { kind: "failures", reason: "连续 3 次派活失败", at: "2026-12-22T08:00:00Z", until: null };
-  const run = { id: "r1", agent: "laptop/codex", at: "2026-12-22T08:00:00Z", status: "started", task_type: "改代码", task: "把重试抽成 retry()\n第二行" };
+  const run = { id: "r1", agent: "laptop/chatgpt", at: "2026-12-22T08:00:00Z", status: "started", task_type: "改代码", task: "把重试抽成 retry()\n第二行" };
   const all = { enabled: false, online: false, login: "未登录", pause, problem: "没请示就执行了命令" };
   const busy = { answering: true, doing: run };
   const steps: [object, string][] = [
@@ -51,7 +52,7 @@ test("状态行：停用 > 离线 > 没登录 > 暂停 > 正在回答 > 自检�
   assert.deepEqual(pageStatus(agent(), busy), { text: "正在回答你", live: true });
   assert.deepEqual(pageStatus(agent(), { answering: false, doing: run }), { text: "正在做：把重试抽成 retry()", live: true });
   assert.deepEqual(pageStatus(agent(), { answering: false, doing: { ...run, task_type: "讨论", task: "缓存放哪" } }), { text: "正在讨论：缓存放哪", live: true });
-  const mine = { ...run, task_type: "讨论", task: "你擅长什么", session: ownChatId("laptop/codex", 5) };
+  const mine = { ...run, task_type: "讨论", task: "你擅长什么", session: ownChatId("laptop/chatgpt", 5) };
   assert.deepEqual(pageStatus(agent(), { answering: false, doing: mine }), { text: "正在回答你", live: true }, "派活记录慢半拍：刚答完那一下不闪成“正在讨论”");
   assert.deepEqual(pageStatus(agent({ online: null }), { answering: false }), { text: "空着，随时可以叫它", live: false }, "在不在线查不到，不当离线");
 });
@@ -101,7 +102,7 @@ test("五行：前三行一句话列全、点开每件事带说明；记忆、�
 
 test("它正在回答你：专属对话里最后一次提问还没有结果；答完了、这一轮结束了就不算", () => {
   const thread = newThread();
-  const ask = (id: string, result?: string): ToolItem => ({ kind: "tool", id, name: "Bash", input: { command: "cc-exec ask laptop/codex:m /tmp/q.md" }, children: 0, ...(result ? { result } : {}) });
+  const ask = (id: string, result?: string): ToolItem => ({ kind: "tool", id, name: "Bash", input: { command: "cc-exec ask laptop/chatgpt:m /tmp/q.md" }, children: 0, ...(result ? { result } : {}) });
   assert.equal(answering(thread), false);
   thread.phase = "tool";
   thread.items.push(ask("t1"));
@@ -116,12 +117,12 @@ test("它正在回答你：专属对话里最后一次提问还没有结果；�
 test("输入框上面那行：问它的时候说在等它，跑别的命令时不露命令；想、说话、等你动手时照常", () => {
   const thread = newThread();
   const bash = (command: string): ToolItem => ({ kind: "tool", id: "t1", name: "Bash", input: { command }, children: 0 });
-  assert.equal(ownActivity(thread, "laptop/codex"), null);
+  assert.equal(ownActivity(thread, "laptop/chatgpt"), null);
   thread.phase = "tool";
-  thread.items = [bash("cc-exec ask laptop/codex:gpt-6.1-sol /tmp/q.md")];
-  assert.equal(ownActivity(thread, "laptop/codex"), "正在等 ChatGPT 回答");
+  thread.items = [bash("cc-exec ask laptop/chatgpt:gpt-6.1-sol /tmp/q.md")];
+  assert.equal(ownActivity(thread, "laptop/chatgpt"), "正在等 ChatGPT 回答");
   thread.items = [bash("cc-agents list --json | jq .agents")];
-  assert.equal(ownActivity(thread, "laptop/codex"), "正在处理");
+  assert.equal(ownActivity(thread, "laptop/chatgpt"), "正在处理");
   thread.reminder = "到电脑上点一下登录";
-  assert.equal(ownActivity(thread, "laptop/codex"), null);
+  assert.equal(ownActivity(thread, "laptop/chatgpt"), null);
 });
