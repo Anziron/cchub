@@ -62,10 +62,11 @@ export const isNarrow = () => matchMedia("(max-width: 860px)").matches;
 
 /**
  * 对话外的窗口快捷键仍交给主会话；窗格中的输入、卡片和按钮只操作各自的会话。哪都没点（焦点在页面上）、页面上又只有一段对话时
- * 就是它：「设备」页没有主会话，右边那段的卡片也要能按键。
+ * 就是它：「设备」页没有主会话，右边那段的卡片也要能按键。开着弹窗、大图时谁也不收：点掉弹窗里的一项后焦点会落到页面上，
+ * 这时按回车不能批准到后面的卡片。
  */
 export function ownsChatInput(key: string, main: string | null, target = document.activeElement): boolean {
-  if (target?.closest('[role="dialog"]')) return false;
+  if (document.querySelector('[aria-modal="true"]') || target?.closest('[role="dialog"]')) return false;
   const chats = target && target !== document.body ? [] : document.querySelectorAll<HTMLElement>("[data-chat-session]");
   const owner = chats.length === 1 ? chats[0] : target?.closest<HTMLElement>("[data-chat-session]");
   return key === (owner?.dataset.chatSession ?? main ?? "");
