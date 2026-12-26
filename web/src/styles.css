@@ -248,6 +248,7 @@ td:last-child, th:last-child { padding-right: 0; text-align: right; font-variant
 /* 需要人决定的卡片 */
 .ask { margin: 22px 0; padding: 18px 20px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); animation: rise .38s var(--ease) both; overflow-wrap: anywhere; }
 .ask-head { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
+.ask-head small { margin-left: auto; color: var(--faint); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .ask h3 { margin: 9px 0 3px; font: 500 17.5px/1.5 var(--serif); letter-spacing: .012em; }
 .ask p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
 .ask .cmd { margin: 12px 0 0; padding: 9px 12px; border-radius: 8px; background: var(--code-bg); color: var(--text-2); font: 12.5px/1.5 var(--mono); letter-spacing: 0; overflow-x: auto; white-space: pre; }
@@ -263,11 +264,41 @@ td:last-child, th:last-child { padding-right: 0; text-align: right; font-variant
 .btn.quiet { color: var(--muted); }
 .btn.quiet:hover { background: var(--hover); color: var(--text); }
 kbd { margin-left: 8px; padding: 0 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px currentColor; font: 10.5px/16px var(--sans); opacity: .42; display: inline-block; }
-.choice { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 6px; padding: 9px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); text-align: left; transition: background .16s var(--ease), box-shadow .16s var(--ease), transform .16s var(--ease); }
-.choice:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
-.choice em { color: var(--faint); font: 11.5px var(--sans); font-style: normal; font-variant-numeric: tabular-nums; }
+/* 提问卡片（AskCard.tsx 的 Questions，12-26 按 ChatGPT、Grok 的样子）：选项一行一个、细线隔开，左边数字键，右边选中的样子；
+   “其他”是最后一行。一次几题时别的题各占一行（.ask-row） */
+.choices { margin: 12px -10px 0; }
+.choices > small { display: block; margin: 0 10px 4px; color: var(--muted); font-size: 12px; }
+.choice { position: relative; display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 10px; border-radius: 10px; text-align: left; line-height: 1.6; transition: background .16s var(--ease), transform .16s var(--ease); }
+.choice:hover:not(:disabled, .on), .choice-other:focus-within:not(.on) { background: var(--hover); }
+.choices > :not(small) + .choice::before { content: ""; position: absolute; top: 0; right: 10px; left: 44px; height: 1px; background: var(--line); }
+.choice em { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--hover); color: var(--muted); font: 500 12px/1 var(--sans); font-variant-numeric: tabular-nums; }
+.choice > span { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .choice b { font-weight: 500; }
-.choice:first-of-type { margin-top: 12px; }
+.choice small { color: var(--muted); font-size: 12.5px; }
+.choice .rec { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font: 500 11px/18px var(--sans); vertical-align: 1px; }
+.mark { display: grid; flex: none; place-items: center; width: 18px; height: 18px; margin-top: 2px; border-radius: 5px; color: var(--accent); }
+.mark.many { box-shadow: inset 0 0 0 1.5px var(--line-2); }
+.choice.on { background: var(--accent-soft); }
+.choice.on::before, .choice.on + .choice::before { opacity: 0; }
+.choice.on em, .choice.on .mark.many { background: var(--accent); box-shadow: none; color: #fff; }
+.choice-other { padding: 0 10px 0 0; }
+.choice-other label { display: flex; flex: 1; gap: 12px; min-width: 0; padding: 10px 0 10px 10px; cursor: text; }
+.choice-other .mark { margin-top: 12px; }
+.choice-other textarea { flex: 1; min-width: 0; max-height: 9.6em; padding: 0; border: 0; outline: 0; background: none; font: inherit; line-height: 1.6; resize: none; field-sizing: content; }
+.choice-other textarea::placeholder { color: var(--faint); }
+.other-send { display: grid; flex: none; place-items: center; align-self: flex-end; width: 28px; height: 28px; margin: 7px -2px 7px 0; border-radius: 50%; background: var(--accent); color: #fff; transition: opacity .16s var(--ease); }
+.other-send:disabled { opacity: 0; }
+.choice-preview { max-height: 340px; margin: 0 10px 12px 44px; padding: 9px 12px; overflow: auto; border-radius: 8px; background: var(--code-bg); color: var(--text-2); font: 12px/1.6 var(--mono); letter-spacing: 0; white-space: pre; }
+.ask-row { display: flex; align-items: center; gap: 8px; width: calc(100% + 20px); margin: 0 -10px; padding: 6px 10px; border-radius: 8px; color: var(--faint); font-size: 13px; text-align: left; transition: background .16s var(--ease); }
+.ask-row:hover:not(:disabled) { background: var(--hover); }
+.ask-row .mark { margin-top: 0; }
+.ask-row:not(.done) .mark::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--line-2); }
+.ask-row b { flex: none; font-weight: 500; }
+.ask-row.done b { color: var(--muted); }
+.ask-row span { min-width: 0; overflow: hidden; color: var(--text); white-space: nowrap; text-overflow: ellipsis; }
+.ask-head + .ask-row { margin-top: 8px; }
+/* 只有“跳过”时，字和上面的选项左边对齐 */
+.ask .actions > .quiet:first-child { margin-left: -13px; }
 
 
 
@@ -284,9 +315,10 @@ body.paused .state.wait::after, body.paused .state.busy::after, body.paused .pul
 html, body, #root { height: 100%; }
 .sep { color: var(--faint); }
 .output { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--mono); letter-spacing: 0; }
-/* 每题的标题：粗体（中文字体大多没有 500 这一档，设 500 显示出来和正文一样），题和题之间一条细线 */
+/* 每题的标题：粗体（中文字体大多没有 500 这一档，设 500 显示出来和正文一样）；打开着的这题和上下几行别的题之间一条细线 */
 .ask .question h3 { margin: 10px 0 2px; font: 600 15.5px/1.5 var(--sans); letter-spacing: 0; }
-.ask .question + .question { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ask .ask-row + .question { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
+.ask .question + .ask-row { margin-top: 10px; }
 /* 问题全文（12-21）：照正文分段，网址是“打开 / 复制”（Markdown.tsx 的 LinkChips）；有标题时紧跟标题 */
 .ask .q .reply { margin: 8px 0 0; font-size: 15px; line-height: 1.75; }
 .ask .question h3 + .q .reply { margin-top: 2px; }
@@ -295,9 +327,9 @@ html, body, #root { height: 100%; }
 .ask .plan { margin-top: 10px; }
 .ask .plan .reply { margin: 0; font-size: 15px; }
 .btn:disabled, .send:disabled, .choice:disabled { opacity: .45; cursor: default; transform: none; }
-.choice span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.choice small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.choice.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+/* 点完等它继续时，选中的那一项还看得清 */
+.choice.on:disabled { opacity: .85; }
+.choice-other:not(.on):has(textarea:disabled) { background: none; opacity: .45; }
 .other { display: block; width: 100%; margin-top: 8px; padding: 8px 12px; border: 0; border-radius: 10px; outline: 0; background: none; box-shadow: inset 0 0 0 1px var(--line); font: inherit; resize: none; }
 .other:focus { box-shadow: inset 0 0 0 1px var(--line-2); }
 .other::placeholder { color: var(--faint); }
@@ -467,6 +499,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .side-head .dev-switch .dd-btn svg { color: var(--faint); }
 .dot, .dev-opt i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--faint); }
 .dot.online, .dev-opt.online i { background: var(--ok); }
+.dot.wait { background: var(--accent); }
 .dot.warn, .dev-opt.warn i { background: var(--warn); }
 .dot.offline, .dev-opt.offline i { background: var(--del); }
 .dev-opt { display: inline-flex; align-items: center; gap: 8px; }
@@ -742,10 +775,15 @@ a.link:hover { text-decoration-thickness: 2px; }
 .step .verbs { margin-left: 8px; color: var(--faint); }
 .step.running > summary { color: var(--text-2); }
 .step.running > summary > svg:first-child { color: var(--accent); }
-/* 答完的提问（AskCard.tsx 的 AnsweredQuestion）：原位一行“标题：你答 …”，点开看完整问题 */
+/* 答完的提问（AskCard.tsx 的 AnsweredQuestion）：你说了话的是你的气泡，每题一行；跳过、没有回答的是一行灰字。点开看完整问题 */
 .step.qa > summary { color: var(--text-2); }
-.step.qa-answered > summary > svg:first-child, .step.qa-replied > summary > svg:first-child { color: var(--accent); }
-.answered-body { max-width: 640px; }
+.step.qa-said { margin: 22px 0 16px; }
+.step.qa-said > summary { max-width: 80%; margin: 0 0 0 auto; padding: 0; }
+.step.qa-said > summary .label { display: grid; grid-template-columns: fit-content(40%) auto; gap: 1px 12px; order: 1; padding: 8px 14px; overflow: visible; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.step.qa-said > summary .label small { color: var(--muted); font-size: 12.5px; line-height: inherit; }
+.step.qa-said > summary .label .blank { color: var(--faint); }
+.step.qa-said > .answered-body { margin: 6px 0 10px auto; padding: 4px 14px; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); }
+.answered-body { width: fit-content; max-width: min(640px, 100%); }
 .answered-body .answered-q { padding: 8px 0 10px; }
 .answered-body .answered-q + .answered-q { border-top: 1px solid var(--line); }
 .answered-body h4 { margin: 0; color: var(--text); font: 600 13px/1.6 var(--sans); }
@@ -824,11 +862,14 @@ a.link:hover { text-decoration-thickness: 2px; }
 .show-earlier:hover { background: var(--hover); color: var(--text); }
 .turn { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .turn i { width: 5px; height: 5px; border-radius: 1px; background: var(--accent); opacity: .75; transform: rotate(45deg); }
-/* Claude 的提醒（要你动手）：和卡片一样不折叠、不能漏看。 */
+/* Claude 的提醒（要你动手）：在等你时和卡片一样醒目、不折叠；做完了、回了话打勾变淡，说不准的只变淡（reminders.ts）。 */
 .remind-note { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13.5px; line-height: 1.6; }
 .remind-note > svg { flex: none; margin-top: 3px; color: var(--accent); }
 .remind-note b { margin-right: 6px; color: var(--accent); font-weight: 600; }
 .remind-note > span { min-width: 0; overflow-wrap: anywhere; }
+.remind-note:not(.waiting) { background: var(--hover); color: var(--muted); }
+.remind-note:not(.waiting) > svg, .remind-note:not(.waiting) b { color: var(--muted); }
+.remind-note.done > svg, .remind-note.done b, .remind-note.replied > svg, .remind-note.replied b { color: var(--ok); }
 
 /* 输入区：扁平输入框，控件行在框外下方 */
 .dock { flex: none; width: min(var(--column), calc(100% - 48px)); margin: 0 auto; padding-bottom: 10px; }
@@ -1597,8 +1638,11 @@ button.proc-row:hover { background: var(--hover); }
 .ag-fold li button:hover { color: var(--text); }
 /* 右边：它的专属对话。没有模型、「协同」这些按钮，输入框和发送键排一行；状态行、建议句一直占着位置（没有时只是看不见），
    不然它一说完整段对话会往回掉一截（scripts/fold-check.mjs 查） */
-.ag-side { display: flex; flex: none; flex-direction: column; width: clamp(300px, 40%, 400px); min-height: 0; border-left: 1px solid var(--line); }
-.ag-side > header { flex: none; padding: 12px 16px 8px; font-size: 13px; }
+.ag-side { position: relative; display: flex; flex: none; flex-direction: column; width: clamp(300px, var(--ag-side-w, clamp(300px, 40%, 400px)), 60%); min-height: 0; border-left: 1px solid var(--line); }
+.ag-side > header { display: flex; flex: none; align-items: center; gap: 2px; padding: 6px 8px 4px 16px; font-size: 13px; }
+.ag-side > header > b { flex: none; margin-right: 6px; }
+.ag-side > header > small { flex: 1; min-width: 0; overflow: hidden; color: var(--faint); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.ag-side > header .icon:disabled { opacity: .4; }
 .ag-side .dock { width: calc(100% - 32px); padding-bottom: 0; }
 .ag-side .activity { height: 26px; }
 /* 说话人只留图标，放在文字左边（用户认可的第一版）；消息区两边各让了 10px 滚动条的位置 */
@@ -1779,6 +1823,7 @@ button.proc-row:hover { background: var(--hover); }
 @media (max-width: 1000px) {
   .ag-page { flex-direction: column; }
   .ag-side { width: auto; height: 46%; border-top: 1px solid var(--line); border-left: 0; }
+  .ag-side > .resizer { display: none; }
   .ag-side:has(.ag-tips.away) { height: 75%; }
   .ag-side .ag-tips.away, .ag-side .activity:has(+ .away) { display: none; }
 }

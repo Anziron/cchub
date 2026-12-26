@@ -184,6 +184,43 @@ const progressLines = [
   assistant("g10", [{ type: "tool_use", id: "g10a", name: "Bash", input: { command: "timeout 330 pcrun \"& 'D:\\eda\\eda.exe' invoke --code-file pcbimport.js --args read\"" } }]),
 ];
 
+/** 放到后台等你做完的命令：CLI 先发 task_started，工具结果马上回来；退出时发 task_updated、task_notification，Claude 再去读输出。 */
+const waiter = (id: string, description: string) => [
+  assistant(`m-${id}`, [{ type: "tool_use", id, name: "Bash", input: { command: "until check; do sleep 5; done", description, run_in_background: true } }]),
+  JSON.stringify({ type: "system", subtype: "task_started", task_id: `task-${id}`, tool_use_id: id, task_type: "local_bash", description, is_backgrounded: true }),
+  result(id, `Command running in background with ID: task-${id}.`),
+];
+const waiterDone = (id: string) => [
+  JSON.stringify({ type: "system", subtype: "task_updated", task_id: `task-${id}`, patch: { status: "completed", end_time: Date.now() } }),
+  JSON.stringify({ type: "system", subtype: "task_notification", task_id: `task-${id}`, tool_use_id: id, status: "completed", summary: `Background command completed (exit code 0)` }),
+  assistant(`m-${id}r`, [{ type: "tool_use", id: `${id}r`, name: "Bash", input: { command: `cat /tmp/demo/tasks/task-${id}.output`, description: "看等到没有" } }]),
+  result(`${id}r`, "READY\n\n[exited with code 0]"),
+];
+const reminded = (id: string, message: string) => [
+  assistant(`m-${id}`, [{ type: "tool_use", id, name: "PushNotification", input: { message } }]),
+  result(id, "Mobile push not sent (Remote Control inactive)."),
+];
+/**
+ * `?s=remind`（12-26）：提醒的四种样子。等着的命令等到了（看它的输出）是“已完成”，你回了话是“已回复”，说不准的变淡“提醒过你”，
+ * 最后一条还在等（这一轮结束了也还亮着）。
+ */
+const remindLines = [
+  user("把演示服务装到另一台电脑上，要我点的地方叫我。"),
+  ...reminded("rm1", "请在浏览器里登录演示服务，我在等结果"), ...waiter("rm1w", "等用户在浏览器登录"),
+  assistant("rm1t", [{ type: "text", text: "等你登录的这会儿，我先把配置文件核对一遍。" }]),
+  ...waiterDone("rm1w"),
+  assistant("rm2t", [{ type: "text", text: "登录好了，接着装服务。" }]),
+  ...reminded("rm2", "请看一眼另一台电脑的安装窗口，选装在哪个盘"),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 95000, usage: { output_tokens: 1200 } }),
+  user("选了 D 盘"),
+  ...reminded("rm3", "请把测试板插上电"),
+  assistant("rm3b", [{ type: "tool_use", id: "rm3b", name: "Bash", input: { command: "pcrun \"serial list\"" } }]), result("rm3b", "COM5"),
+  assistant("rm3t", [{ type: "text", text: "串口认到了，写入固件要你按一下板上的按钮。" }]),
+  ...reminded("rm4", "请按住测试板上的 BOOT 键 3 秒，我在等它进入下载模式"), ...waiter("rm4w", "等板子进入下载模式"),
+  assistant("rm4t", [{ type: "text", text: "它进入下载模式后我就接着写入。" }]),
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 41000, usage: { output_tokens: 600 } }),
+];
+
 /** `?s=images` 用的两张小图：200×120 的“报错页面”截图、64×64 的柱状图。 */
 const SHOT = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABOElEQVR42u3asQ2AIBRFUfZxBnsaZ3I9V2AARrC3szSagPHLuXkT6GkgpEnqUPIJBJbAElgSWAJLYElgCSyBJYElsASWBJbA0oCwdqlDYAksgSWwJLAElsCSwBJYAksCS2AJLOldWDUvZufAMrAMLAMLLAPLwDKwwDKwDCwDCywDy8AysMAysAwsA8tDP3lBKrAksASWwJLAElgCSwJLYAks6RmsTcEDS2AJLLDAAkvDwJLAElgCSwJLYAksqTEs90B/vW0CCyywBBZYYIEFllOhnAp9AoElsASWBJbAEljXuWFynQaWwBJYAgssBYElgSWwBJYElsASWBJYAktgSWDp87DmtQSanwoWWGCBJbAEFlhggSWwBBZYYIElsAQWWGCBpVawJLAElsCSwBJYAksCS2AJLOlmB6sKTMA2mjLPAAAAAElFTkSuQmCC" };
 const CHART = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAcUlEQVR42u3azQmAMAyA0U7hMIUu4kgdtFsITiD0YH+iD75jIHn3pKvV0CUAAAAAAAAAgM8B6nk8BQAAAAAAAACwFaB/GQAAAADAvwEjJgEAAAAAxgDWngUAAAAAAAAAAAAAMBtQSg6RbxUAAACA17oBRseIbZ4Rw1AAAAAASUVORK5CYII=" };
@@ -436,14 +473,14 @@ const askLongLines = [
   askUse("ak5", askLogin),
   JSON.stringify({ type: "control_request", request_id: "ak-r5", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "ak5", input: askLogin, requires_user_interaction: true } }),
 ];
-/** `?s=ask-many`（12-22）：一次问四题的提问，前面是答完的记录（`&click=.step.qa>summary` 点开看每题一段），后面是还在等的卡片。 */
+/** `?s=ask-many`（12-22）：一次问四题的提问（第三题多选），前面是答完的记录（`&click=.step.qa>summary` 点开看每题一段），后面是还在等的卡片。 */
 const askMany = { questions: [
   { header: "导出格式", question: "账单导出成哪种格式？\n现在只有网页能看，对账的人要拿去表格里算。", multiSelect: false, options: [{ label: "Excel（推荐）", description: "能直接算，带每月一页" }, { label: "CSV", description: "谁都能打开，没有分页和格式" }] },
   { header: "谁能导出", question: "哪些人能导出？\n已经定的：普通成员只能看自己的。", multiSelect: false, options: [{ label: "只有管理员（推荐）", description: "账单里有所有人的用量" }, { label: "所有人", description: "每人只能导出自己的" }] },
-  { header: "放在哪", question: "导出按钮放在哪？", multiSelect: false, options: [{ label: "列表右上角（推荐）", description: "和筛选在一排，先筛再导" }, { label: "每一行后面", description: "一次只导一个月" }] },
+  { header: "带哪些列", question: "除了日期和金额，还要带哪些列？", multiSelect: true, options: [{ label: "谁用的（推荐）", description: "按人对账要用" }, { label: "用的哪个模型", description: "" }, { label: "备注", description: "大多是空的" }] },
   { header: "其余做法", question: "其余的我按下面这样做，约 1 小时。可以吗？\n- **金额**：保留两位小数，和页面上一致\n- **时间**：按北京时间，写到分钟\n- **大文件**：超过 5 万行分成几份，打成一个压缩包", multiSelect: false, options: [{ label: "可以，就这样做（推荐）", description: "现在开工" }, { label: "先给我看样表", description: "做一份假数据的，看过再写正式的" }] },
 ] };
-const askManyAnswers = Object.fromEntries(askMany.questions.map((q, i) => [q.question, i === 3 ? "分成几份是啥意思，别的没问题" : q.options[0]!.label]));
+const askManyAnswers = Object.fromEntries(askMany.questions.map((q, i) => [q.question, i === 3 ? "分成几份是啥意思，别的没问题" : i === 2 ? `${q.options[0]!.label}, 备注, 部门` : q.options[0]!.label]));
 const askManyLines = [
   user("账单页加一个导出。"),
   assistant("m-am1", [{ type: "tool_use", id: "am1", name: "AskUserQuestion", input: askMany }]),
@@ -451,6 +488,16 @@ const askManyLines = [
   assistant("m-am2t", [{ type: "text", text: "“分成几份”是说：一个表格放不下五万行以上，就拆成几个文件，下载下来是一个压缩包。\n\n还有几处要你定。" }]),
   assistant("m-am2", [{ type: "tool_use", id: "am2", name: "AskUserQuestion", input: askMany }]),
   JSON.stringify({ type: "control_request", request_id: "am-r2", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "am2", input: askMany, requires_user_interaction: true } }),
+];
+/** `?s=ask-preview`（12-26）：选项带示意图、样稿的提问，选之前要能比着看。 */
+const askPreview = { questions: [{ header: "提示语", question: "登录失败的提示用哪种写法？", multiSelect: false, options: [
+  { label: "一句话（推荐）", description: "两种失败用同一句，看不出邮箱注册过没有", preview: "账号或密码错误，请重新输入。\n\n[ 重新输入 ]   忘记密码？" },
+  { label: "写清是哪种", description: "好懂，但外人试几个邮箱就知道哪些注册过", preview: "┌ 登录 ──────────────────────────────┐\n│ 这个邮箱还没注册。                    │\n│ [ 用它注册 ]   换一个邮箱             │\n└────────────────────────────────────┘" },
+] }] };
+const askPreviewLines = [
+  user("登录失败的提示改得好懂一点。"),
+  assistant("m-ap1", [{ type: "tool_use", id: "ap1", name: "AskUserQuestion", input: askPreview }]),
+  JSON.stringify({ type: "control_request", request_id: "ap-r1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", tool_use_id: "ap1", input: askPreview, requires_user_interaction: true } }),
 ];
 /**
  * 智能体的专属对话（12-22，`?view=agents&agent=laptop/chatgpt`；别的几个没说过话）：改了一项、又不要了、问它一句。
@@ -519,6 +566,8 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   // `?s=long`：超过 20 轮、夹着工具行和长回复的会话，检查打开和切回时是否贴底。
   ...(params.get("s") === "ask-long" ? [{ id: "ask-long", title: "长网址提问", running: true, lines: askLongLines }] : []),
   ...(params.get("s") === "ask-many" ? [{ id: "ask-many", title: "账单导出", running: true, lines: askManyLines }] : []),
+  ...(params.get("s") === "ask-preview" ? [{ id: "ask-preview", title: "登录失败的提示", running: true, lines: askPreviewLines }] : []),
+  ...(params.get("s") === "remind" ? [{ id: "remind", title: "装演示服务", running: true, lines: remindLines }] : []),
   ...(params.get("s") === "long" ? [{ id: "long", title: "长会话", running: false, lines: Array.from({ length: 60 }, (_, i) => [
     user(`长会话第 ${i + 1} 轮`),
     ...Array.from({ length: i % 4 }, (_, k) => [
@@ -539,8 +588,15 @@ const SESSIONS: { id: string; title: string; running: boolean; lines: string[]; 
   ...(params.get("s") === "progress" ? [{ id: "progress", title: "删除焊盘评估", running: true, lines: progressLines }] : []),
   ...(params.get("s") === "collab" ? [{ id: "collab", title: "存会话的方案", running: true, cwd: COLLAB_DIR, lines: collabLines }] : []),
   ...(params.get("s") === "group" ? [{ id: "group", title: "重试逻辑交给 Antigravity", running: true, cwd: COLLAB_DIR, lines: groupLines }] : []),
-  { id: "ag_laptop_chatgpt_demo", title: "和 ChatGPT 对话", running: true, cwd: "/home", lines: ownLines },
-  ...(scene === "agents-adding" ? [{ id: "ag_studio_grok_demo", title: "和 studio 的 Grok 对话", running: true, cwd: "/home", lines: [
+  { id: "ag_laptop_chatgpt_demo", title: "和 laptop 的 ChatGPT 对话：别让它改代码", running: true, cwd: "/home", lines: ownLines },
+  // 它以前的对话，在右上角的历史里：一个标题写着第一句，一个是 12-26 以前开的（没写，看什么时候开的），已经收起来。
+  { id: `ag_laptop_chatgpt_${(Date.now() - 2 * 86400_000).toString(36)}`, title: "和 laptop 的 ChatGPT 对话：记住我写 Python 用 ruff 检查", running: false, cwd: "/home", ago: 2 * 86400, lines: [
+    demoInit("demo-own-2"), user("记住我写 Python 用 ruff 检查"), ...ownTool("ow1", "cc-agents remember laptop/chatgpt '写 Python 用 ruff 检查'", ownSaid("记住了")), ...ownText("ow2", "记住了，派给它的活都会带上这条。"),
+  ] },
+  { id: `ag_laptop_chatgpt_${(Date.now() - 9 * 86400_000).toString(36)}`, title: "和 ChatGPT 对话", running: false, archived: true, cwd: "/home", ago: 9 * 86400, lines: [
+    demoInit("demo-own-3"), user("它最近做得怎么样？"), ...ownText("ow3", "最近 10 次有 9 次一遍过，返工的那次是漏跑了测试。"),
+  ] },
+  ...(scene === "agents-adding" ? [{ id: "ag_studio_grok_demo", title: "和 studio 的 Grok 对话：把 Grok 加到 studio 上", running: true, cwd: "/home", lines: [
     demoInit("demo-add"), user("把 Grok 加到 studio 上"), ...ADD_PARTS.slice(0, ADD_PARTS.indexOf((params.get("step") ?? "login") as "login") + 1).flatMap((part) => addPart(part, "studio/grok")),
   ] }] : []),
   // `?scene=agents-todo`：Claude 派 ChatGPT 改代码，停在审批卡片上（「设备」总览的“等你批准的派活”）。

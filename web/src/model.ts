@@ -1,7 +1,8 @@
 // 把 claude 的 stream-json 还原成界面模型。纯函数，不碰界面和网络，用录制数据测试。
 
-import { isPendingQuestion } from "./answers.ts";
+import { isPendingQuestion, type AskProgress } from "./answers.ts";
 import { changesOf, execOf } from "./collabSteps.ts";
+import { claudeSpoke, processEnded, remind, taskEnded, taskReported, toolEnded, toolStarted, turnEnded, userSpoke, type OpenReminder, type ReminderState } from "./reminders.ts";
 
 export type AskKind = "approval" | "question" | "plan";
 
@@ -9,7 +10,8 @@ export interface Question {
   question: string;
   header?: string;
   multiSelect?: boolean;
-  options: { label: string; description?: string }[];
+  /** `preview` 是选之前要比着看的示意图、样稿（等宽排版的文字）。 */
+  options: { label: string; description?: string; preview?: string }[];
 }
 
 export interface Ask {
@@ -21,6 +23,8 @@ export interface Ask {
   description?: string;
   suggestions?: unknown[];
   questions: Question[];
+  /** 提问答到哪了（没提交前）：切到别的会话再回来、没发出去解锁以后，选过的、写了一半的都还在。 */
+  progress?: AskProgress;
   plan?: string;
   /** 回复已发出，等 CLI 确认。 */
   sent: boolean;
@@ -86,8 +90,11 @@ export type Item =
   | { kind: "thinking"; id: string; text: string }
   /** 进度更新：工具调用之间写给用户的一两句话（服务器改写的摘要），不是推理；界面折成一行“进展”（12-11 试过直接显示，长任务一轮多出十几段，用户嫌冗余）。见 [`isProgress`]。 */
   | { kind: "progress"; id: string; text: string }
-  /** Claude 用 CLI 自带的 `PushNotification` 叫你（要你动手、它在等）：醒目显示，客户端另弹系统通知。`id` 是工具调用 ID。 */
-  | { kind: "remind"; id: string; text: string }
+  /**
+   * Claude 用 CLI 自带的 `PushNotification` 叫你（要你动手、它在等）：在等时醒目显示，做完了标出来（`state`，见 `reminders.ts`），
+   * 客户端另弹系统通知。`id` 是工具调用 ID。
+   */
+  | { kind: "remind"; id: string; text: string; state: ReminderState }
   | ToolItem
   | { kind: "ask"; id: string; requestId: string }
   | { kind: "interrupted"; id: string }
@@ -119,8 +126,10 @@ export interface Thread {
   phase: Phase;
   /** 正在运行的工具，用于状态行。 */
   activeTool?: string;
-  /** Claude 最近一次 `PushNotification` 的原话，还在等你时有值：它接着说了新的话、你发了消息、一轮结束或进程结束就清空。 */
+  /** Claude 最近一次提醒的原话，还在等你时有值（侧栏、状态行照它写）；什么时候算完见 `reminders.ts`。 */
   reminder?: string;
+  /** 还亮着的提醒。 */
+  reminders: OpenReminder[];
   turnStartedAt?: number;
   /** 发出中断的时间，这一轮结束时清除。 */
   interruptAt?: number;
@@ -176,6 +185,7 @@ export function newThread(): Thread {
     asks: new Map(),
     phase: "idle",
     tasks: new Map(),
+    reminders: [],
     stats: { turns: 0, durationMs: 0, outputTokens: 0 },
     turnUsage: newTurnUsage(),
   };
@@ -320,6 +330,7 @@ function onToolResult(thread: Thread, part: Json, images?: LogImage[], detail?: 
     ...(images?.length ? { images } : {}),
     ...(answers ? { answers } : {}),
   });
+  toolEnded(thread, thread.items[index] as ToolItem);
 }
 
 const imageOf = (part: Json): MessageImage => ({
@@ -437,6 +448,7 @@ function onTaskEvent(thread: Thread, event: Json): void {
     task.outputFile = event.output_file || task.outputFile;
     task.toolUseId = event.tool_use_id ?? task.toolUseId;
   }
+  if (task.status !== "running") taskEnded(thread, task);
 }
 
 /** 后台任务，新的在前。 */
@@ -621,6 +633,7 @@ function onUser(thread: Thread, event: Json, seq?: number): void {
         onInjected(thread, event, String(part.text));
       } else {
         thread.items.push({ kind: "user", id: event.uuid ?? `u${thread.items.length}`, text: part.text });
+        userSpoke(thread);
       }
     }
   }
@@ -645,6 +658,7 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
   if (event.origin?.kind === "task-notification" || content.startsWith("<task-notification>")) {
     thread.phase = "thinking";
     thread.activeTool = undefined;
+    taskReported(thread, content);
     return;
   }
   if (isInjected(event)) {
@@ -678,7 +692,7 @@ function onUserText(thread: Thread, event: Json, content: string, images?: Messa
   }
   thread.phase = "thinking";
   thread.activeTool = undefined;
-  thread.reminder = undefined;
+  userSpoke(thread);
   const at = Date.parse(event.timestamp ?? "");
   thread.turnStartedAt = Number.isNaN(at) ? Date.now() : at;
   thread.turnUsage = newTurnUsage();
@@ -743,15 +757,15 @@ function onAssistant(thread: Thread, event: Json): void {
       } else {
         thread.items.push({ kind: "text", id: `${message.id}:f${thread.items.length}`, text: block.text, live: false });
       }
-      // Claude 接着说了话，就不再算在等你（本地命令的合成回复不算）。
-      if (message.model !== SYNTHETIC_MODEL && String(block.text ?? "").trim()) thread.reminder = undefined;
+      // 本地命令的合成回复不算 Claude 说的。
+      if (message.model !== SYNTHETIC_MODEL && String(block.text ?? "").trim()) claudeSpoke(thread);
       thread.phase = "replying";
     } else if (block.type === "thinking") {
       // CLI 常发内容为空的思考块，没有东西可看，“思考中”由状态行显示。
       if (block.thinking && isProgress(event, index)) {
         const text = String(block.thinking).trim();
         thread.items.push({ kind: "progress", id: `${message.id}:p${thread.items.length}`, text });
-        thread.reminder = undefined;
+        claudeSpoke(thread);
       } else if (block.thinking) {
         thread.items.push({ kind: "thinking", id: `${message.id}:t${thread.items.length}`, text: block.thinking });
       }
@@ -760,22 +774,15 @@ function onAssistant(thread: Thread, event: Json): void {
       // 提醒不进工具行；它的结果（`-p` 下是“Mobile push not sent”）找不到工具条目，自然不显示。
       if (block.name === "PushNotification") {
         const text = String(block.input?.message ?? "").trim();
-        if (text && findLast(thread, (item) => item.kind === "remind" && item.id === block.id) < 0) {
-          thread.items.push({ kind: "remind", id: block.id, text });
-          thread.reminder = text;
-        }
+        if (text) remind(thread, block.id, text);
         thread.phase = "tool";
         thread.activeTool = undefined;
         continue;
       }
       if (findLast(thread, (item) => item.kind === "tool" && item.id === block.id) >= 0) continue;
-      thread.items.push({
-        kind: "tool",
-        id: block.id,
-        name: block.name,
-        input: block.input ?? {},
-        children: 0,
-      });
+      const tool: ToolItem = { kind: "tool", id: block.id, name: block.name, input: block.input ?? {}, children: 0 };
+      thread.items.push(tool);
+      toolStarted(thread, tool);
       thread.phase = "tool";
       thread.activeTool = block.id;
     }
@@ -819,7 +826,6 @@ function onResult(thread: Thread, event: Json): void {
   if (thread.context && max) thread.context.max = max;
   thread.phase = "idle";
   thread.activeTool = undefined;
-  thread.reminder = undefined;
   thread.lastTurn = {
     durationMs: event.duration_ms,
     outputTokens: event.usage?.output_tokens,
@@ -829,6 +835,7 @@ function onResult(thread: Thread, event: Json): void {
     event.subtype === "error_during_execution" ||
     event.terminal_reason === "aborted_tools" ||
     thread.items[thread.items.length - 1]?.kind === "interrupted";
+  turnEnded(thread, interrupted);
   thread.stats.turns += 1;
   thread.stats.durationMs += event.duration_ms ?? 0;
   thread.stats.outputTokens += event.usage?.output_tokens ?? 0;
@@ -1025,7 +1032,7 @@ export function onProcessExit(thread: Thread): void {
   clearAsks(thread);
   thread.phase = "idle";
   thread.activeTool = undefined;
-  thread.reminder = undefined;
+  processEnded(thread);
   thread.interruptAt = undefined;
   for (const task of thread.tasks.values()) {
     if (task.status === "running") {
