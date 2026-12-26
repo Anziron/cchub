@@ -1081,34 +1081,7 @@ test("提醒：工具回的“没推送到手机”不显示；一轮结束后�
   assert.equal(needsYou(thread), false);
 });
 
-const push = (id: string, message: string) => assistantLine([{ type: "tool_use", id, name: "PushNotification", input: { message } }], `m-${id}`);
-
-test("提醒：Claude 等结果期间一直“等你”，它接着说了新的话、你发了消息、或这一轮结束就不再等", () => {
-  const said = newThread();
-  apply(said, userEcho("u1", "看看吧"));
-  apply(said, push("p1", "请在公司电脑上点“应用修改”"));
-  apply(said, toolDone("p1", "Mobile push not sent (Remote Control inactive)."));
-  apply(said, bash("t1", "timeout 330 wait-import"));
-  assert.equal(needsYou(said), true, "等结果的命令还在跑");
-  apply(said, toolDone("t1"));
-  apply(said, narration("m2", "导入成功了，接着核对焊点。"));
-  assert.equal(needsYou(said), false);
-
-  const wrote = newThread();
-  apply(wrote, push("p1", "请在公司电脑上点“应用修改”"));
-  apply(wrote, assistantLine([{ type: "text", text: "导入成功了。" }], "m3"));
-  assert.equal(needsYou(wrote), false, "中途的正文也算说了新的话");
-
-  const replied = newThread();
-  apply(replied, push("p1", "请在公司电脑上点“应用修改”"));
-  apply(replied, userEcho("u2", "点好了"));
-  assert.equal(needsYou(replied), false);
-
-  const ended = newThread();
-  apply(ended, push("p1", "请在公司电脑上点“应用修改”"));
-  apply(ended, turnEnd());
-  assert.equal(needsYou(ended), false);
-});
+// 提醒什么时候算完（还在等你 / 已完成 / 已回复）见 reminders.test.ts。
 
 test("提醒：子任务里的 PushNotification 和别的子任务内容一样折进父调用", () => {
   const thread = newThread();

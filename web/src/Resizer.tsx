@@ -28,6 +28,9 @@ export const SIDE_PANE_SIZING: Sizing = {
   max: (el) => Math.max(300, (el.parentElement?.clientWidth ?? innerWidth) * 0.6),
 };
 
+/** 「设备」页右边的专属对话：300px 到 60%。没拖过时照样式表（`.ag-side`）按比例来。 */
+export const AGENT_SIDE_SIZING: Sizing = { cssVar: "--ag-side-w", storageKey: "cchub.agentSideWidth", def: 400, min: 300, max: SIDE_PANE_SIZING.max };
+
 /** 窗口宽度变了或拖完一次，让依赖宽度的逻辑（自动收起）重新算。 */
 export const LAYOUT_EVENT = "cchub-layout";
 
@@ -35,7 +38,7 @@ const root = () => document.documentElement;
 
 /** 读本地保存的宽度写到 `:root` 的变量上；启动时调一次。拖动期间也只改这个变量，不经过 React。 */
 export function initLayoutVars(): void {
-  for (const s of [SIDE_SIZING, PANE_SIZING, SIDE_PANE_SIZING]) {
+  for (const s of [SIDE_SIZING, PANE_SIZING, SIDE_PANE_SIZING, AGENT_SIDE_SIZING]) {
     const saved = Number(localStorage.getItem(s.storageKey));
     if (saved > 0) root().style.setProperty(s.cssVar, `${saved}px`);
   }

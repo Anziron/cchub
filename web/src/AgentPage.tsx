@@ -5,7 +5,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ModelLayer } from "./AgentDetail.tsx";
 import { AgentIcon, agentTint } from "./AgentIcon.tsx";
-import { addingRows, answering, ownChatId, pageRows, pageStatus, suggestions, type PageItem, type PageRow } from "./agentPage.ts";
+import { addingRows, answering, ownChatId, ownChatLabel, pageRows, pageStatus, suggestions, type PageItem, type PageRow } from "./agentPage.ts";
 import { addingFlag, agentName, agentPath, pinned, toPlace, type AddingItem, type AgentInfo } from "./agents.ts";
 import { kindOf } from "./collab.ts";
 import { RemoveMenu } from "./AgentsAdd.tsx";
@@ -15,7 +15,8 @@ import { SaveNote, Switch } from "./AgentsParts.tsx";
 import { ClaudeHead } from "./GroupMessage.tsx";
 import { Icon } from "./Icon.tsx";
 import { firstAsk } from "./model.ts";
-import { SideChat } from "./Panes.tsx";
+import { ChatSwitch, SideChat } from "./Panes.tsx";
+import { AGENT_SIDE_SIZING, Resizer } from "./Resizer.tsx";
 import type { Session, Store } from "./store.ts";
 
 // ---- 左边 ----
@@ -107,6 +108,7 @@ function Adding({ item }: { item: AddingItem }) {
 
 // ---- 右边：它的专属对话 ----
 
+/** `chat` 是正看着的那个；没有就是还没说过话，或点了“新开一个”。左边缘能拖宽窄，右上角新开、翻以前的（12-26 用户要的，同侧边对话）。 */
 function OwnChat({ store, id, agent, adding, chat }: { store: Store; id: string; agent?: AgentInfo; adding?: AddingItem; chat?: Session }) {
   const name = adding?.shown ?? agentName(kindOf(id));
   // 还没说过话：先用一个空会话占着，发出第一句才真的开（草稿也记在它名下）。
@@ -118,7 +120,11 @@ function OwnChat({ store, id, agent, adding, chat }: { store: Store; id: string;
   useEffect(() => { if (waiting && adding) store.agents.refreshList(); }, [store, waiting, !!adding]);
   return (
     <aside className="ag-side" aria-label={`和 ${name} 对话`} data-chat-session={session.id}>
-      <header><b>和 {name} 对话</b></header>
+      <Resizer sizing={AGENT_SIDE_SIZING} target="parent" label="调整对话宽度" />
+      <header>
+        <b>和 {name} 对话</b><small title={chat?.title}>{chat ? ownChatLabel(chat) : null}</small>
+        <ChatSwitch store={store} what="对话" chats={store.ownChats(id)} current={chat} label={ownChatLabel} busy={adding ? "正在添加它，先在这个对话里说完" : undefined} onPick={(pick) => store.pickOwnChat(id, pick)} />
+      </header>
       <SideChat key={session.id} store={store} session={session} hint={agent ? `问 ${name}，或者说想怎么调整它…` : "有话直接说…"}
         start={chat ? undefined : { key: blank.id, send: (text, images) => { store.openOwnChat(id, text, images); } }}
         intro={<div className="ag-intro"><ClaudeHead /><p>{agent ? "想怎么调整它，直接跟我说；不想要了，说一声就改回来。想问它事情，也可以直接在这里问。" : "正在添加它：想接着装、不装了，都直接跟我说。"}</p></div>}
@@ -130,9 +136,9 @@ function OwnChat({ store, id, agent, adding, chat }: { store: Store; id: string;
 
 /** `id` 是它的键；`agent` 是登记好的，`adding` 是还在添加的，两个只有一个。 */
 export function AgentPage({ store, id, agent, adding }: { store: Store; id: string; agent?: AgentInfo; adding?: AddingItem }) {
-  const chat = store.ownChats().get(id);
+  const chat = store.ownChat(id);
   const talking = !!chat?.running && !chat.syncing && answering(chat.thread);
-  useEffect(() => { if (chat) store.attach(chat); }, [store, chat]);
+  useEffect(() => { if (chat) store.viewOwnChat(chat); }, [store, chat]);
   // 它开始答、答完了，派活记录里的“正在做”跟着变。
   useEffect(() => store.agents.readLog(), [store, talking]);
   return (

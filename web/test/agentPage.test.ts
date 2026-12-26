@@ -2,7 +2,7 @@
 import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addingRows, answering, ownActivity, ownChatId, ownChatOf, ownChats, pageRows, pageStatus, suggestions } from "../src/agentPage.ts";
+import { addingRows, answering, ownActivity, ownChatId, ownChatLabel, ownChatOf, ownChatsOf, ownChatTitle, pageRows, pageStatus, suggestions } from "../src/agentPage.ts";
 import { parseAgentList, type AgentInfo } from "../src/agents.ts";
 import { newThread, type ToolItem } from "../src/model.ts";
 
@@ -27,11 +27,20 @@ test("专属对话靠编号认：设备、种类和开始的时间都在里面�
   for (const other of ["0b7e4f0c-7d5f-4b54-9a53-1c2d3e4f5a6b", "side-1766390400000-0b7e4f0c", "ag_laptop_chatgpt", "ag_laptop_chatgpt_x_y", "@demo-inbox"]) assert.equal(ownChatOf(other), null, other);
 });
 
-test("同一个智能体有几个专属对话（两台设备同时开过）：用最新的那个；关掉的不算", () => {
-  const chat = (key: string, at: number, archived = false) => ({ id: ownChatId(key, at), archived });
-  const [old, last, closed, grok] = [chat("laptop/chatgpt", 1000), chat("laptop/chatgpt", 5_000_000), chat("laptop/chatgpt", 9_000_000, true), chat("server/grok", 10)];
-  const chats = ownChats([last, old, closed, grok, { id: "s1", archived: false }]);
-  assert.deepEqual([...chats], [["laptop/chatgpt", last], ["server/grok", grok]]);
+test("同一个智能体可以有几个专属对话（12-26 用户要的：能新开、能翻以前的）：最近说过话的在前，收起来的也列着", () => {
+  const chat = (key: string, at: number, active: number, archived = false) => ({ id: ownChatId(key, at), updated: active, active, archived });
+  const [old, last, closed, grok] = [chat("laptop/chatgpt", 1000, 90), chat("laptop/chatgpt", 5_000_000, 50), chat("laptop/chatgpt", 9_000_000, 70, true), chat("server/grok", 10, 99)];
+  assert.deepEqual(ownChatsOf([last, old, closed, grok, { id: "s1", updated: 1, active: 1, archived: false }], "laptop/chatgpt"), [old, closed, last]);
+  assert.deepEqual(ownChatsOf([last], "server/grok"), []);
+});
+
+test("专属对话的标题写上第一句说的（通知里也看得出是哪个）；历史里只写第一句，以前开的标题里没有，写什么时候开的", () => {
+  const id = ownChatId("laptop/chatgpt", new Date(2026, 11, 24, 9, 5).getTime());
+  assert.equal(ownChatTitle("laptop 的 ChatGPT", "别让它改代码\n还有别的"), "和 laptop 的 ChatGPT 对话：别让它改代码");
+  assert.equal(ownChatTitle("Grok", "字".repeat(80)), `和 Grok 对话：${"字".repeat(40)}`);
+  assert.equal(ownChatTitle("Grok", "  "), "和 Grok 对话", "只发了截图");
+  assert.equal(ownChatLabel({ id, title: "和 laptop 的 ChatGPT 对话：别让它改代码" }), "别让它改代码");
+  assert.equal(ownChatLabel({ id, title: "和 laptop 的 ChatGPT 对话" }), "12/24 09:05 开的");
 });
 
 test("状态行：停用 > 离线 > 没登录 > 暂停 > 正在回答 > 自检没过 > 正在做 > 空着；只有在干活时头像才转", () => {

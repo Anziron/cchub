@@ -6,6 +6,7 @@ import { agentName, refOf, taskTitle, type AgentInfo, type LogRecord } from "./a
 import { execContext, execOf, execState } from "./collabSteps.ts";
 import { pauseView } from "./managed.ts";
 import type { Thread } from "./model.ts";
+import { sortKey, type RowSession } from "./sidebar.ts";
 
 /**
  * 专属对话是普通的 Claude 会话，只靠编号认：`ag_<设备>_<种类>_<开始时间，毫秒的 36 进制>`。服务器认同一种写法（agent-config 的
@@ -19,16 +20,24 @@ export const ownChatOf = (id: string): string | null => {
   return m && refOf(`${m[1]}/${m[2]}`);
 };
 
-/** 每个智能体的专属对话（没关的）；两台设备同时开过就有几个，用最新的。 */
-export function ownChats<T extends { id: string; archived: boolean }>(sessions: Iterable<T>): Map<string, T> {
-  const chats = new Map<string, T>();
-  const at = (id: string) => parseInt(id.slice(id.lastIndexOf("_") + 1), 36);
-  for (const s of sessions) {
-    const key = s.archived ? null : ownChatOf(s.id);
-    const other = key ? chats.get(key) : undefined;
-    if (key && (!other || at(other.id) < at(s.id))) chats.set(key, s);
-  }
-  return chats;
+/** 一个智能体的所有专属对话，最近说过话的在前；收起来的也在（右上角的历史）。 */
+export const ownChatsOf = <T extends RowSession>(sessions: Iterable<T>, key: string): T[] =>
+  [...sessions].filter((s) => ownChatOf(s.id) === key).sort((a, b) => sortKey(b) - sortKey(a));
+
+const TITLE_SEP = " 对话：";
+
+/** 专属对话的标题：和谁、第一句说了什么。系统通知、「要你处理」里只看得到标题，所以写上是谁。 */
+export function ownChatTitle(who: string, text: string): string {
+  const first = text.trim().split("\n")[0]!.slice(0, 40);
+  return first ? `和 ${who}${TITLE_SEP}${first}` : `和 ${who} 对话`;
+}
+
+/** 它那一页上怎么叫这个对话：只写第一句；12-26 以前开的标题里没有，写什么时候开的。 */
+export function ownChatLabel({ id, title }: { id: string; title: string }): string {
+  const at = title.indexOf(TITLE_SEP);
+  if (at >= 0) return title.slice(at + TITLE_SEP.length);
+  const started = new Date(parseInt(id.slice(id.lastIndexOf("_") + 1), 36));
+  return `${started.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })} 开的`;
 }
 
 /** 它正在回答你：专属对话里最后一次提问（`cc-exec ask`）还没答完。 */

@@ -3,12 +3,12 @@
  * （有一次认得出的派活或讨论）时整段按群聊显示——别家每次的话单独一条（讨论各家的回答、派活的结论、请示卡片），Claude 的
  * 那一段前面标 Claude；普通对话不变。认命令、解析输出、定状态还是 `collabSteps.ts`；组件在 `GroupMessage.tsx`。
  *
- * 规矩（12-16 用户看参考后定：像群聊、所有人一个样子；过程整轮收成一行、点开才看；几家同答上下排）：
+ * 规矩（12-16 用户看参考后定：像群聊、所有人一个样子；过程收成一行、点开才看；几家同答上下排）：
  * - 说话人：用户消息、别家的话之后，Claude 的第一样东西前面标 Claude（`head`）；一轮结束、提示、出错这类系统行不标，
  *   也不打断这一段。同一家接连说的几条（同一次派活的请示和结论）只有第一条出名字行，后面的带 `cont`。
- * - Claude 的一段（两个说话人之间）：开头的话、最后的话照常显示；中间跑的工具、派活和讨论那几行、思考、过程中的旁白
- *   收成一行（`process`，`summary` 是摘要，`live` 是正在做的），点开是原样明细。等你批准的卡片、Claude 的提醒不收，
- *   放在那一行后面。
+ * - Claude 的一段（两个说话人之间）：它说的每句话都照常显示（12-26 用户定；原来只留开头和最后的话，长任务里中间说的几十句
+ *   都看不到）；话和话之间跑的工具、派活和讨论那几行、思考、进展收成一行（`process`，`summary` 是摘要，`live` 是正在做的），
+ *   点开是原样明细。等你批准的卡片、Claude 的提醒不收，放在那一行后面、下一句话前面。
  * - 派活、讨论那一行（`call`，收在 `process` 里）；各家的回答（`answer`）、派活的结论（`result`）在 Claude 那一段后面各成
  *   一条。输出认不出的把原文留在那一行（`raw`，照旧能展开看，不丢内容）；排队的那句话放 `note`。
  * - 请示（`request`，服务器上的智能体拿不准、等你点的事，`cc-agents approvals`）：按派活编号放在那一行和结论之间；
@@ -51,18 +51,18 @@ interface ChangeEntry {
   undone: boolean;
 }
 
-/** 收起的那一行里的一样东西：原来的块（文字、工具、思考、回答过的卡片），或派活、讨论那一行。 */
+/** 收起的那一行里的一样东西：原来的块（工具、思考、进展、回答过的卡片），或派活、讨论那一行。 */
 export type ProcessPart = { kind: "block"; key: string; block: RenderBlock } | CallEntry;
 
 /** 那一行正在做的：在跑的派活、讨论，或者正在用的工具。 */
 export type ProcessLive = { kind: "call"; entry: CallEntry } | { kind: "tool"; tool: ToolItem };
 
 export type GroupEntry =
-  /** 照常显示的：Claude 开头和最后的话、用户消息、系统行、等你批准的卡片、提醒；`head`：前面标 Claude。 */
+  /** 照常显示的：Claude 的话、用户消息、系统行、等你批准的卡片、提醒；`head`：前面标 Claude。 */
   | { kind: "block"; key: string; block: RenderBlock; head: boolean }
   /** 改好了智能体的一项（“✓ …”）；`undone`：后来又改回去了。 */
   | (ChangeEntry & { head: boolean })
-  /** Claude 一段里收起来的过程；`quiet`：不画（照样读它的后台输出）。 */
+  /** Claude 两句话之间收起来的过程；`quiet`：不画（照样读它的后台输出）。 */
   | { kind: "process"; key: string; head: boolean; parts: ProcessPart[]; summary: string; live: ProcessLive | null; quiet?: boolean }
   /** 讨论里一家的回答。`cont`（别家的三种都有）：和上一条是同一家接连说的，不再出名字行。 */
   | { kind: "answer"; key: string; agent: string; model: string; seconds?: number; error?: string; text: string; talk?: string; cont?: boolean }
@@ -170,7 +170,7 @@ function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry
   const made = new Map<string, ChangeEntry[]>();
   for (const block of blocks) {
     const item = block.kind === "item" ? block.item : null;
-    if (item?.kind === "text" && item.text.trim() === "。") continue;
+    if (item?.kind === "text" && /^[\s。]*$/.test(item.text)) continue;
     const changes = item?.kind === "tool" ? changesOf(item) : [];
     changes.forEach(({ said, what, undo }, i) => {
       const entry: ChangeEntry = { kind: "change", key: `${item!.id}:c${i}`, said, undone: false };
@@ -202,8 +202,8 @@ function rawEntries(blocks: readonly RenderBlock[], ctx: GroupContext): RawEntry
 }
 
 /**
- * 一样东西在 Claude 那一段里算什么：用户消息、答完的提问、系统行、别家的话打断这一段；文字看位置；提醒、等你批准的卡片
- * 不收；别的收进过程。答完的提问是你说的话（12-21 用户定：原位显示，不收进过程）。
+ * 一样东西在 Claude 那一段里算什么：用户消息、答完的提问、系统行、别家的话打断这一段；Claude 的话照常显示；提醒、等你批准的
+ * 卡片不收；别的收进过程。答完的提问是你说的话（12-21 用户定：原位显示，不收进过程）。
  */
 function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "text" | "keep" | "part" {
   if (e.kind === "answer" || e.kind === "result" || e.kind === "request") return "agent";
@@ -216,7 +216,8 @@ function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "te
   if (item.kind === "remind") return "keep";
   if (item.kind === "ask") {
     const ask = ctx.thread.asks.get(item.requestId);
-    return ask && !ask.sent && !ask.expired ? "keep" : "part";
+    // 批过的卡片等那条命令跑完才撤，先收起来；提问答完马上有结果，留着，别一点完就整个不见。
+    return ask && !ask.expired && (!ask.sent || ask.kind === "question") ? "keep" : "part";
   }
   return "part";
 }
@@ -224,11 +225,12 @@ function role(e: RawEntry, ctx: GroupContext): "user" | "system" | "agent" | "te
 const FAILED = new Set(["failed", "declined", "cancelled"]);
 
 /**
- * 收起那一行的摘要：用了几个工具；问别家、派活几次（只有一家写它的名字）；被拦下、没成、排队的几次。只有思考、进展的写“进展”。
- * 没写用哪个模型、没发出去的那次（`unsent`）算一个工具。
+ * 收起那一行的摘要：用了几个工具、有几条进展；问别家、派活几次（只有一家写它的名字）；被拦下、没成、排队的几次。只有思考的也写
+ * “进展”。没写用哪个模型、没发出去的那次（`unsent`）算一个工具。
  */
 function summarize(parts: ProcessPart[]): string {
   let tools = 0;
+  let progress = 0;
   const talks: CallEntry[] = [];
   const runs: CallEntry[] = [];
   for (const p of parts) {
@@ -236,6 +238,7 @@ function summarize(parts: ProcessPart[]): string {
     else if (p.kind === "call") (p.call.kind === "talk" ? talks : runs).push(p);
     else if (p.block.kind === "tools") tools += p.block.tools.length;
     else if (p.block.item.kind === "tool") tools += 1;
+    else if (p.block.item.kind === "progress") progress += 1;
   }
   const phrase = (calls: CallEntry[], one: (name: string) => string, many: string): string => {
     if (!calls.length) return "";
@@ -243,8 +246,9 @@ function summarize(parts: ProcessPart[]): string {
     const base = names.length === 1 ? one(names[0]!) : many;
     return calls.length > 1 ? `${base} ${calls.length} 次` : base;
   };
-  const pieces = [tools ? `用了 ${tools} 个工具` : "", phrase(talks, (n) => `问 ${n}`, "问别家"), phrase(runs, (n) => `派 ${n} 干活`, "派活")].filter(Boolean);
-  if (!pieces.length) return "进展";
+  const said = progress ? `${progress} 条进展` : "";
+  const pieces = [tools ? `用了 ${tools} 个工具` : "", said, phrase(talks, (n) => `问 ${n}`, "问别家"), phrase(runs, (n) => `派 ${n} 干活`, "派活")].filter(Boolean);
+  if (progress < 2 && pieces.join() === said) return "进展";
   const all = [...talks, ...runs];
   const count = (test: (c: CallEntry) => boolean) => all.filter(test).length;
   const notes = [
@@ -282,42 +286,45 @@ export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext):
   const out: GroupEntry[] = [];
   // 下一样 Claude 的东西前面要不要标 Claude：开头、用户消息和别家的话之后要。
   let head = true;
-  let segment: RawEntry[] = [];
+  // 上一句话之后跑的、还没收成一行的。
+  let run: RawEntry[] = [];
   const show = (e: RawEntry) => {
     if (e.kind !== "block" && e.kind !== "change") return;
     out.push({ ...e, head });
     head = false;
   };
   const flush = () => {
-    const roles = segment.map((e) => role(e, ctx));
-    const first = roles.indexOf("part");
-    const last = roles.lastIndexOf("part");
-    if (first < 0) segment.forEach(show);
-    else {
-      segment.slice(0, first).forEach(show);
-      const middle = segment.slice(first, last + 1);
-      const parts = middle.filter((_, i) => roles[first + i] === "part" || roles[first + i] === "text") as ProcessPart[];
+    const isPart = (e: RawEntry) => role(e, ctx) === "part";
+    const parts = run.filter(isPart) as ProcessPart[];
+    const first = parts.length ? run.findIndex(isPart) : run.length;
+    run.slice(0, first).forEach(show);
+    if (parts.length) {
       const { quiet } = ctx;
       out.push({ kind: "process", key: `fold:${firstId(parts[0]!)}`, head: head && !quiet, parts, summary: summarize(parts), live: liveOf(parts, ctx), quiet });
       if (!quiet) head = false;
-      middle.filter((_, i) => roles[first + i] === "keep").forEach(show);
-      segment.slice(last + 1).forEach(show);
+      run.slice(first).filter((e) => !isPart(e)).forEach(show);
     }
-    segment = [];
+    run = [];
   };
   for (const e of rawEntries(blocks, ctx)) {
     const r = role(e, ctx);
-    if (r === "agent" || r === "user" || r === "system") {
-      flush();
-      if (e.kind === "block") out.push({ kind: "block", key: e.key, block: e.block, head: false });
-      else {
-        const prev = out.at(-1);
-        const said = e as AgentEntry;
-        const same = prev && (prev.kind === "answer" || prev.kind === "result" || prev.kind === "request") && speaker(prev) === speaker(said);
-        out.push(same ? { ...said, cont: true } : said);
-      }
-      if (r !== "system") head = true;
-    } else segment.push(e);
+    if (r === "part" || r === "keep") {
+      run.push(e);
+      continue;
+    }
+    flush();
+    if (r === "text") {
+      show(e);
+      continue;
+    }
+    if (e.kind === "block") out.push({ kind: "block", key: e.key, block: e.block, head: false });
+    else {
+      const prev = out.at(-1);
+      const said = e as AgentEntry;
+      const same = prev && (prev.kind === "answer" || prev.kind === "result" || prev.kind === "request") && speaker(prev) === speaker(said);
+      out.push(same ? { ...said, cont: true } : said);
+    }
+    if (r !== "system") head = true;
   }
   flush();
   return out;

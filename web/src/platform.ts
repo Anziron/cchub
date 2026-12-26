@@ -60,11 +60,15 @@ export const pageVisible = () => document.visibilityState === "visible";
 /** 窄屏下会话列表是一个抽屉。 */
 export const isNarrow = () => matchMedia("(max-width: 860px)").matches;
 
-/** 对话外的窗口快捷键仍交给主会话；窗格中的输入、卡片和按钮只操作各自的会话。 */
+/**
+ * 对话外的窗口快捷键仍交给主会话；窗格中的输入、卡片和按钮只操作各自的会话。哪都没点（焦点在页面上）、页面上又只有一段对话时
+ * 就是它：「设备」页没有主会话，右边那段的卡片也要能按键。
+ */
 export function ownsChatInput(key: string, main: string | null, target = document.activeElement): boolean {
   if (target?.closest('[role="dialog"]')) return false;
-  const owner = target?.closest<HTMLElement>("[data-chat-session]")?.dataset.chatSession;
-  return key === (owner ?? main ?? "");
+  const chats = target && target !== document.body ? [] : document.querySelectorAll<HTMLElement>("[data-chat-session]");
+  const owner = chats.length === 1 ? chats[0] : target?.closest<HTMLElement>("[data-chat-session]");
+  return key === (owner?.dataset.chatSession ?? main ?? "");
 }
 
 /**

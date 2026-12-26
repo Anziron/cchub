@@ -3,7 +3,7 @@
  * 纯逻辑，测试 web/test/agentsBrief.test.ts。解析在 agents.ts，托管的显示规则（额度条、暂停、托管记录）在 managed.ts。
  */
 import { agentBrand, agentName, agentText, agoText, deviceName, isTime, requestText, taskTitle, whenText, zh, type AgentInfo, type AgentStats, type Approval, type Change, type DeviceInfo, type LogRecord, type QueueItem, type Tone } from "./agents.ts";
-import { ownChatOf, ownChats } from "./agentPage.ts";
+import { ownChatOf } from "./agentPage.ts";
 import { CODEX_RO_COMMAND, execCall, withoutHeredocs } from "./collabSteps.ts";
 import { autoUpgrades, pauseChange, QUOTA_FRESH_MS, QUOTA_LIMIT } from "./managed.ts";
 import { needsYou, type Thread } from "./model.ts";
@@ -134,7 +134,7 @@ function approvalTodos(sessions: Iterable<SessionLike>): Todo[] {
 
 /** 智能体的专属对话在等你（要批准、有问题、提醒你）：侧栏里没有它，列在这里。 */
 const chatTodos = (sessions: SessionLike[]): Todo[] =>
-  [...ownChats(sessions).values()].filter((s) => needsYou(s.thread)).map((s) => ({ key: `chat:${s.id}`, kind: "chat", text: `「${s.title}」${waitHint(s.thread)}`, hint: "", action: { kind: "session", session: s.id } }));
+  sessions.filter((s) => !s.archived && ownChatOf(s.id) && needsYou(s.thread)).map((s) => ({ key: `chat:${s.id}`, kind: "chat", text: `「${s.title}」${waitHint(s.thread)}`, hint: "", action: { kind: "session", session: s.id } }));
 
 /** 还剩几分钟（请示 10 分钟没人点按拒绝）。 */
 const leftText = (expires: string, now: number): string => {
