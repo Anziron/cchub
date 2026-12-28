@@ -1,6 +1,6 @@
 /**
  * 群聊式显示的组件（12-16「协同」放开权限，用户定；设计仓库 `plans/agents-open.md` 第 9 条和轮 2 返工）：说话人那一行
- * （Claude 和各家一个样子：标志 + 名字 + 灰色小字）、Claude 一段里收起来的过程（一行摘要，在跑时说正在做什么，点开是
+ * （Claude 和各家一个样子：标志 + 名字 + 灰色小字）、Claude 两句话之间收起来的过程（一行摘要，在跑时说正在做什么，点开是
  * 原样明细，派活和讨论那一行也在里面）、别家的一条（讨论的回答、派活的结论，正文和 Claude 的一样，不套卡片；长的先显示
  * 几行，“展开全文”）、请示（等你点时是卡片，定了缩成一行）、改好了智能体的“✓”小条。哪条放哪都在 `groupChat.ts`；对话里
  * 怎么摆在 `Thread.tsx`。
@@ -198,7 +198,7 @@ const anchorOf = (parts: ProcessPart[]): string =>
   parts.flatMap((p) => (p.kind === "call" ? [p.tool.id] : p.block.kind === "tools" ? p.block.tools.map((t) => t.id) : p.block.item.kind === "tool" ? [p.block.item.id] : [])).join(" ");
 
 /**
- * Claude 一段里收起来的过程：一行摘要（“用了 2 个工具，问 Antigravity”），在跑时说正在做什么、读秒；点开是原样明细
+ * Claude 两句话之间收起来的过程：一行摘要（“用了 2 个工具，问 Antigravity”），在跑时说正在做什么、读秒；点开是原样明细
  * （每一部分怎么画由 `Thread.tsx` 给 `renderPart`）。`peek` 是收着时排在下面的图（同“用了 N 个工具”那一行）。
  */
 export function ProcessLine({ entry, cwd, peek, read, renderPart }: {

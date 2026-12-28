@@ -49,7 +49,9 @@ function Activity({ store, session, onTasks }: { store: Store; session: Session;
   }
 
   const own = ownChatOf(session.id);
-  let text = (busy && own && ownActivity(thread, own)) || (busy || ask ? sessionStatus(session) : "");
+  // 一轮结束了，后台还有命令在等你做完（Claude 提醒过）：照样说在等你。
+  const reminded = !ask && thread.reminder !== undefined;
+  let text = (busy && own && ownActivity(thread, own)) || (busy || ask || reminded ? sessionStatus(session) : "");
   if (!text && background) text = `这一轮已结束，后台还有 ${background} 个任务在运行`;
   else if (!text && !session.running) text = "进程已结束，发消息时自动恢复";
 
@@ -65,7 +67,7 @@ function Activity({ store, session, onTasks }: { store: Store; session: Session;
   const hasTasks = [...thread.tasks.values()].some((task) => task.backgrounded);
   if (!text && !hasTasks) return <div className="activity empty" />;
   // Claude 发了提醒、在等你动手：这一行用强调色，和卡片一样不能漏看。
-  const remind = !!request || (busy && thread.reminder !== undefined && interruptAt == null);
+  const remind = !!request || (reminded && interruptAt == null);
   return (
     <div className={remind ? "activity remind" : "activity"}>
       {ask || live ? <span className="pulse" style={ask ? { animation: "none" } : undefined} /> : null}
@@ -150,6 +152,30 @@ function Box({ children, menu, onSubmit }: { children: ReactNode; menu: ReactNod
   );
 }
 
+/**
+ * 改输入框的高度去量文字时先锁住外框：否则这一瞬间消息区变高，贴底的 scrollTop 被浏览器夹小，
+ * 恢复高度后总尺寸没变、ResizeObserver 不触发，消息区就停在离底几十像素处，每次按键跳一下。
+ */
+function withBoxLocked<T>(el: HTMLTextAreaElement, run: () => T): T {
+  const box = el.parentElement;
+  if (box) box.style.height = `${box.offsetHeight}px`;
+  const result = run();
+  if (box) box.style.height = "";
+  return result;
+}
+
+/** 框里的字只占一行（自动折行也算多行）。最小高度会盖住真实的行数，量的时候先去掉。 */
+function oneLine(el: HTMLTextAreaElement): boolean {
+  if (el.value.includes("\n")) return false;
+  const { height } = el.style;
+  return withBoxLocked(el, () => {
+    Object.assign(el.style, { height: "0", minHeight: "0", overflow: "hidden" });
+    const one = el.scrollHeight < 2 * parseFloat(getComputedStyle(el).lineHeight);
+    Object.assign(el.style, { height, minHeight: "", overflow: "" });
+    return one;
+  });
+}
+
 /** 输入框的文字、拖进来的文件、粘贴的截图和拖放高亮。`key` 是草稿键（会话 ID 或新会话）。 */
 function useInput(store: Store, key: string, cwd: string | undefined, readHistory: () => string[]) {
   const [text, setTextState] = useState(() => store.draft(key));
@@ -178,9 +204,9 @@ function useInput(store: Store, key: string, cwd: string | undefined, readHistor
   const resetHistory = () => { history.current = null; };
   const onHistoryKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>, closeMenuFor: (text: string) => void) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    const { value, selectionStart, selectionEnd } = event.currentTarget;
-    const result = navigateHistory(!history.current && event.key === "ArrowUp" ? readHistory() : [], history.current, {
-      key: event.key, text: value, selectionStart, selectionEnd,
+    const el = event.currentTarget;
+    const result = navigateHistory(event.key === "ArrowUp" ? readHistory() : [], history.current, {
+      key: event.key, text: el.value, selectionStart: el.selectionStart, selectionEnd: el.selectionEnd, oneLine: () => oneLine(el),
       shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing,
     });
     if (!result) return;
@@ -206,14 +232,11 @@ function useInput(store: Store, key: string, cwd: string | undefined, readHistor
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // 清空高度再量时先锁住外框：否则这一瞬间消息区变高，贴底的 scrollTop 被浏览器夹小，
-    // 恢复高度后总尺寸没变、ResizeObserver 不触发，消息区就停在离底几十像素处，每次按键跳一下。
-    const box = el.parentElement;
-    if (box) box.style.height = `${box.offsetHeight}px`;
-    el.style.height = "";
-    // 矮窗口里不能把消息挤没：最多占窗口高度的 35%。
-    el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT, Math.max(68, innerHeight * 0.35))}px`;
-    if (box) box.style.height = "";
+    withBoxLocked(el, () => {
+      el.style.height = "";
+      // 矮窗口里不能把消息挤没：最多占窗口高度的 35%。
+      el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT, Math.max(68, innerHeight * 0.35))}px`;
+    });
   }, [text]);
   const files = store.files(key);
   const images = store.images(key);

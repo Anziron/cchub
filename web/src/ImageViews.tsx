@@ -169,7 +169,7 @@ export function Gallery({ items, start, onClose }: { items: GalleryItem[]; start
   // 门户里的点击照样沿 React 树往上冒，不能让它碰到外面（比如窗格里点卡片会再打开一次）。
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return createPortal(
-    <div className="image-viewer" role="dialog" aria-label="查看图片" onClick={stop}>
+    <div className="image-viewer" role="dialog" aria-modal="true" aria-label="查看图片" onClick={stop}>
       <div className="viewer-bar">
         <b>{item.name}</b>
         <em>{[item.meta, many ? `${index + 1} / ${items.length}` : ""].filter(Boolean).join(" · ")}</em>

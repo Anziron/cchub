@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { questionRecord, SKIPPED } from "./answers.ts";
+import { Fragment, useEffect, useReducer, useRef, useState } from "react";
+import { answerOf, answersFor, isOneTap, nextQuestion, openQuestion, optionLabel, pickOption, questionRecord, SKIPPED, startAsk, titleOf, typeOther, type AskProgress } from "./answers.ts";
 import { Icon } from "./Icon.tsx";
 import { LinkChips, linkify, Markdown } from "./Markdown.tsx";
-import { ownsChatInput } from "./platform.ts";
+import { isTouch, ownsChatInput } from "./platform.ts";
 import { describeTool, type Ask, type Question, type ToolItem } from "./model.ts";
 import { Step } from "./Step.tsx";
 import type { Session, Store } from "./store.ts";
@@ -13,8 +13,8 @@ interface Props {
   store: Store;
 }
 
-function Head({ text }: { text: string }) {
-  return <div className="ask-head"><span className="dot wait" />{text}</div>;
+function Head({ text, tail }: { text: string; tail?: string }) {
+  return <div className="ask-head"><span className="dot wait" />{text}{tail ? <small>{tail}</small> : null}</div>;
 }
 
 function inTextField(): boolean {
@@ -68,61 +68,145 @@ function QuestionText({ text }: { text: string }) {
   return <div className="q"><LinkChips.Provider value={true}><Markdown text={text} breaks /></LinkChips.Provider></div>;
 }
 
-function QuestionBlock({ question, value, onChange, disabled }: { question: Question; value: string[]; onChange: (next: string[]) => void; disabled: boolean }) {
-  const [other, setOther] = useState("");
-  const toggle = (label: string) => {
-    if (!question.multiSelect) onChange([label]);
-    else onChange(value.includes(label) ? value.filter((v) => v !== label) : [...value, label]);
-  };
+/** 一个选项：左边是数字键，右边是选中的样子（多选是方框）。示意图、样稿排在它下面，选之前能比着看。 */
+function Choice({ option, index, multi, on, disabled, onPick }: { option: Question["options"][number]; index: number; multi: boolean; on: boolean; disabled: boolean; onPick: () => void }) {
+  const { text, recommended } = optionLabel(option.label);
   return (
-    <div className="question">
-      {question.header ? <h3>{question.header}</h3> : null}
-      <QuestionText text={question.question} />
-      {question.options.map((option, i) => (
-        <button key={option.label} className={`choice${value.includes(option.label) ? " on" : ""}`} disabled={disabled} onClick={() => toggle(option.label)}>
-          <em>{i + 1}</em>
-          <span><b>{option.label}</b>{option.description ? <small>{option.description}</small> : null}</span>
-        </button>
-      ))}
-      <input
-        className="other"
-        placeholder="其他答案"
-        disabled={disabled}
-        value={other}
-        onChange={(event) => {
-          setOther(event.target.value);
-          onChange(event.target.value ? [event.target.value] : []);
-        }}
-      />
-    </div>
+    <>
+      <button className={`choice${on ? " on" : ""}`} aria-pressed={on} disabled={disabled} onClick={onPick}>
+        <em>{index + 1}</em>
+        <span>
+          <b>{text}{recommended ? <i className="rec">推荐</i> : null}</b>
+          {option.description ? <small>{option.description}</small> : null}
+        </span>
+        <Mark multi={multi} on={on} />
+      </button>
+      {option.preview ? <pre className="choice-preview">{option.preview}</pre> : null}
+    </>
   );
 }
 
+function Mark({ multi, on }: { multi: boolean; on: boolean }) {
+  return <i className={`mark${multi ? " many" : ""}`} aria-hidden="true">{on ? <Icon name="check" size={12} /> : null}</i>;
+}
+
+/**
+ * 提问卡片（12-26 按 ChatGPT、Grok 的样子重做，规矩在 `answers.ts`）：只有一题单选的，点了就是回答；一次几题的一题一题来，
+ * 别的题各占一行，答过的写着答案，点一下能回去改，最后一起提交。焦点不在输入框里时数字键能选。
+ */
 function Questions({ ask, session, store }: Props) {
-  const [answers, setAnswers] = useState<Record<string, string[]>>({});
-  const ready = ask.questions.length > 0 && ask.questions.every((q) => answers[q.question]?.length);
+  const { questions } = ask;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const progress = ask.progress ?? startAsk(questions);
+  const { at, picks } = progress;
+  const question = questions[at];
   const off = locked({ ask, session, store });
-  const submit = () => {
-    const joined = Object.fromEntries(Object.entries(answers).map(([q, v]) => [q, v.join(", ")]));
-    store.answer(session, ask, joined);
+  const oneTap = isOneTap(questions);
+  const next = nextQuestion(questions, progress);
+  const answered = question !== undefined && answerOf(question, picks[at]!) !== "";
+  const save = (to: AskProgress) => {
+    ask.progress = to;
+    redraw();
   };
+  const submit = (of: AskProgress) => {
+    const answers = answersFor(questions, of);
+    if (answers) store.answer(session, ask, answers);
+  };
+  // 最后一题点完，焦点挪到“提交”，按回车就交。
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const toSubmit = useRef(false);
+  useEffect(() => {
+    if (!toSubmit.current) return;
+    toSubmit.current = false;
+    submitButton.current?.focus({ preventScroll: true });
+  });
+  // 这几个都现查锁没锁：发出去到重画之间连点两下，只算第一下。
+  const pick = (label: string) => {
+    if (!question || locked({ ask, session, store })) return;
+    const to = pickOption(questions, progress, label);
+    save(to);
+    if (oneTap) submit(to);
+    else toSubmit.current = !question.multiSelect && nextQuestion(questions, to) === null;
+  };
+  const proceed = () => {
+    if (!answered || locked({ ask, session, store })) return;
+    if (next !== null) save(openQuestion(progress, next));
+    else submit(progress);
+  };
+  useEffect(() => {
+    if (off) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (inTextField() || !ownsChatInput(session.id, store.selected)) return;
+      const option = /^[1-9]$/.test(event.key) ? question?.options[Number(event.key) - 1] : undefined;
+      if (!option) return;
+      event.preventDefault();
+      pick(option.label);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  });
+  const many = questions.length > 1;
   return (
     <article className="ask">
-      <Head text={ask.questions.length > 1 ? `它有 ${ask.questions.length} 个问题` : "它有个问题"} />
-      {ask.questions.map((question) => (
-        <QuestionBlock
-          key={question.question}
-          question={question}
-          value={answers[question.question] ?? []}
-          disabled={off}
-          onChange={(next) => setAnswers((all) => ({ ...all, [question.question]: next }))}
-        />
-      ))}
+      <Head text={many ? `它有 ${questions.length} 个问题` : "它有个问题"} tail={many ? `${at + 1} / ${questions.length}` : undefined} />
+      {questions.map((q, i) => {
+        const { picked, other } = picks[i]!;
+        const multi = q.multiSelect === true;
+        if (i !== at) {
+          const answer = optionLabel(answerOf(q, picks[i]!)).text;
+          return (
+            <button key={i} className={`ask-row${answer ? " done" : ""}`} disabled={off} onClick={() => save(openQuestion(progress, i))}>
+              <Mark multi={false} on={answer !== ""} /><b>{titleOf(q.question, q.header)}</b><span>{answer}</span>
+            </button>
+          );
+        }
+        return (
+          <div key={i} className="question">
+            {q.header ? <h3>{q.header}</h3> : null}
+            <QuestionText text={q.question} />
+            <div className="choices">
+              {multi ? <small>可以选几项</small> : null}
+              {q.options.map((option, n) => (
+                <Choice key={option.label} option={option} index={n} multi={multi} on={picked.includes(option.label)} disabled={off} onPick={() => pick(option.label)} />
+              ))}
+              <Other text={other} multi={multi} on={other.trim() !== "" && (multi || !picked.length)} disabled={off} onType={(text) => save(typeOther(questions, progress, text))} onEnter={proceed} send={oneTap} />
+            </div>
+          </div>
+        );
+      })}
       <div className="actions">
-        <button className="btn solid" disabled={!ready || off} onClick={submit}>回答</button>
-        <button className="btn quiet" disabled={off} onClick={() => store.deny(session, ask, SKIPPED)}>跳过</button>
+        {oneTap || !question ? null : (
+          <button ref={submitButton} className="btn solid" disabled={!answered || off} onClick={proceed}>{next !== null ? "下一题" : "提交"}</button>
+        )}
+        <button className="btn quiet" disabled={off} onClick={() => store.deny(session, ask, SKIPPED)}>{many ? "全部跳过" : "跳过"}</button>
       </div>
     </article>
+  );
+}
+
+/** 选项列表的最后一行：自己写。写了字就算选中；只有一题单选时没有“提交”，发送按钮在这一行右边（`send`）。 */
+function Other({ text, multi, on, disabled, onType, onEnter, send }: { text: string; multi: boolean; on: boolean; disabled: boolean; onType: (text: string) => void; onEnter: () => void; send: boolean }) {
+  return (
+    <div className={`choice choice-other${on ? " on" : ""}`}>
+      <label>
+        <em><Icon name="edit" size={12} /></em>
+        <textarea
+          rows={1}
+          placeholder="其他，自己写"
+          disabled={disabled}
+          value={text}
+          onChange={(event) => onType(event.target.value)}
+          onKeyDown={(event) => {
+            // 和输入框一样：触屏上回车是换行，用按钮发；拼音还没选完的回车不算。
+            if (isTouch || event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            onEnter();
+          }}
+        />
+      </label>
+      {send ? <button className="other-send" title="回答（回车）" aria-label="回答" disabled={disabled || !on} onClick={onEnter}><Icon name="up" size={14} /></button> : <Mark multi={multi} on={on} />}
+    </div>
   );
 }
 
@@ -169,28 +253,30 @@ export function AskCard(props: Props) {
   );
 }
 
-const RECORD_ICON = { answered: "check", replied: "compose", skipped: "minus", none: "minus" } as const;
-
 /**
- * 答完的提问在原位留一行“标题：你答 …”（12-21 用户定）：不并进“用了 N 个工具”，点开看完整问题和你的回答。
- * 还在等你回答时不画（卡片代表它）。哪种情况写什么见 `answers.ts`。
+ * 答完的提问在原位留下的记录，不并进“用了 N 个工具”：你说了话的是你的气泡，每题一行；跳过、没有回答的是一行灰字。
+ * 点开看完整问题。还在等你回答时不画（卡片代表它）。哪种情况写什么见 `answers.ts`。
  */
 export function AnsweredQuestion({ tool }: { tool: ToolItem }) {
   const record = questionRecord(tool);
   if (!record) return null;
-  const known = record.rows.some((row) => row.answer !== undefined);
+  const { said, note, rows } = record;
   return (
-    <Step icon={RECORD_ICON[record.status]} label={record.summary} className={`qa qa-${record.status}`} anchor={tool.id}>
+    <Step
+      icon={said ? null : record.status === "answered" ? "check" : "minus"}
+      label={said ? said.map((row, i) => <Fragment key={i}><small>{row.title}</small><span className={row.blank ? "blank" : undefined}>{row.text}</span></Fragment>) : note}
+      className={said ? "qa qa-said" : "qa"}
+      anchor={tool.id}
+    >
       <div className="body answered-body">
-        {record.rows.map((row, i) => (
+        {rows.map((row, i) => (
           <div key={i} className="answered-q">
             <h4>{row.title}</h4>
             <QuestionText text={row.question} />
             {row.answer !== undefined ? <p className="answered-a"><small>你答</small>{row.answer}</p> : null}
           </div>
         ))}
-        {record.status === "replied" ? <p className="answered-a"><small>你回复</small>{record.reply}</p> : null}
-        {record.status === "answered" && !known && tool.result ? <pre className="output">{linkify(tool.result)}</pre> : null}
+        {record.status === "answered" && !said && tool.result ? <pre className="output">{linkify(tool.result)}</pre> : null}
       </div>
     </Step>
   );

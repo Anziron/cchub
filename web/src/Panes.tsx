@@ -202,19 +202,28 @@ function forkTime(seconds: number): string {
   return at.toLocaleString("zh-CN", { ...day, hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-/** 这个主对话的所有侧边对话（以前关掉过的也在），点一个就换过去接着聊。没正看着的那个在等你时，按钮上带个点。 */
-function SideHistory({ store, main, side }: { store: Store; main: Session; side?: Session }) {
-  const sides = store.sides(main.id);
-  if (!sides.length) return null;
-  const waiting = sides.some((s) => s !== side && !s.archived && store.waits(s));
+/**
+ * 旁边那一栏右上角的两个按钮：新开一个、翻以前的（关掉过的也在，点一个就换过去接着聊）。没正看着的那个在等你时，历史上带个点。
+ * 侧边对话、智能体的专属对话共用；`what` 是怎么叫它，`busy` 是现在不能新开的原因。
+ */
+export function ChatSwitch({ store, what, chats, current, label = (s) => s.title, busy, onPick }: {
+  store: Store; what: string; chats: Session[]; current?: Session; label?: (s: Session) => string; busy?: string; onPick: (id: string | null) => void;
+}) {
+  const waiting = chats.some((s) => s !== current && !s.archived && store.waits(s));
+  const fresh = `新开一个${what}`;
   return (
-    <Dropdown className="side-history" label="侧边对话历史" button={<><Icon name="history" size={15} />{waiting ? <i /> : null}</>}>
-      {(close) => sides.map((s) => (
-        <MenuItem key={s.id} checked={s === side} hint={formatAgo(sortKey(s), Date.now() / 1000)}
-          label={<><StateIcon state={rowState(s, store.waits(s))} /><span title={s.title}>{s.title}</span></>}
-          onClick={() => { close(); store.pickSide(main, s.id); }} />
-      ))}
-    </Dropdown>
+    <>
+      <button type="button" className="icon" aria-label={fresh} title={busy ?? fresh} disabled={!current || !!busy} onClick={() => onPick(null)}><Icon name="plus" size={15} /></button>
+      {chats.length ? (
+        <Dropdown className="side-history" label={`${what}历史`} button={<><Icon name="history" size={15} />{waiting ? <i /> : null}</>}>
+          {(close) => chats.map((s) => (
+            <MenuItem key={s.id} checked={s === current} hint={formatAgo(sortKey(s), Date.now() / 1000)}
+              label={<><StateIcon state={rowState(s, store.waits(s))} /><span title={label(s)}>{label(s)}</span></>}
+              onClick={() => { close(); onPick(s.id); }} />
+          ))}
+        </Dropdown>
+      ) : null}
+    </>
   );
 }
 
@@ -247,8 +256,7 @@ function SidePane({ store, main, side }: { store: Store; main: Session; side?: S
       <header>
         <div className="side-dialog-head"><b title={side?.title}>{side ? side.title : "新的侧边对话"}</b><small>{note}</small></div>
         <div className="side-dialog-actions">
-          <button type="button" className="icon" aria-label="新开一个侧边对话" title="新开一个侧边对话" disabled={!side} onClick={() => store.pickSide(main, null)}><Icon name="plus" size={15} /></button>
-          <SideHistory store={store} main={main} side={side} />
+          <ChatSwitch store={store} what="侧边对话" chats={store.sides(main.id)} current={side} onPick={(id) => store.pickSide(main, id)} />
           <button type="button" className="icon" aria-label="关闭窗格" title="关闭窗格" onClick={() => store.closePane()}><Icon name="close" size={14} /></button>
         </div>
       </header>

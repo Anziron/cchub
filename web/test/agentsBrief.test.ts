@@ -100,6 +100,8 @@ test("要你处理·智能体的专属对话在等你（有问题要问、要批
   assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [ask("cc-exec ask laptop/chatgpt q.md")])), [["chat", "「和 laptop 的 ChatGPT 对话」要运行一条命令", go("ag_laptop_chatgpt_mjgv8jk0")]]);
   assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [], { reminder: "在电脑上点一下确认" })), [["chat", "「和 laptop 的 ChatGPT 对话」提醒你：在电脑上点一下确认", go("ag_laptop_chatgpt_mjgv8jk0")]]);
   assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [ask("", { sent: true })])), [], "答过了");
+  const both = list(own("ag_laptop_chatgpt_mjgv8jk0", [], { reminder: "登录甲" }), own("ag_laptop_chatgpt_mjgv8jk1", [], { reminder: "登录乙" }));
+  assert.deepEqual(both.map(([, , action]) => action), [go("ag_laptop_chatgpt_mjgv8jk0"), go("ag_laptop_chatgpt_mjgv8jk1")], "同一个智能体的几个对话都在等，一个一条");
 });
 
 /** 服务器上的智能体的请示（`cc-agents hub approvals` 的一条）。 */

@@ -5,7 +5,7 @@ import type { CacheInfo, CacheOp, Hub } from "./hub.ts";
 import { isNarrow } from "./platform.ts";
 import { SERVER_DEVICE, SERVER_GROUP, sortKey, waitHint, waitsFor } from "./sidebar.ts";
 import { mergeWorkspaces, projectsOn } from "./workspaces.ts";
-import { ownChatId, ownChatOf, ownChats } from "./agentPage.ts";
+import { ownChatId, ownChatOf, ownChatsOf, ownChatTitle } from "./agentPage.ts";
 import { pendingText, whoText } from "./groupChat.ts";
 import { parseUsage, type UsageStats } from "./usage.ts";
 import { applyHostLoad, emptyHostLoad, isUnsupported, type HostLoadState } from "./hostload.ts";
@@ -84,6 +84,8 @@ export interface Session {
    * 里面的审批卡片可能早就在别处回答过了，追上之前不能回。旧版 hubd 不发 `attached`，不会进来。
    */
   syncing: boolean;
+  /** 这次订阅里服务器报过“没在运行”。它可能比日志回放先到，追上时再按进程没了收尾一次。 */
+  exited?: boolean;
   deviceOnline: boolean;
   attached: boolean;
   thread: Thread;
@@ -121,8 +123,11 @@ export class Store {
   features: string[] = [];
   sessions = new Map<string, Session>();
   private children = new Map<string, Set<Session>>();
-  /** 每个主对话的侧边对话窗格里选中的那个；null 是点了“新开一个”、还没发第一句。没有的按 `sideSession` 的默认。 */
-  private sidePick = new Map<string, string | null>();
+  /**
+   * 旁边那一栏选中的对话：侧边对话按主对话的 ID 记，智能体的专属对话按 `<设备>/<种类>` 记；null 是点了“新开一个”、还没发第一句。
+   * 没有的按 `sideSession`、`ownChat` 的默认。
+   */
+  private picks = new Map<string, string | null>();
   selected: string | null = null;
   memAvailableMb: number | null = null;
   error: string | null = null;
@@ -365,26 +370,30 @@ export class Store {
 
   /** 侧边对话窗格里显示的那个：选过的；没选过就是最近说过话、没关掉的。点了“新开一个”、还没发第一句时没有。 */
   sideSession(parent: string): Session | undefined {
-    const pick = this.sidePick.get(parent);
+    const pick = this.picks.get(parent);
     if (pick === null) return undefined;
     const sides = this.sides(parent);
     return sides.find((s) => s.id === pick) ?? sides.find((s) => !s.archived);
   }
 
-  /** 侧边对话窗格换到以前的一个（关掉过的先恢复，才接得上）；null 是新开一个，发出第一句时才真的分叉。旧的都不关。 */
-  pickSide(main: Session, id: string | null): void {
-    const side = id ? this.sessions.get(id) : undefined;
-    if (side?.archived) {
-      side.archived = false;
-      void this.send({ type: "archive", session: side.id, archived: false });
+  /** 旁边那一栏换到以前的一个（关掉过的先恢复，才接得上）；null 是新开一个，发出第一句时才真的开。旧的都不关。 */
+  private pick(owner: string, id: string | null): void {
+    const chat = id ? this.sessions.get(id) : undefined;
+    if (chat?.archived) {
+      chat.archived = false;
+      void this.send({ type: "archive", session: chat.id, archived: false });
     }
-    this.sidePick.set(main.id, id);
+    this.picks.set(owner, id);
     this.changed();
+  }
+
+  pickSide(main: Session, id: string | null): void {
+    this.pick(main.id, id);
   }
 
   /** 窗格里显示着这个侧边对话：订阅它，并认准它（别的设备上又开了新的，也不会自己换过去）；已经换成别的、点了新开的不动。 */
   viewSide(side: Session): void {
-    if (this.sideSession(side.parent!) === side) this.sidePick.set(side.parent!, side.id);
+    if (this.sideSession(side.parent!) === side) this.picks.set(side.parent!, side.id);
     this.attach(side);
   }
 
@@ -408,14 +417,33 @@ export class Store {
     return [...this.sessions.values()].filter((s) => !this.isSide(s) && !ownChatOf(s.id) && s.archived === archived);
   }
 
-  /** 每个智能体的专属对话（设备页里它右边的那个，见 `agentPage.ts`），按 `<设备>/<种类>`。 */
-  ownChats(): Map<string, Session> {
-    return ownChats(this.sessions.values());
+  /** 一个智能体（`<设备>/<种类>`）的专属对话，最近说过话的在前；收起来的也在（它那一页右上角的历史）。 */
+  ownChats(agent: string): Session[] {
+    return ownChatsOf(this.sessions.values(), agent);
   }
 
-  /** 有几个专属对话在等你：图标栏「设备」的角标。 */
+  /** 它那一页右边显示的专属对话：选过的；没选过、选的那个收起来了，就是最近说过话的。点了“新开一个”、还没发第一句时没有。 */
+  ownChat(agent: string): Session | undefined {
+    const pick = this.picks.get(agent);
+    if (pick === null) return undefined;
+    const open = this.ownChats(agent).filter((s) => !s.archived);
+    return open.find((s) => s.id === pick) ?? open[0];
+  }
+
+  pickOwnChat(agent: string, id: string | null): void {
+    this.pick(agent, id);
+  }
+
+  /** 它那一页显示着这个专属对话：订阅它，并认准它（同 `viewSide`）。 */
+  viewOwnChat(chat: Session): void {
+    const agent = ownChatOf(chat.id)!;
+    if (this.ownChat(agent) === chat) this.picks.set(agent, chat.id);
+    this.attach(chat);
+  }
+
+  /** 有几个专属对话在等你（不是正看着的也算）：图标栏「设备」的角标。 */
   agentsWaiting(): number {
-    return [...this.ownChats().values()].filter((s) => this.waits(s)).length;
+    return [...this.sessions.values()].filter((s) => !s.archived && ownChatOf(s.id) && this.waits(s)).length;
   }
 
   /** hubd 说它支持这个功能（见 `features`）。 */
@@ -496,6 +524,7 @@ export class Store {
         const session = this.sessions.get(event.session);
         if (session) {
           session.running = event.running;
+          session.exited = !event.running;
           if (event.running) this.flushPending(session);
           else {
             onProcessExit(session.thread);
@@ -515,12 +544,17 @@ export class Store {
         if (session) {
           session.live = event.live;
           session.syncing = true;
+          session.exited = false;
         }
         break;
       }
       case "synced": {
         const session = this.sessions.get(event.session);
-        if (session) session.syncing = false;
+        if (session) {
+          session.syncing = false;
+          // 没等到结局的后台任务、提醒、卡片到此为止，不然一直显示在跑、在等你。
+          if (session.exited) onProcessExit(session.thread);
+        }
         break;
       }
       case "reset": {
@@ -819,7 +853,8 @@ export class Store {
       return;
     }
     const agent = id && ownChatOf(id);
-    if (agent) {
+    if (id && agent) {
+      if (this.sessions.has(id)) this.pickOwnChat(agent, id);
       this.openAgents(agent);
       return;
     }
@@ -1174,7 +1209,7 @@ export class Store {
 
   /** 替你在它的专属对话里说一句（添加、建议句、“从服务器上移除”），返回对话编号：还没说过话就开一个，正忙就排着。 */
   tellAgent(agent: string, text: string): string {
-    const chat = this.ownChats().get(agent);
+    const chat = this.ownChat(agent);
     if (!chat) return this.openOwnChat(agent, text);
     if (chat.thread.phase === "idle") this.sendText(chat, text);
     else this.enqueue(chat, text, "wait");
@@ -1194,13 +1229,13 @@ export class Store {
       this.collabDrafts.delete(draftKey);
       this.agents.setSession(id, collab);
     }
-    const title = agent ? `和 ${whoText(agent)} 对话` : text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
+    const title = agent ? ownChatTitle(whoText(agent), text) : text.trim() ? text.split("\n")[0].slice(0, 40) : "截图";
     const session = this.session({ id, title, cwd: cwd ?? null, running: true, updated: null, active: Math.floor(now / 1000), archived: false, parent: parent?.id });
     session.cwd = cwd;
     session.running = true;
     session.attached = true;
-    if (parent) this.sidePick.set(parent.id, id);
-    else if (!agent) {
+    if (parent || agent) this.picks.set(agent ?? parent!.id, id);
+    else {
       this.selected = id;
       this.history.remember(id);
       this.showDrawer = false;
@@ -1431,7 +1466,7 @@ export class Store {
     for (const child of this.children.get(session.id) ?? []) {
       if (!child.archived) this.archiveOne(child);
     }
-    this.sidePick.delete(session.id);
+    this.picks.delete(session.id);
     this.setPane(session.id, null);
     this.changed();
   }

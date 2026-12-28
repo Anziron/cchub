@@ -245,7 +245,7 @@ test("讨论的请示按讨论编号对上（派活记录是 <讨论编号>-<轮
 
 const ask = (id: string, command: string, result: string, isError = false) => bash(id, command, result, isError);
 
-test("Claude 一段里开头的话、最后的话照常显示，中间跑的命令、派活和讨论、过程中的旁白收成一行；别家的话之后 Claude 重新起一段", () => {
+test("Claude 说的每句话都照常显示（12-26 用户定），话和话之间跑的命令、派活和讨论各收成一行；「Claude」只标在这一段最前面，别家的话之后重新标", () => {
   const items: Item[] = [
     user("u1", "测试下协同讨论"),
     text("t0", "我先看一下用法。"),
@@ -258,11 +258,18 @@ test("Claude 一段里开头的话、最后的话照常显示，中间跑的命�
     text("t2", "协同讨论能用。"),
   ];
   const got = entries(items);
-  assert.deepEqual(shape(got), ["u1", "Claude> t0", "fold(d1,b1,b2,l1,t1,ok)", "answer laptop/chatgpt", "answer server/antigravity", "Claude> t2"]);
+  assert.deepEqual(shape(got), ["u1", "Claude> t0", "fold(d1,b1,b2,l1)", "t1", "fold(ok)", "answer laptop/chatgpt", "answer server/antigravity", "Claude> t2"]);
   const fold = got[2]!;
   assert.ok(fold.kind === "process");
-  assert.equal(fold.summary, "用了 2 个工具，问别家 3 次（1 次被拦下、1 次没成）");
+  assert.equal(fold.summary, "用了 2 个工具，问别家 2 次（1 次被拦下、1 次没成）");
   assert.equal(fold.live, null);
+});
+
+test("进展（服务器改写的摘要）还是收着，那一行写上有几条；空白的话不显示，也不把一行拆成两行", () => {
+  const progress = (id: string): Item => ({ kind: "progress", id, text: "看了几个文件" });
+  const got = entries([user("u1", "问问"), bash("a", "ls", "ok"), progress("p1"), text("t0", "\n"), bash("b", "ls", "ok"), progress("p2"), text("t1", "看完了。"), progress("p3"), progress("p4"), text("t2", "再问。"), ask("a1", "cc-exec ask gemini q.md", talkOut)]);
+  assert.deepEqual(shape(got).slice(0, 6), ["u1", "Claude> fold(a,p1,b,p2)", "t1", "fold(p3,p4)", "t2", "fold(a1)"]);
+  assert.deepEqual(got.flatMap((e) => (e.kind === "process" ? [e.summary] : [])), ["用了 2 个工具，2 条进展", "2 条进展", "问别家"]);
 });
 
 test("没写用哪个模型、没发出去的那次（12-22）只算 Claude 的一步：不算问过，也不算没成", () => {
@@ -283,7 +290,7 @@ test("摘要：只问了一家写它的名字；派活写“派某家干活”�
   const mine = entries([user("u1", "派"), ask("r1", "cc-exec run gemini .cc/t.md", runOut)]);
   assert.ok(mine[1]!.kind === "process" && mine[1].summary === "派 Antigravity 干活");
   const think = entries([user("u1", "想想"), text("t0", "先想一下。"), { kind: "progress", id: "p1", text: "看了几个文件" }, text("t1", "想好了。"), ask("a1", "cc-exec ask gemini q.md", talkOut)]);
-  assert.deepEqual(shape(think).slice(0, 3), ["u1", "Claude> t0", "fold(p1,t1,a1)"]);
+  assert.deepEqual(shape(think).slice(0, 5), ["u1", "Claude> t0", "fold(p1)", "t1", "fold(a1)"]);
   const only = entries([user("u1", "想想"), text("t0", "先想一下。"), { kind: "progress", id: "p1", text: "看了几个文件" }, text("t1", "想好了。"), ask("a1", "cc-exec ask gemini q.md", talkOut), text("t2", "好。"), { kind: "progress", id: "p2", text: "整理一下" }, text("t3", "结论。")]);
   const last = only.find((e) => e.kind === "process" && e.parts.some((p) => p.kind === "block" && p.block.kind === "item" && p.block.item.id === "p2"));
   assert.ok(last && last.kind === "process" && last.summary === "进展");
@@ -300,13 +307,30 @@ test("等你批准的卡片、Claude 的提醒不收进那一行，放在它后�
     // 卡片在请求到达时才加进来，总在它那一步后面（model.ts 的 addAsk）。
     bash("run1", "rg -n foo src", "src/a.ts:1:foo"),
     { kind: "ask", id: "k1", requestId: "q-done" },
-    { kind: "remind", id: "rm1", text: "在电脑上点一下确认" },
+    { kind: "remind", id: "rm1", text: "在电脑上点一下确认", state: "waiting" },
     { ...bash("run2", "cc-exec run chatgpt rw .cc/t.md"), result: undefined },
     { kind: "ask", id: "k2", requestId: "q-open" },
   );
   thread.phase = "tool";
   const got = groupEntries(groupTools(thread.items), { thread, approvals: [] });
   assert.deepEqual(shape(got), ["u1", "Claude> fold(run1,k1,run2)", "rm1", "k2"]);
+});
+
+test("提问的卡片答了还留在原位，直到结果回来换成你的气泡：不能一点完就整个不见", () => {
+  const thread = newThread();
+  thread.asks.set("q1", { requestId: "q1", toolUseId: "qa", kind: "question", toolName: "AskUserQuestion", input: {}, questions: [], sent: true } as unknown as Ask);
+  const question = tool("qa", "AskUserQuestion", { questions: [{ question: "放开吗？", header: "权限", options: [] }] });
+  thread.items.push(user("u1", "放开"), bash("b1", "ls", "ok"), { ...question, result: undefined }, { kind: "ask", id: "k1", requestId: "q1" });
+  thread.phase = "tool";
+  assert.deepEqual(shape(groupEntries(groupTools(thread.items), { thread, approvals: [] })), ["u1", "Claude> fold(b1)", "k1"]);
+});
+
+test("提醒、改好的那几项排在它那一行后面、下一句话前面，不会挪到后面的话底下", () => {
+  const got = entries([
+    user("u1", "派个活"), bash("run", "cc-exec run antigravity .cc/t.md", "PreToolUse:Bash hook error: 协同关着", true),
+    { kind: "remind", id: "rm1", text: "在电脑上点一下确认", state: "waiting" }, bash("w", "until ok; do sleep 1; done", "ok"), text("t1", "等你点。"), bash("w2", "ls", "ok"), text("t2", "好了。"),
+  ]);
+  assert.deepEqual(shape(got), ["u1", "Claude> fold(run,w)", "rm1", "t1", "fold(w2)", "t2"]);
 });
 
 test("在跑的时候那一行说正在做什么：有在跑的派活、讨论说它，没有就说当前在用的工具", () => {

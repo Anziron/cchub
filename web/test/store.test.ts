@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { recallImage, rememberImage } from "../src/imageCache.ts";
-import { ackReason, firstAsk, userState } from "../src/model.ts";
+import { ackReason, firstAsk, runningTasks, userState } from "../src/model.ts";
 import { sidebarStatusSource } from "../src/sidebar.ts";
 import { Store, type Session } from "../src/store.ts";
 import type { Collab } from "../src/agents.ts";
@@ -1057,7 +1057,7 @@ test("专属对话不进侧栏、找回列表、最近工作区；它等你时�
   assert.deepEqual(store.mainSessions().map((s) => s.id), ["s1"]);
   assert.deepEqual(store.archivedSessions(), []);
   assert.deepEqual(store.recentWorkspaces(), ["/work"]);
-  assert.equal(store.ownChats().get("laptop/chatgpt")?.id, OWN);
+  assert.equal(store.ownChat("laptop/chatgpt")?.id, OWN);
   assert.equal(store.agentsWaiting(), 0);
   hub.emit(event(OWN, 1, recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!));
   assert.equal(store.agentsWaiting(), 1);
@@ -1065,7 +1065,7 @@ test("专属对话不进侧栏、找回列表、最近工作区；它等你时�
   assert.deepEqual([store.view, store.agents.selected, store.selected], ["agents", "laptop/chatgpt", null]);
 });
 
-test("和智能体说第一句：编号里写着是谁、什么时候开的，标题现成（不用起）；在 /home、默认 Sonnet；不切走，不拿新会话页选的「协同」", () => {
+test("和智能体说第一句：编号里写着是谁、什么时候开的，标题现成（不用起，写上第一句）；在 /home、默认 Sonnet；不切走，不拿新会话页选的「协同」", () => {
   const { store, hub } = setup();
   hub.emit({ type: "connection", state: "connected" });
   store.setCollab(NEW_DRAFT, { mode: "off" } as Collab);
@@ -1073,9 +1073,9 @@ test("和智能体说第一句：编号里写着是谁、什么时候开的，�
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_766_390_400_000 });
   store.openOwnChat("laptop/chatgpt", "别让它改代码");
   const [start] = hub.of("start");
-  assert.deepEqual(start, { type: "start", session: OWN, cwd: "/home", title: "和 laptop 的 ChatGPT 对话", prompt: undefined, model: "sonnet" });
+  assert.deepEqual(start, { type: "start", session: OWN, cwd: "/home", title: "和 laptop 的 ChatGPT 对话：别让它改代码", prompt: undefined, model: "sonnet" });
   assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[OWN, "别让它改代码"]]);
-  assert.equal(store.ownChats().get("laptop/chatgpt")?.id, OWN);
+  assert.equal(store.ownChat("laptop/chatgpt")?.id, OWN);
   assert.deepEqual([store.selected, store.canGo(-1)], [null, false], "不切走，也不进后退历史");
   assert.deepEqual(hub.of("agents").filter((m) => m.op === "session-set"), []);
   assert.deepEqual(store.collab(NEW_DRAFT), { mode: "off" }, "选的还在，给真的新会话用");
@@ -1090,7 +1090,7 @@ test("智能体移除了：读到的登记表里没有它，它的专属对话�
   assert.deepEqual(hub.of("archive"), []);
   hub.emit(registry(["server/grok"]));
   assert.deepEqual(hub.of("archive"), [{ type: "archive", session: OWN, archived: true }]);
-  assert.equal(store.ownChats().size, 0);
+  assert.equal(store.ownChat("laptop/chatgpt"), undefined);
   hub.emit(registry(["server/grok"]));
   assert.equal(hub.of("archive").length, 1);
 });
@@ -1100,7 +1100,7 @@ test("点了“添加”：在它自己的专属对话里说第一句，停在�
   hub.emit({ type: "connection", state: "connected" }, registry(["laptop/chatgpt"]));
   store.openDrawer();
   store.addAgent("laptop/grok", "Grok");
-  const chat = store.ownChats().get("laptop/grok")!;
+  const chat = store.ownChat("laptop/grok")!;
   assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[chat.id, "把 Grok 加到 laptop 上"]]);
   assert.deepEqual([store.view, store.agents.current, store.showDrawer, store.selected], ["agents", "laptop/grok", false, null]);
   assert.deepEqual(hub.of("agents").filter((m) => m.op === "adding-session").map((m) => JSON.parse(m.body as string)), [{ device: "laptop", kind: "grok", session: chat.id }]);
@@ -1132,7 +1132,7 @@ test("替你在它的专属对话里说一句（建议句、移除）：还没�
   const { store, hub } = setup();
   hub.emit({ type: "connection", state: "connected" });
   store.tellAgent("laptop/chatgpt", "它能干什么？");
-  const chat = store.ownChats().get("laptop/chatgpt")!;
+  const chat = store.ownChat("laptop/chatgpt")!;
   assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[chat.id, "它能干什么？"]]);
   store.tellAgent("laptop/chatgpt", "别让它改代码");
   assert.deepEqual(chat.queue.map((q) => [q.text, q.mode]), [["别让它改代码", "wait"]]);
@@ -1141,6 +1141,47 @@ test("替你在它的专属对话里说一句（建议句、移除）：还没�
   store.tellAgent("laptop/chatgpt", "换个更强的模型");
   assert.equal(hub.users().at(-1)!.body.message.content, "换个更强的模型");
   assert.equal(hub.of("start").length, 1);
+});
+
+test("专属对话能新开、能翻以前的：选哪个就一直是哪个；点了新开、说出第一句才真的开；建议句说给正看着的那个", () => {
+  const { store, hub } = setup();
+  const [a, b, closed] = ["ag_laptop_chatgpt_mjgv8jk0", "ag_laptop_chatgpt_mjgv8jk1", "ag_laptop_chatgpt_mjgv8jk2"];
+  hub.emit({ type: "connection", state: "connected" }, { type: "sessions", sessions: [
+    sessionInfo(a, true, { cwd: "/home", active: 300 }), sessionInfo(b, true, { cwd: "/home", active: 200 }),
+    sessionInfo(closed, false, { cwd: "/home", active: 400, archived: true }), sessionInfo("ag_server_grok_mjgv8jk0", true, { cwd: "/home", active: 900 }),
+  ] });
+  assert.deepEqual(store.ownChats("laptop/chatgpt").map((s) => s.id), [closed, a, b]);
+  assert.equal(store.ownChat("laptop/chatgpt")?.id, a, "没选过：最近说过话、没收起来的");
+  store.viewOwnChat(store.ownChat("laptop/chatgpt")!);
+  hub.emit({ type: "sessions", sessions: [sessionInfo(b, true, { cwd: "/home", active: 800 })] });
+  assert.equal(store.ownChat("laptop/chatgpt")?.id, a, "正看着的不会因为别的设备上聊了另一个就自己换掉");
+
+  store.pickOwnChat("laptop/chatgpt", closed);
+  assert.deepEqual(hub.of("archive"), [{ type: "archive", session: closed, archived: false }], "收起来的先恢复，才接得上");
+  assert.equal(store.ownChat("laptop/chatgpt")?.id, closed);
+
+  store.pickOwnChat("laptop/chatgpt", null);
+  assert.equal(store.ownChat("laptop/chatgpt"), undefined, "新开一个：先是空白的");
+  store.tellAgent("laptop/chatgpt", "它能干什么？");
+  const fresh = store.ownChat("laptop/chatgpt")!;
+  assert.ok(![a, b, closed].includes(fresh.id));
+  assert.deepEqual(hub.of("start").map((m) => m.session), [fresh.id]);
+  assert.equal(store.ownChats("laptop/chatgpt").length, 4, "旧的都还在");
+  store.pickOwnChat("laptop/chatgpt", b);
+  store.tellAgent("laptop/chatgpt", "换个更强的模型");
+  assert.deepEqual(hub.users().map((m) => [m.session, m.body.message.content]), [[fresh.id, "它能干什么？"], [b, "换个更强的模型"]]);
+  assert.equal(store.ownChat("server/grok")?.id, "ag_server_grok_mjgv8jk0", "各个智能体各选各的");
+});
+
+test("不是正看着的那个专属对话在等你：图标上的数照样算它，点通知打开的就是它", () => {
+  const { store, hub } = setup();
+  const [a, b] = ["ag_laptop_chatgpt_mjgv8jk0", "ag_laptop_chatgpt_mjgv8jk1"];
+  hub.emit({ type: "sessions", sessions: [sessionInfo(a, true, { cwd: "/home", active: 300 }), sessionInfo(b, true, { cwd: "/home", active: 200 })] });
+  hub.emit(event(b, 1, recording("approval").find((line) => JSON.parse(line).request?.subtype === "can_use_tool")!));
+  assert.equal(store.ownChat("laptop/chatgpt")?.id, a);
+  assert.equal(store.agentsWaiting(), 1);
+  store.select(b);
+  assert.deepEqual([store.view, store.agents.selected, store.ownChat("laptop/chatgpt")?.id], ["agents", "laptop/chatgpt", b]);
 });
 
 test("专属对话里说完一轮，设备页开着就重读登记表（移除了、不加了，左边跟着变）；普通对话、回放历史不读", () => {
@@ -1168,4 +1209,35 @@ test("对话里改好了智能体的一项（命令输出里有 said）：设备
   assert.deepEqual(hub.of("agents"), []);
   hub.emit({ type: "synced", session: "s1" }, event("s1", 11, line));
   assert.deepEqual(hub.of("agents").map((m) => m.op), ["list", "changes"]);
+});
+
+// ---- 重新打开进程已经结束的会话 ----
+
+const line = (value: object) => JSON.stringify(value);
+const calls = (id: string, name: string, input: object) => line({ type: "assistant", message: { id: `m-${id}`, content: [{ type: "tool_use", id, name, input }] } });
+
+test("重新打开进程已经结束的会话：服务器先报没在运行、再回放日志，追上时按进程没了收尾，不会一直“等你”", () => {
+  const { store, hub, session } = setup(false, false);
+  hub.emit({ type: "attached", session: "s1", live: 100 }, { type: "status", session: "s1", running: false });
+  hub.emit(
+    event("s1", 1, INIT),
+    event("s1", 2, calls("p1", "PushNotification", { message: "请在电脑上登录" })),
+    event("s1", 3, calls("w1", "Bash", { command: "until check; do sleep 5; done", description: "等用户登录", run_in_background: true })),
+    event("s1", 4, line({ type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "w1", is_backgrounded: true })),
+    event("s1", 5, line({ type: "result", subtype: "success" })),
+  );
+  hub.emit({ type: "synced", session: "s1" });
+  assert.equal(store.waits(session), false);
+  assert.deepEqual(session.thread.items.flatMap((i) => (i.kind === "remind" ? [i.state] : [])), ["past"]);
+  assert.equal(runningTasks(session.thread).length, 0, "后台任务也停了");
+});
+
+test("追上时只认这次订阅报的“没在运行”：上次订阅留下的不算，别的设备上接着聊的卡片不能清掉", () => {
+  const { hub, session } = setup();
+  hub.emit({ type: "status", session: "s1", running: false }, { type: "attached", session: "s1", live: 100 });
+  const card = replayToApproval(hub, session);
+  hub.emit({ type: "synced", session: "s1" });
+  assert.equal(firstAsk(session.thread), card, "还在等你批准");
+  hub.emit({ type: "status", session: "s1", running: true });
+  assert.equal(firstAsk(session.thread), card);
 });

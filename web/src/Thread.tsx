@@ -10,6 +10,7 @@ import { linkify, Markdown, WebLink } from "./Markdown.tsx";
 import { mentionParts } from "./mention.ts";
 import { describeTool, formatDuration, formatTokens, groupTools, searchLinks, type Ask, type Item, type RenderBlock, type Thread, type ToolItem } from "./model.ts";
 import { isTouch, pageVisible } from "./platform.ts";
+import type { ReminderState } from "./reminders.ts";
 import { Step } from "./Step.tsx";
 import type { Session, Store } from "./store.ts";
 
@@ -156,10 +157,11 @@ const ToolGroup = memo(function ToolGroup({ tools, cwd, active, session }: { too
 /**
  * 条目按引用比较（model 里是替换而不是原地改）。session 和 store 是原地修改的稳定对象，
  * 不能直接当依据：审批卡的 `sent` 是原地改的，所以单独作为 prop 传入；cwd、同步中（卡片锁住）同理。
+ * `askSent` 组件里不读，只用来让 memo 在卡片的 `sent` / 失效 / 错误 / 同步中变化时重画。
  */
 const askKey = (ask: Ask | undefined, syncing: boolean): string | undefined => (ask ? `${ask.sent}|${ask.expired ?? ""}|${ask.error ?? ""}|${syncing}` : undefined);
 
-const ItemView = memo(function ItemView({ item, store, session, askSent }: { item: Item; store: Store; session: Session; askSent?: string }) {
+const ItemView = memo(function ItemView({ item, store, session }: { item: Item; store: Store; session: Session; askSent?: string }) {
   switch (item.kind) {
     case "user":
       return (
@@ -182,13 +184,12 @@ const ItemView = memo(function ItemView({ item, store, session, askSent }: { ite
     case "progress":
       return <ProgressNote text={item.text} />;
     case "remind":
-      return <Reminder text={item.text} />;
+      return <Reminder item={item} />;
     case "tool":
       return <Tool tool={item} cwd={session.cwd} session={session.id} />;
     case "ask": {
       const ask = session.thread.asks.get(item.requestId);
-      // askSent 只用来让 memo 在卡片的 `sent` / 失效 / 错误 / 同步中变化时重画。
-      return ask ? <AskCard key={String(askSent)} ask={ask} session={session} store={store} /> : null;
+      return ask ? <AskCard ask={ask} session={session} store={store} /> : null;
     }
     case "interrupted":
       return <div className="stopped">已中断</div>;
@@ -209,12 +210,23 @@ function ProgressNote({ text }: { text: string }) {
   return <Step icon="think" label="进展"><div className="body"><Markdown text={text} /></div></Step>;
 }
 
-/** Claude 的提醒（`PushNotification`）：要你动手、它在等，醒目显示；系统通知由客户端另发。 */
-function Reminder({ text }: { text: string }) {
+const REMINDER: Record<ReminderState, { icon: string; label: string }> = {
+  waiting: { icon: "bell", label: "提醒你" },
+  done: { icon: "check", label: "已完成" },
+  replied: { icon: "check", label: "已回复" },
+  past: { icon: "bell", label: "提醒过你" },
+};
+
+/**
+ * Claude 的提醒（`PushNotification`）：要你动手、它在等的时候醒目显示；你做完了、回了话就打勾变淡，说不准的只变淡
+ * （规矩在 `reminders.ts`）。系统通知由客户端另发。
+ */
+function Reminder({ item: { text, state } }: { item: Extract<Item, { kind: "remind" }> }) {
+  const { icon, label } = REMINDER[state];
   return (
-    <div className="remind-note" role="note">
-      <Icon name="bell" size={15} />
-      <span><b>提醒你</b>{linkify(text)}</span>
+    <div className={`remind-note ${state}`} role="note">
+      <Icon name={icon} size={15} />
+      <span><b>{label}</b>{linkify(text)}</span>
     </div>
   );
 }
@@ -278,7 +290,7 @@ function TranscriptItems({ items, cwd }: { items: Item[]; cwd?: string }) {
           case "progress":
             return <ProgressNote key={item.id} text={item.text} />;
           case "remind":
-            return <Reminder key={item.id} text={item.text} />;
+            return <Reminder key={item.id} item={item} />;
           case "tool":
             return <Tool key={item.id} tool={item} cwd={cwd} />;
           case "interrupted":
