@@ -1487,6 +1487,43 @@ async fn input_is_refused_when_process_is_not_running() {
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
 }
 
+/// 正在停进程时，另一条连接发来的输入：不能回执成功、却没人读。等停完再回 `not_running`，客户端会重新拉起再发一次。
+#[tokio::test]
+async fn input_sent_while_the_process_is_stopping_is_refused() {
+    let temp = Temp::new("stop-input");
+    // 收到结束信号后不再读输入，过一会儿才退出：真的 claude 收尾时也这样。
+    let script = temp.0.join("claude");
+    let body = "trap 'touch \"$0.term\"; sleep 1; exit 143' TERM\ntouch \"$0.up\"\nwhile :; do sleep 0.05; done\n";
+    write_script(&script, body);
+    let (_hubd, addr) = spawn_hubd_with(&temp.0, "direct", script.to_str().unwrap()).await;
+    let exists = |name: &str| {
+        let path = temp.0.join(name);
+        async move {
+            while !path.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+    let mut desk = connect(&addr).await;
+    let mut phone = connect(&addr).await;
+    send(&mut desk, start_plain("s1")).await;
+    tokio::time::timeout(TIMEOUT, exists("claude.up"))
+        .await
+        .expect("进程没起来");
+    let stop = ClientMsg::Stop {
+        session: "s1".into(),
+    };
+    send(&mut desk, stop).await;
+    tokio::time::timeout(TIMEOUT, exists("claude.term"))
+        .await
+        .expect("进程没收到结束信号");
+    send(&mut phone, input("late", r#"{"type":"user"}"#)).await;
+    assert_eq!(
+        ack_for(&mut phone, "late").await,
+        Some(AckError::NotRunning)
+    );
+}
+
 /// 同一个 id 重发（含换一条连接补发）只写一次，回执照常是成功。
 #[tokio::test]
 async fn duplicate_input_is_written_once() {

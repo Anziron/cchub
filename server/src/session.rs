@@ -8,10 +8,11 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cchub_protocol::{AckError, Dedupe, SessionInfo};
+use cchub_protocol::{is_user_message, AckError, Dedupe, SessionInfo};
 
 /// 把输入 FIFO 放大到这么大（Linux 普通用户的默认上限），能整行写入的输入更长。
 const PIPE_SIZE: libc::c_int = 1024 * 1024;
@@ -42,10 +43,27 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// 会话的输入口：打开着的 FIFO，同一时间只有一个在写。
+struct Input {
+    fifo: Mutex<File>,
+    /// 正在停进程，之后不会再有人读：在等的别等了。停完这个就作废，重新启动会另开一个。
+    stopping: AtomicBool,
+}
+
+impl Input {
+    fn lock(&self) -> MutexGuard<'_, File> {
+        self.fifo.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+}
+
 pub struct Sessions {
     root: PathBuf,
     /// FIFO 的最后一个 fd 关闭时缓冲数据会丢，所以先打开并持有，再启动进程。
-    inputs: Mutex<HashMap<String, Arc<Mutex<File>>>>,
+    inputs: Mutex<HashMap<String, Arc<Input>>>,
     /// 每个会话最近写入过的输入 `id`。claude 进程结束（`release`）后仍保留，
     /// 免得重连补发时把已经交给旧进程的输入再写一遍；`hubd` 重启就清空（见 `uplink.rs` 开头）。
     written: Mutex<HashMap<String, Dedupe>>,
@@ -166,10 +184,7 @@ impl Sessions {
             .entries()
             .into_iter()
             .map(|(id, dir)| {
-                let updated = mtime_secs(&dir.join("out"));
-                // 没发过言（或旧会话）就用会话创建时间，即 `cwd` 文件的修改时间。
-                let active =
-                    mtime_secs(&dir.join("active")).or_else(|| mtime_secs(&dir.join("cwd")));
+                let (updated, active) = self.last_moves(&id);
                 SessionInfo {
                     parent: self.parent(&id),
                     title: fs::read_to_string(dir.join("title")).ok(),
@@ -184,6 +199,14 @@ impl Sessions {
             .collect();
         sessions.sort_by_key(|session| std::cmp::Reverse(session.updated));
         sessions
+    }
+
+    /// 最近一次有动静的时间（Unix 秒）：日志更新、用户发言。
+    pub fn last_moves(&self, session: &str) -> (Option<u64>, Option<u64>) {
+        let dir = self.dir(session);
+        // 没发过言（或旧会话）就用会话创建时间，即 `cwd` 文件的修改时间。
+        let active = mtime_secs(&dir.join("active")).or_else(|| mtime_secs(&dir.join("cwd")));
+        (mtime_secs(&dir.join("out")), active)
     }
 
     /// 清理进程已结束、很久没有更新的会话目录。这里只有运行日志，对话历史在 `claude` 的 `.jsonl` 里。
@@ -256,7 +279,7 @@ impl Sessions {
         }
         // 同一会话的写入都在这把锁里，查重、写入、记下 `id` 之间不会插进别的连接的同一条输入。
         let input = self.input(session).map_err(|_| AckError::NotRunning)?;
-        let mut file = input.lock().unwrap_or_else(|e| e.into_inner());
+        let mut fifo = input.lock();
         if self
             .lock_written()
             .get(session)
@@ -264,22 +287,68 @@ impl Sessions {
         {
             return Ok(Written::Duplicate);
         }
-        if !is_running() {
+        // 排队的时候进程被停掉了：就算马上又起了新的，这条也不写，让客户端重新拉起再发。
+        if input.stopping() || !is_running() {
             return Err(AckError::NotRunning);
         }
-        write_whole(&mut file, format!("{line}\n").as_bytes(), timeout)?;
+        write_whole(&mut fifo, &input, format!("{line}\n").as_bytes(), timeout)?;
         self.lock_written()
             .entry(session.to_string())
             .or_default()
             .insert(id);
+        // 用户发言才算活跃，侧边栏据此排序；审批回复等控制消息不算。
+        // 在锁里更新：空闲回收拿到锁以后要看得到这次发言（见 `idle.rs`）。
+        if is_user_message(line) {
+            let _ = self.touch_active(session);
+        }
         Ok(Written::Fresh)
     }
 
-    pub fn release(&self, session: &str) {
+    /// 停会话的进程，从动手到停完都占着输入口。不占的话，停的这段时间写进来的输入会回执成功，
+    /// 进程却不会再读，消息就丢了；占着，它们等停完再写，那时进程不在，回 `not_running`，客户端重新拉起再发。
+    /// `stop` 返回时进程要已经退出。会等待，放在阻塞线程池里调用。
+    pub fn stop(&self, session: &str, stop: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        // 打不开 FIFO（会话目录没了）就没有输入要挡。
+        let input = self.input(session).ok();
+        let _held = input.as_ref().map(|input| {
+            // 进程卡住时，写到一半的会一直等它读：先让它放手，停进程不能跟着等。
+            input.stopping.store(true, Ordering::SeqCst);
+            input.lock()
+        });
+        let result = stop();
+        self.release(session);
+        result
+    }
+
+    /// 和 `stop` 一样，只是占住输入口以后再核对一次还该不该停（`still`）；正有人在写也不停。返回停了没有。
+    pub fn stop_if(
+        &self,
+        session: &str,
+        still: impl FnOnce() -> bool,
+        stop: impl FnOnce() -> io::Result<()>,
+    ) -> bool {
+        let Ok(input) = self.input(session) else {
+            return false;
+        };
+        let _held = match input.fifo.try_lock() {
+            Ok(fifo) => fifo,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        if !still() {
+            return false;
+        }
+        input.stopping.store(true, Ordering::SeqCst);
+        let stopped = stop().is_ok();
+        self.release(session);
+        stopped
+    }
+
+    fn release(&self, session: &str) {
         self.lock_inputs().remove(session);
     }
 
-    fn input(&self, session: &str) -> io::Result<Arc<Mutex<File>>> {
+    fn input(&self, session: &str) -> io::Result<Arc<Input>> {
         let mut inputs = self.lock_inputs();
         if let Some(input) = inputs.get(session) {
             return Ok(input.clone());
@@ -292,23 +361,31 @@ impl Sessions {
             .open(self.dir(session).join("in"))?;
         // SAFETY: fd 在 file 存活期间有效；失败只是管道保持默认大小。
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETPIPE_SZ, PIPE_SIZE) };
-        let input = Arc::new(Mutex::new(file));
+        let input = Arc::new(Input {
+            fifo: Mutex::new(file),
+            stopping: AtomicBool::new(false),
+        });
         inputs.insert(session.to_string(), input.clone());
         Ok(input)
     }
 
-    fn lock_written(&self) -> std::sync::MutexGuard<'_, HashMap<String, Dedupe>> {
+    fn lock_written(&self) -> MutexGuard<'_, HashMap<String, Dedupe>> {
         self.written.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn lock_inputs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Mutex<File>>>> {
+    fn lock_inputs(&self) -> MutexGuard<'_, HashMap<String, Arc<Input>>> {
         self.inputs.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
 /// 等管道剩余空间放得下整行再写。FIFO 只有 hubd 在写（同一把锁），空间只会被进程读走而变大，
-/// 所以开始写之后一定能写完。
-fn write_whole(file: &mut File, bytes: &[u8], timeout: Duration) -> Result<(), AckError> {
+/// 所以开始写之后一定能写完。等的时候要停进程了（`input.stopping`）就不等了。
+fn write_whole(
+    file: &mut File,
+    input: &Input,
+    bytes: &[u8],
+    timeout: Duration,
+) -> Result<(), AckError> {
     let fd = file.as_raw_fd();
     // SAFETY: fd 有效；返回值小于 0 表示查询失败。
     let capacity = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
@@ -329,7 +406,7 @@ fn write_whole(file: &mut File, bytes: &[u8], timeout: Duration) -> Result<(), A
         if usable.saturating_sub(queued) >= bytes.len() {
             break;
         }
-        if Instant::now() >= deadline {
+        if input.stopping() || Instant::now() >= deadline {
             return Err(AckError::Stalled);
         }
         std::thread::sleep(WRITE_POLL);
@@ -339,7 +416,8 @@ fn write_whole(file: &mut File, bytes: &[u8], timeout: Duration) -> Result<(), A
         match file.write(rest) {
             Ok(count) => rest = &rest[count..],
             // 估算偏乐观时可能先写进一部分：已经开了头，就等进程读走后写完，不留半行。
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            // 要停进程了就不用写完：停完 FIFO 里剩的都丢掉。
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock && !input.stopping() => {
                 std::thread::sleep(WRITE_POLL)
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -574,6 +652,56 @@ mod tests {
         assert_eq!(write("1", "x", true), Ok(Written::Duplicate));
         assert_eq!(write("3", "y", true), Ok(Written::Fresh));
         assert_eq!(drain(&root, "a"), b"y\n");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 停的时候排队的输入：就算停完马上又起了新进程，也不写，让客户端重新发一次，不会有两把锁同时写。
+    #[test]
+    fn input_waiting_for_a_stop_is_refused() {
+        let root = std::env::temp_dir().join(format!("hubd-stop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sessions = Sessions::new(root.clone());
+        sessions.prepare("a").unwrap();
+        let wait = Duration::from_secs(1);
+        let late = std::thread::scope(|scope| {
+            let mut late = None;
+            let stopped = sessions.stop("a", || {
+                late = Some(scope.spawn(|| sessions.write_input("a", "1", "x", wait, || true)));
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(())
+            });
+            stopped.unwrap();
+            late.unwrap().join().unwrap()
+        });
+        assert_eq!(late, Err(AckError::NotRunning));
+        // 没写成的不算写过：同一个 id 再发照常写。
+        assert_eq!(
+            sessions.write_input("a", "1", "x", wait, || true),
+            Ok(Written::Fresh)
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 进程卡住不读输入时，写的那条在等 FIFO 腾地方：这时停进程不能跟着等，它要马上放手。
+    #[test]
+    fn stop_does_not_wait_for_a_stalled_input() {
+        let root = std::env::temp_dir().join(format!("hubd-stop-stall-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sessions = Sessions::new(root.clone());
+        sessions.prepare("a").unwrap();
+        let line = "z".repeat(60 * 1024);
+        let fill = |id: usize, wait| sessions.write_input("a", &id.to_string(), &line, wait, || true);
+        let full = (0..1000).find(|id| fill(*id, Duration::ZERO).is_err());
+        let full = full.expect("管道没有上限");
+        let begin = Instant::now();
+        let stalled = std::thread::scope(|scope| {
+            let stalled = scope.spawn(|| fill(full, Duration::from_secs(5)));
+            std::thread::sleep(Duration::from_millis(100));
+            sessions.stop("a", || Ok(())).unwrap();
+            stalled.join().unwrap()
+        });
+        assert_eq!(stalled, Err(AckError::Stalled));
+        assert!(begin.elapsed() < Duration::from_secs(2), "停进程被拖住了");
         fs::remove_dir_all(&root).unwrap();
     }
 

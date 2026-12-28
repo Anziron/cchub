@@ -183,7 +183,7 @@ async fn run(config: config::Config) -> std::io::Result<()> {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |time| time.as_secs());
-                    idle::reclaim(&app, idle, now)
+                    idle::reclaim(&app.sessions, app.host.as_ref(), idle, now)
                 })
                 .await
                 .unwrap_or_default();

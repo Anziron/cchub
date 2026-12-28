@@ -11,7 +11,7 @@ use axum::extract::{ConnectInfo, RawQuery, State, WebSocketUpgrade};
 use axum::http::{header::ORIGIN, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cchub_protocol::{
-    bot_name, client_version, is_user_message, line_images, wants_deflate, ClientMsg, DeviceInfo,
+    bot_name, client_version, line_images, wants_deflate, ClientMsg, DeviceInfo,
     Frame, FrameEncoder, ServerMsg, FEATURE_FORK, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -25,7 +25,7 @@ use crate::device::{self, Probes};
 use crate::follow::{follow, Target};
 use crate::host::{valid_model, Launch, ProcessHost};
 use crate::load;
-use crate::session::{read_line_at, valid_id, Sessions, Written};
+use crate::session::{read_line_at, valid_id, Sessions};
 use crate::title;
 use crate::usage;
 use crate::workspace;
@@ -453,10 +453,6 @@ async fn handle(
                         .write_input(&session, &input, &line, app.input_timeout, || {
                             app.host.is_running(&session, &dir)
                         });
-                // 用户发言才算活跃，侧边栏据此排序；审批回复等控制消息不算。
-                if written == Ok(Written::Fresh) && is_user_message(&line) {
-                    let _ = app.sessions.touch_active(&session);
-                }
                 (input, written)
             })
             .await;
@@ -475,21 +471,12 @@ async fn handle(
                 .await;
         }
         ClientMsg::Stop { .. } => {
-            blocking(app, move |app| {
-                let result = app.host.stop(&id, &app.sessions.dir(&id));
-                app.sessions.release(&id);
-                result
-            })
-            .await?;
+            blocking(app, move |app| stop_process(app, &id)).await?;
         }
         ClientMsg::Archive { archived, .. } => {
             blocking(app, move |app| {
                 if archived {
-                    let dir = app.sessions.dir(&id);
-                    if app.host.is_running(&id, &dir) {
-                        app.host.stop(&id, &dir)?;
-                    }
-                    app.sessions.release(&id);
+                    stop_process(app, &id)?;
                 }
                 app.sessions.set_archived(&id, archived)
             })
@@ -816,6 +803,17 @@ fn mem_available_mb() -> Option<u64> {
 /// 读不到内存信息时放行：检查只是保护，不应挡住正常使用。
 fn has_room(available_mb: Option<u64>, min_mb: u64) -> bool {
     available_mb.is_none_or(|available| available >= min_mb)
+}
+
+/// 停会话的进程，没在跑就不用停。停的时候别的连接发来的输入排队等着（见 `Sessions::stop`）。
+fn stop_process(app: &App, id: &str) -> std::io::Result<()> {
+    let dir = app.sessions.dir(id);
+    app.sessions.stop(id, || {
+        if app.host.is_running(id, &dir) {
+            app.host.stop(id, &dir)?;
+        }
+        Ok(())
+    })
 }
 
 async fn blocking(
