@@ -779,7 +779,8 @@ a.link:hover { text-decoration-thickness: 2px; }
 .step.qa > summary { color: var(--text-2); }
 .step.qa-said { margin: 22px 0 16px; }
 .step.qa-said > summary { max-width: 80%; margin: 0 0 0 auto; padding: 0; }
-.step.qa-said > summary .label { display: grid; grid-template-columns: fit-content(40%) auto; gap: 1px 12px; order: 1; padding: 8px 14px; overflow: visible; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 标题那一列的上限按字数给：气泡的宽度是按内容缩的，写成百分比时答案越短标题越窄，四个字也会折成两行（12-28） */
+.step.qa-said > summary .label { display: grid; grid-template-columns: fit-content(11em) auto; align-items: baseline; gap: 1px 12px; order: 1; padding: 8px 14px; overflow: visible; border-radius: var(--r-xl); background: var(--raised); color: var(--text); font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .step.qa-said > summary .label small { color: var(--muted); font-size: 12.5px; line-height: inherit; }
 .step.qa-said > summary .label .blank { color: var(--faint); }
 .step.qa-said > .answered-body { margin: 6px 0 10px auto; padding: 4px 14px; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); }
@@ -852,6 +853,7 @@ a.link:hover { text-decoration-thickness: 2px; }
 /* 同一家接连几条定了的请示挨着排 */
 .gc-request + .gc-request.cont { margin-top: -8px; }
 .gc-decided-line code { padding: 1px 5px; border-radius: 4px; background: var(--hover); color: var(--text-2); font: 12px var(--mono); letter-spacing: 0; word-break: break-all; }
+.gc-decided-line > span { display: inline-block; }
 .gc-decided-line .ok { color: var(--ok); }
 .gc-decided-line .warn { color: var(--warn); }
 /* 用户消息里认得出的 @（会转给那一家） */
@@ -1286,7 +1288,7 @@ button.proc-row:hover { background: var(--hover); }
 .bot-card.busy .label { color: var(--text-2); }
 .bot-card.done .label { color: var(--ok); }
 .bot-card.failed .label { color: var(--del); }
-.bot-card-head .remaining { color: var(--faint); }
+.bot-card-head .remaining { flex: none; color: var(--faint); }
 .bot-card h3 { margin: 7px 0 2px; font: 500 16.5px/1.5 var(--serif); letter-spacing: .012em; }
 .bot-card-text { margin: 2px 0 0; color: var(--text-2); font-size: 13.5px; line-height: 1.65; }
 .bot-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--code-bg); font-size: 12.5px; }
