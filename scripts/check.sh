@@ -245,6 +245,9 @@ step_rules() {
     rule ".ps1 存成带 BOM 的 UTF-8" \
         "加上 BOM：设备上的 PowerShell 5 把无 BOM 的 .ps1 按 GBK 读，中文注释以全角标点结尾时会吞掉下一行" \
         ps1_without_bom
+    rule "desktop/ 里不写测试" \
+        "把要测的逻辑挪进 client/（不依赖 Tauri，本地和 CI 都跑）：桌面端的测试程序在 Linux 上编不了、在 Windows 上起不来（tauri#13419），写了也没人跑" \
+        grep -rnE '#\[(cfg\(test\)|test)\]' desktop --include=*.rs
     rule "改得最勤的文件不超过各自的上限（check.sh 的 SIZE_CAPS）" \
         "先减到线下：把一块独立的职责拆成新文件，或删掉没人用的；真减不动才调高 SIZE_CAPS，在那一行末尾写原因" \
         over_cap

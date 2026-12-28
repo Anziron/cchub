@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 
-use cchub_client::Alert;
+use cchub_client::{is_web_url, Alert};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -64,13 +64,6 @@ fn show_main(app: &AppHandle) {
         .min_inner_size(720.0, 480.0)
         .decorations(false)
         .build();
-}
-
-/// 只放行 http(s)，其他协议（file:、自定义协议）可能被拿来启动本机程序。
-fn is_web_url(url: &str) -> bool {
-    let lower = url.trim_start().to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://"))
-        && !url.chars().any(|c| c.is_control())
 }
 
 /// 用系统默认浏览器打开网页链接。不用插件：只需要这一个功能。
@@ -185,19 +178,4 @@ pub(crate) fn run() {
                 api.prevent_exit();
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_web_url;
-
-    #[test]
-    fn only_http_links_can_be_opened() {
-        assert!(is_web_url("https://example.com/a?b=1&c=2"));
-        assert!(is_web_url("HTTP://example.com"));
-        assert!(!is_web_url("file:///C:/Windows/System32/calc.exe"));
-        assert!(!is_web_url("javascript:alert(1)"));
-        assert!(!is_web_url("ms-settings:"));
-        assert!(!is_web_url("https://example.com/\nx"));
-    }
 }

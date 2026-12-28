@@ -5,7 +5,6 @@ import { useMenuFit } from "./Dialogs.tsx";
 import { Icon } from "./Icon.tsx";
 import { activityText, commandStatus, firstAsk, formatDuration, isSending, needsYou, runningTasks } from "./model.ts";
 import { pageVisible } from "./platform.ts";
-import { formatAgo } from "./sidebar.ts";
 import type { Session, Store } from "./store.ts";
 
 export type RowState = "wait" | "busy" | "open" | "";
@@ -36,16 +35,6 @@ export function Elapsed({ since }: { since: number }) {
     return () => clearInterval(timer);
   }, []);
   return <>{formatDuration(Date.now() - since)}</>;
-}
-
-/** 相对时间文本（“N 分钟”），自己每 30 秒刷新一次。 */
-export function Ago({ time }: { time: number }) {
-  const [, setNow] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => { if (pageVisible()) setNow(Date.now()); }, 30000);
-    return () => clearInterval(timer);
-  }, []);
-  return <>{formatAgo(time, Math.floor(Date.now() / 1000))}</>;
 }
 
 /** 这个会话现在在做什么：状态行、侧栏悬停提示、标题栏共用。 */
