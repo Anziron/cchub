@@ -11,8 +11,8 @@ use axum::extract::{ConnectInfo, RawQuery, State, WebSocketUpgrade};
 use axum::http::{header::ORIGIN, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cchub_protocol::{
-    bot_name, client_version, line_images, wants_deflate, ClientMsg, DeviceInfo,
-    Frame, FrameEncoder, ServerMsg, FEATURE_FORK, PROTOCOL_VERSION,
+    bot_name, client_version, line_images, wants_deflate, ClientMsg, DeviceInfo, Frame,
+    FrameEncoder, ServerMsg, FEATURE_FORK, PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;

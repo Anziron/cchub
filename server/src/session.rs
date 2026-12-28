@@ -690,7 +690,8 @@ mod tests {
         let sessions = Sessions::new(root.clone());
         sessions.prepare("a").unwrap();
         let line = "z".repeat(60 * 1024);
-        let fill = |id: usize, wait| sessions.write_input("a", &id.to_string(), &line, wait, || true);
+        let fill =
+            |id: usize, wait| sessions.write_input("a", &id.to_string(), &line, wait, || true);
         let full = (0..1000).find(|id| fill(*id, Duration::ZERO).is_err());
         let full = full.expect("管道没有上限");
         let begin = Instant::now();
