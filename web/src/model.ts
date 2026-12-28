@@ -1184,6 +1184,11 @@ export function failSending(thread: Thread): void {
   thread.interruptAt = undefined;
 }
 
+/** 进程没了：写给它却没回传的消息不会再有结局，标没送到；还在发送中的等各自的回执。 */
+export function failUnread(thread: Thread): void {
+  for (const item of thread.items) if (item.kind === "user" && item.state === "delivered") failUser(thread, item.id, ackReason("not_running"));
+}
+
 /** 记下发出中断的时间。进程卡住时不会有回复，界面靠它判断要不要提示。 */
 export function markInterrupting(thread: Thread, now = Date.now()): void {
   if (thread.phase !== "idle") thread.interruptAt ??= now;

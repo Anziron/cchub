@@ -7,10 +7,12 @@ mod approvals;
 mod attention;
 mod bot_alerts;
 mod cache;
+mod links;
 mod subs;
 
 pub use attention::{Alert, AlertKind};
 pub use cache::{Cache, Opened, Record, ServerCache};
+pub use links::is_web_url;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;

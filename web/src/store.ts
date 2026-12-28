@@ -33,6 +33,7 @@ import {
   denyLine,
   serverErrorText,
   failSending,
+  failUnread,
   failUser,
   markDelivered,
   cachedLimits,
@@ -527,7 +528,7 @@ export class Store {
           session.exited = !event.running;
           if (event.running) this.flushPending(session);
           else {
-            onProcessExit(session.thread);
+            this.settleExit(session);
             this.restoreQueue(session);
           }
         }
@@ -553,7 +554,7 @@ export class Store {
         if (session) {
           session.syncing = false;
           // 没等到结局的后台任务、提醒、卡片到此为止，不然一直显示在跑、在等你。
-          if (session.exited) onProcessExit(session.thread);
+          if (session.exited) this.settleExit(session);
         }
         break;
       }
@@ -1107,6 +1108,12 @@ export class Store {
       }
       this.changed();
     }, id);
+  }
+
+  /** hubd 说进程没了。没回传的消息：同步中等追上再判（回传可能还在后面），已经重新拉起的是写给新进程的。 */
+  private settleExit(session: Session): void {
+    onProcessExit(session.thread);
+    if (!session.running && !session.syncing) failUnread(session.thread);
   }
 
   /** 进程已回收：用记录的 ID 恢复，带上待定的模型、重发强度（`resumeChoice`）。 */

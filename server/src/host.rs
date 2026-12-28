@@ -9,6 +9,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::load;
 use crate::session::HeldInput;
@@ -69,6 +70,7 @@ pub trait ProcessHost: Send + Sync {
         input: &HeldInput,
     ) -> io::Result<()>;
     fn is_running(&self, session: &str, dir: &Path) -> bool;
+    /// 停掉进程，等它退出才返回：返回以后写的输入不能再交给它（见 `Sessions::stop`）。
     fn stop(&self, session: &str, dir: &Path) -> io::Result<()>;
     /// 没在运行或读不到时为空。
     fn usage(&self, session: &str, dir: &Path) -> Option<Usage>;
@@ -184,6 +186,11 @@ pub struct DirectHost {
     pub claude_cmd: String,
 }
 
+/// 让它结束以后最多等这么久，和 systemd 停 unit 的默认值一样。
+const STOP_TIMEOUT: Duration = Duration::from_secs(90);
+/// 多久看一次退出了没有。
+const STOP_POLL: Duration = Duration::from_millis(20);
+
 fn read_pid(dir: &Path) -> Option<i32> {
     fs::read_to_string(dir.join("pid"))
         .ok()?
@@ -232,11 +239,19 @@ impl ProcessHost for DirectHost {
     }
 
     fn stop(&self, _session: &str, dir: &Path) -> io::Result<()> {
-        if let Some(pid) = read_pid(dir).filter(|pid| pid_alive(*pid)) {
-            // SAFETY: kill 只接收整数参数，不涉及内存。
-            if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-                return Err(io::Error::last_os_error());
+        let Some(pid) = read_pid(dir).filter(|pid| pid_alive(*pid)) else {
+            return Ok(());
+        };
+        // SAFETY: kill 只接收整数参数，不涉及内存。
+        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        while pid_alive(pid) {
+            if Instant::now() >= deadline {
+                return Err(io::Error::other("进程收到结束信号后一直没有退出"));
             }
+            std::thread::sleep(STOP_POLL);
         }
         Ok(())
     }

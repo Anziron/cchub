@@ -66,6 +66,61 @@ test("用户消息回执进程不在：恢复进程，同一 id 只重发一次�
   assert.equal(item?.kind === "user" && item.error, ackReason("not_running"));
 });
 
+/** CLI 回传用户消息：读到了这条，开始处理。 */
+const echoLine = (uuid: string, content: string) => JSON.stringify({ type: "user", uuid, message: { role: "user", content } });
+
+test("进程没了：写给它却没回传的消息标没送到、写上原因，可以重试", () => {
+  const { store, hub, session } = setup();
+  store.sendText(session, "把登录页改一下");
+  const [msg] = hub.users();
+  hub.ack(msg);
+  hub.emit({ type: "status", session: "s1", running: false });
+  const item = session.thread.items.find((i) => i.kind === "user" && i.id === msg.id);
+  assert.deepEqual(item?.kind === "user" && [item.state, item.error], ["failed", ackReason("not_running")]);
+  store.retry(session, msg.id, "把登录页改一下");
+  const again = hub.users()[1];
+  assert.notEqual(again.id, msg.id, "重试用新的 id：旧的 hubd 记成写过了，会当重复的吞掉");
+  assert.equal(hub.of("start").length, 1, "先恢复进程");
+});
+
+test("进程没了时还在发送中的消息不动：等它自己的回执，再恢复进程重发", () => {
+  const { store, hub, session } = setup();
+  store.sendText(session, "你好");
+  const [msg] = hub.users();
+  hub.emit({ type: "status", session: "s1", running: false });
+  assert.equal(userState(session.thread, msg.id), "sending");
+  hub.ack(msg, "not_running");
+  assert.equal(hub.of("start").length, 1);
+  assert.equal(hub.users()[1].id, msg.id);
+  // 迟到的“没在运行”说的是旧进程，不能把刚重发的标没送到。
+  hub.emit({ type: "status", session: "s1", running: false });
+  assert.equal(userState(session.thread, msg.id), "sending");
+});
+
+test("重连时进程已经没了：追上日志以后，还没回传的才标没送到", () => {
+  const { store, hub, session } = setup();
+  store.sendText(session, "第一条");
+  store.sendText(session, "第二条");
+  const [read, unread] = hub.users();
+  hub.ack(read);
+  hub.ack(unread);
+  hub.emit({ type: "attached", session: "s1", live: 1000 }, { type: "status", session: "s1", running: false });
+  assert.equal(userState(session.thread, read.id), "delivered", "回传可能还在后面");
+  hub.emit(event("s1", 100, echoLine(read.id, "第一条")), { type: "synced", session: "s1" });
+  assert.equal(userState(session.thread, read.id), undefined);
+  assert.equal(userState(session.thread, unread.id), "failed");
+});
+
+test("回放历史时发消息拉起了进程：追上日志时，写给新进程的消息不算没送到", () => {
+  const { store, hub, session } = setup();
+  hub.emit({ type: "attached", session: "s1", live: 1000 }, { type: "status", session: "s1", running: false });
+  store.sendText(session, "接着做");
+  const [msg] = hub.users();
+  hub.ack(msg);
+  hub.emit({ type: "synced", session: "s1" });
+  assert.equal(userState(session.thread, msg.id), "delivered");
+});
+
 for (const error of ["stalled", "invalid"] as const) {
   test(`用户消息回执 ${error}：标失败，顶部提示原因`, () => {
     const { store, hub, session } = setup();

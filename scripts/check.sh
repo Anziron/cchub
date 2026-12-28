@@ -151,6 +151,33 @@ ps1_without_bom() {
     done
 }
 
+# 只涨不减的文件：改得最勤的几个各一个上限（字节，2026-12-28 按当时的大小定，进到整千）。
+# 超了先减到线下：拆出一块、删没人用的。真减不动才调高，在那一行末尾写原因。减完往下调，别留空档。
+SIZE_CAPS='
+web/src/styles.css      154000
+web/src/demo.ts          76000
+web/src/store.ts         72000
+web/src/model.ts         69000
+web/src/agents.ts        54000
+web/src/Composer.tsx     33000
+web/src/Thread.tsx       31000
+web/src/AgentsPane.tsx   20000
+client/src/lib.rs        66000
+server/src/ws.rs         33000
+'
+over_cap() {
+    local f cap _why now
+    while read -r f cap _why; do
+        [ -n "$f" ] || continue
+        if [ ! -f "$f" ]; then
+            echo "$f：文件不在了，SIZE_CAPS 里那一行跟着改名或删掉"
+            continue
+        fi
+        now=$(wc -c <"$f")
+        [ "$now" -le "$cap" ] || echo "$f：$now 字节，上限 $cap，超了 $((now - cap))"
+    done <<<"$SIZE_CAPS"
+}
+
 # 录制里的邮箱、Tailscale 地址（100.64/10、fd7a:115c:a1e0::/48）、令牌、本机路径；record.py 换上的占位值放行。
 unredacted() {
     grep -rnoE \
@@ -218,6 +245,12 @@ step_rules() {
     rule ".ps1 存成带 BOM 的 UTF-8" \
         "加上 BOM：设备上的 PowerShell 5 把无 BOM 的 .ps1 按 GBK 读，中文注释以全角标点结尾时会吞掉下一行" \
         ps1_without_bom
+    rule "desktop/ 里不写测试" \
+        "把要测的逻辑挪进 client/（不依赖 Tauri，本地和 CI 都跑）：桌面端的测试程序在 Linux 上编不了、在 Windows 上起不来（tauri#13419），写了也没人跑" \
+        grep -rnE '#\[(cfg\(test\)|test)\]' desktop --include=*.rs
+    rule "改得最勤的文件不超过各自的上限（check.sh 的 SIZE_CAPS）" \
+        "先减到线下：把一块独立的职责拆成新文件，或删掉没人用的；真减不动才调高 SIZE_CAPS，在那一行末尾写原因" \
+        over_cap
     rule "bot 键只用示例名（@demo-…、@example-…）" \
         "测试、演示、样本里的 bot 写成 @demo-xxx 或 @example-xxx：仓库是公开的，真 bot 名不进来" \
         bot_keys
