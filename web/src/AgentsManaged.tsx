@@ -189,7 +189,7 @@ export function ChangesView({ store }: { store: Store }) {
   const latest = records.find((c) => c.by === "managed");
   const info = (
     <>
-      {"可用模型、默认模型、codex 的版本由托管维护：服务器每 15 分钟看一次在线的设备，照官方清单改，每次改动记在这里，托管的能撤销。"
+      {"可用模型、默认模型、ChatGPT 的版本由托管维护：服务器每 15 分钟看一次在线的设备，照官方清单改，每次改动记在这里，托管的能撤销。"
         + "撤销或你手动改过的那一项会锁定，托管不再动它；在它的“模型和额度”里交回。"}
       {latest ? <small>最近一次托管改动：{agoText(latest.at)}</small> : null}
     </>

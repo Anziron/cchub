@@ -4,7 +4,7 @@ import "./fakeStore.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentList, parseChanges, parseLog, parseQueue, type AgentInfo, type Approval, type DeviceInfo } from "../src/agents.ts";
-import { busyLines, dispatchText, overviewHead, quotaBrief, quotaShort, recordSentence, statsText, todoItems, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
+import { busyLines, dispatchText, overviewHead, quotaBrief, quotaShort, recordSentence, statsText, todoItems, upgradeNote, type SessionLike, type TodoInput } from "../src/agentsBrief.ts";
 import { newThread, type Ask } from "../src/model.ts";
 
 // 时间按本地时间造（同 managed.test.ts），测试不受时区影响。
@@ -15,12 +15,12 @@ const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 /** 照 `cc-agents hub list` 的样子造执行器，经真的解析得到 AgentInfo。 */
 function agents(...raws: object[]): AgentInfo[] {
   const base = {
-    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "", efforts: ["low", "high"], notes: "", scratch: "",
+    key: "laptop/chatgpt", device: "laptop", exec: "chatgpt", enabled: true, model: "gpt-6.1-sol", effort: "", efforts: ["low", "high"], notes: "", scratch: "",
     online: true, login: "已登录", billing: "subscription", locked: [], talk: true, models: [{ id: "gpt-6.1-sol", notes: "" }],
     observed: { installed: true, version: "0.177.4", login: "account", plan: "Plus", install: "npm", probed_at: ago(5), quota: null },
   };
   // 权限档、公司项目、接不接派活照服务器（cc-agents 的 tier_of、company_of、takes_work）给的样子写，写明了的照写的
-  const access = (a: { device: string; exec: string }) => ({ tier: "write", company: a.exec === "codex", works: a.device === "server" || a.exec === "codex" });
+  const access = (a: { device: string; exec: string }) => ({ tier: "write", company: a.exec === "chatgpt", works: a.device === "server" || a.exec === "chatgpt" });
   const parsed = parseAgentList(JSON.stringify({ version: 1, settings: { auto: false }, agents: raws.map((r) => ({ ...access({ ...base, ...r }), ...base, ...r })) }));
   assert.equal(parsed.error, null);
   return parsed.value!.agents;
@@ -31,12 +31,12 @@ const brief = (extra: Partial<TodoInput>) => todoItems(input(extra), NOW).map((t
 
 test("要你处理·智能体用不了了：启用着，登录失效、连续失败、找不到，或没登录、没装；你停用的、正在升级的不列", () => {
   const list = agents(
-    { key: "laptop/codex", pause: { kind: "failures", reason: "连续 3 次失败", at: ago(20), until: local(17, 40) } },
+    { key: "laptop/chatgpt", pause: { kind: "failures", reason: "连续 3 次失败", at: ago(20), until: local(17, 40) } },
     { key: "laptop/grok", exec: "grok", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
-    { key: "desktop/codex", device: "desktop", pause: { kind: "missing", reason: "找不到 codex", at: ago(60) } },
+    { key: "desktop/chatgpt", device: "desktop", pause: { kind: "missing", reason: "找不到 ChatGPT", at: ago(60) } },
     { key: "server/antigravity", device: "server", exec: "antigravity", login: "未登录" },
     { key: "desktop/grok", device: "desktop", exec: "grok", login: "未安装" },
-    { key: "home/codex", device: "home", pause: { kind: "upgrade", reason: "正在升级", at: ago(1) } },
+    { key: "home/chatgpt", device: "home", pause: { kind: "upgrade", reason: "正在升级", at: ago(1) } },
     { key: "home/grok", device: "home", exec: "grok", enabled: false, login: "未登录", pause: { kind: "login", reason: "令牌过期", at: ago(60) } },
   );
   assert.deepEqual(brief({ agents: list }), [
@@ -53,11 +53,11 @@ const device = (name: string, online: boolean | null, probedAgo: number | null =
 
 test("要你处理·设备离线还有活在排队：按设备合成一条（几个活、最早什么时候作废），点开是那几个活；作废的、设备在线的不算", () => {
   const queue = parseQueue(JSON.stringify({ version: 1, items: [
-    { id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", at: ago(38), expires: local(15, 0, 15), online: false, expired: false },
-    { id: "q2", agent: "desktop/codex", device: "desktop", title: "列出没用到的导出", at: ago(10), expires: local(10, 0, 15), online: false, expired: false },
-    { id: "q3", agent: "desktop/codex", device: "desktop", title: "已经作废的", online: false, expired: true },
-    { id: "q4", agent: "laptop/codex", device: "laptop", title: "设备在线，马上派", online: true },
-    { id: "q5", agent: "home/codex", title: "旧 cc-agents 不报设备和在线：看设备列表" },
+    { id: "q1", agent: "desktop/chatgpt", device: "desktop", title: "统计覆盖率", at: ago(38), expires: local(15, 0, 15), online: false, expired: false },
+    { id: "q2", agent: "desktop/chatgpt", device: "desktop", title: "列出没用到的导出", at: ago(10), expires: local(10, 0, 15), online: false, expired: false },
+    { id: "q3", agent: "desktop/chatgpt", device: "desktop", title: "已经作废的", online: false, expired: true },
+    { id: "q4", agent: "laptop/chatgpt", device: "laptop", title: "设备在线，马上派", online: true },
+    { id: "q5", agent: "home/chatgpt", title: "旧 cc-agents 不报设备和在线：看设备列表" },
   ] })).value!;
   const todos = todoItems(input({ queue, devices: [device("home", false)] }), NOW);
   assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action.kind]), [
@@ -73,14 +73,14 @@ const session = (id: string, title: string, asks: Ask[], extra: Partial<SessionL
 
 test("要你处理·等你批准的派活：会话里 Claude 跑 cc-exec 派活或讨论，卡在审批卡片上；别的审批、点过的、过期的、会话不在跑或关掉的不算", () => {
   const sessions = [
-    session("s1", "修复重试逻辑", [ask("cd /mnt/laptop/d/demo-api && cc-exec run codex rw .cc/task.md")]),
-    session("s2", "看看缓存方案", [ask("/usr/local/bin/cc-exec ask --follow t-20261214-101500-9f3c2a grok,laptop/codex /tmp/q.md")]),
+    session("s1", "修复重试逻辑", [ask("cd /mnt/laptop/d/demo-api && cc-exec run chatgpt rw .cc/task.md")]),
+    session("s2", "看看缓存方案", [ask("/usr/local/bin/cc-exec ask --follow t-20261214-101500-9f3c2a grok,laptop/chatgpt /tmp/q.md")]),
     session("s3", "修登录接口", [ask("echo hi > marker")]),
-    session("s4", "已经点过", [ask("cc-exec run codex ro t.md", { sent: true })]),
-    session("s5", "进程不在了", [ask("cc-exec run codex ro t.md")], { running: false }),
-    session("s6", "关掉的", [ask("cc-exec run codex ro t.md")], { archived: true }),
-    session("s7", "卡片过期", [ask("cc-exec run codex ro t.md", { expired: true })]),
-    session("s8", "只是写在任务单里", [ask("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF")]),
+    session("s4", "已经点过", [ask("cc-exec run chatgpt ro t.md", { sent: true })]),
+    session("s5", "进程不在了", [ask("cc-exec run chatgpt ro t.md")], { running: false }),
+    session("s6", "关掉的", [ask("cc-exec run chatgpt ro t.md")], { archived: true }),
+    session("s7", "卡片过期", [ask("cc-exec run chatgpt ro t.md", { expired: true })]),
+    session("s8", "只是写在任务单里", [ask("cat > .cc/t.md <<'EOF'\ncc-exec run chatgpt rw 任务单里的一行\nEOF")]),
   ];
   const todos = todoItems(input({ sessions }), NOW);
   assert.deepEqual(todos.map((t) => [t.kind, t.text, t.hint, t.action]), [
@@ -96,10 +96,10 @@ test("要你处理·智能体的专属对话在等你（有问题要问、要批
   };
   const list = (...sessions: SessionLike[]) => todoItems(input({ sessions }), NOW).map((t) => [t.kind, t.text, t.action]);
   const go = (session: string) => ({ kind: "session", session });
-  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [ask("", { kind: "question", toolName: "AskUserQuestion" })])), [["chat", "「和 laptop 的 ChatGPT 对话」有个问题要问你", go("ag_laptop_codex_mjgv8jk0")]]);
-  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [ask("cc-exec ask laptop/codex q.md")])), [["chat", "「和 laptop 的 ChatGPT 对话」要运行一条命令", go("ag_laptop_codex_mjgv8jk0")]]);
-  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [], { reminder: "在电脑上点一下确认" })), [["chat", "「和 laptop 的 ChatGPT 对话」提醒你：在电脑上点一下确认", go("ag_laptop_codex_mjgv8jk0")]]);
-  assert.deepEqual(list(own("ag_laptop_codex_mjgv8jk0", [ask("", { sent: true })])), [], "答过了");
+  assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [ask("", { kind: "question", toolName: "AskUserQuestion" })])), [["chat", "「和 laptop 的 ChatGPT 对话」有个问题要问你", go("ag_laptop_chatgpt_mjgv8jk0")]]);
+  assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [ask("cc-exec ask laptop/chatgpt q.md")])), [["chat", "「和 laptop 的 ChatGPT 对话」要运行一条命令", go("ag_laptop_chatgpt_mjgv8jk0")]]);
+  assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [], { reminder: "在电脑上点一下确认" })), [["chat", "「和 laptop 的 ChatGPT 对话」提醒你：在电脑上点一下确认", go("ag_laptop_chatgpt_mjgv8jk0")]]);
+  assert.deepEqual(list(own("ag_laptop_chatgpt_mjgv8jk0", [ask("", { sent: true })])), [], "答过了");
 });
 
 /** 服务器上的智能体的请示（`cc-agents hub approvals` 的一条）。 */
@@ -123,8 +123,8 @@ test("要你处理·服务器上的智能体等你批准（12-17）：对话里�
 });
 
 test("要你处理的顺序：等批准的派活、智能体的请示、用不了的智能体、离线设备上排着的活", () => {
-  const queue = parseQueue(JSON.stringify({ version: 1, items: [{ id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", online: false }] })).value!;
-  const todos = todoItems(input({ queue, agents: agents({ login: "未登录" }), sessions: [session("s1", "修复重试逻辑", [ask("cc-exec run codex ro t.md")])], approvals: [request()] }), NOW);
+  const queue = parseQueue(JSON.stringify({ version: 1, items: [{ id: "q1", agent: "desktop/chatgpt", device: "desktop", title: "统计覆盖率", online: false }] })).value!;
+  const todos = todoItems(input({ queue, agents: agents({ login: "未登录" }), sessions: [session("s1", "修复重试逻辑", [ask("cc-exec run chatgpt ro t.md")])], approvals: [request()] }), NOW);
   assert.deepEqual(todos.map((t) => t.kind), ["approval", "request", "agent", "queue"]);
 });
 
@@ -138,15 +138,15 @@ test("总览的结论：没事写“都正常”，有事写几件；都带上�
 
 test("正在做的一行一句：进行中的写谁在做什么、多久以前开始（3 小时没动静的不算）；排着的只列设备在线、马上派的（离线的在“要你处理”里）", () => {
   const records = parseLog(JSON.stringify({ version: 1, records: [
-    { id: "r1", agent: "laptop/codex", at: ago(4), status: "started", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时\n第二行不要" },
+    { id: "r1", agent: "laptop/chatgpt", at: ago(4), status: "started", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时\n第二行不要" },
     { id: "r2", agent: "server/antigravity", at: ago(15), status: "started", task_type: "讨论", task: "缓存方案" },
-    { id: "r3", agent: "laptop/codex", at: ago(300), updated: ago(200), status: "started", task: "很久没动静" },
-    { id: "r4", agent: "laptop/codex", at: ago(30), status: "done", task: "做完的" },
-    { id: "q1", agent: "desktop/codex", at: ago(38), status: "queued", task: "排队的看排队列表" },
+    { id: "r3", agent: "laptop/chatgpt", at: ago(300), updated: ago(200), status: "started", task: "很久没动静" },
+    { id: "r4", agent: "laptop/chatgpt", at: ago(30), status: "done", task: "做完的" },
+    { id: "q1", agent: "desktop/chatgpt", at: ago(38), status: "queued", task: "排队的看排队列表" },
   ] })).value!;
   const queue = parseQueue(JSON.stringify({ version: 1, items: [
-    { id: "q1", agent: "desktop/codex", device: "desktop", title: "统计覆盖率", at: ago(38), online: false },
-    { id: "q2", agent: "laptop/codex", device: "laptop", title: "整理日志", at: ago(1), online: true },
+    { id: "q1", agent: "desktop/chatgpt", device: "desktop", title: "统计覆盖率", at: ago(38), online: false },
+    { id: "q2", agent: "laptop/chatgpt", device: "laptop", title: "整理日志", at: ago(1), online: true },
   ] })).value!;
   const busy = busyLines(records, queue, [], NOW);
   assert.deepEqual(busy.lines.map((l) => [l.key, l.status, l.text, l.time]), [
@@ -163,6 +163,15 @@ test("正在做的一行一句：进行中的写谁在做什么、多久以前�
 const seenQuota = (windows: object[], extra: object = {}) =>
   ({ installed: true, login: "account", plan: "Plus", probed_at: ago(5), quota: { allowed: null, plan: "Plus", checked_at: ago(6), windows, ...extra } });
 const win = (name: string, used: number, resets_at: string | null = local(19, 18)) => ({ name, used, minutes: 300, resets_at });
+test("版本下面那句：npm 装的 ChatGPT 托管自动升级、手动固定了的，上面已经写了，不再说；服务器上的 ChatGPT 不自动升级；别的自己升级", () => {
+  const note = (raw: object) => upgradeNote(agents(raw)[0]!);
+  assert.equal(note({}), "");
+  assert.equal(note({ locked: ["version"] }), "");
+  const bare = { observed: { installed: true, version: "0.180.0", login: "account", install: "", probed_at: ago(5), quota: null } };
+  assert.equal(note({ key: "server/chatgpt", device: "server", ...bare }), "服务器上的 ChatGPT 不自动升级，要升级就在它的对话里说一声。");
+  for (const raw of [bare, { key: "server/grok", device: "server", exec: "grok", ...bare }]) assert.equal(note(raw), "托管只给 npm 装的 ChatGPT 自动升级，这一种自己升级。");
+});
+
 const quotaOf = (raw: object) => quotaBrief(agents(raw)[0]!, NOW);
 
 test("详情的额度一句话：还剩多少（看用得最多的窗口，几个窗口时写是哪个）、几点恢复；到 80% 黄、用完红", () => {
@@ -201,23 +210,23 @@ test("近 30 天一句话：派了几次、失败几次；没失败、没派过�
 test("连续失败的，找得到设下这次暂停的托管改动就给“马上恢复”；找不到只能“看看”", () => {
   const pause = { kind: "failures", reason: "连续 3 次失败", at: ago(20), until: local(17, 40) };
   const list = agents({ pause });
-  const changes = parseChanges(JSON.stringify({ version: 1, changes: [{ id: "c1", at: ago(20), path: "agents.laptop/codex.pause", old: null, new: pause, by: "managed" }] })).value!;
-  assert.deepEqual(todoItems(input({ agents: list, changes }), NOW)[0]!.action, { kind: "resume", change: "c1", agent: "laptop/codex" });
-  assert.deepEqual(todoItems(input({ agents: list }), NOW)[0]!.action, { kind: "agent", agent: "laptop/codex" });
+  const changes = parseChanges(JSON.stringify({ version: 1, changes: [{ id: "c1", at: ago(20), path: "agents.laptop/chatgpt.pause", old: null, new: pause, by: "managed" }] })).value!;
+  assert.deepEqual(todoItems(input({ agents: list, changes }), NOW)[0]!.action, { kind: "resume", change: "c1", agent: "laptop/chatgpt" });
+  assert.deepEqual(todoItems(input({ agents: list }), NOW)[0]!.action, { kind: "agent", agent: "laptop/chatgpt" });
 });
 
 test("派活记录一行一句：谁、做到哪（在查 / 查完 / 改完 / 答了 / 没做成 / 排队 / 作废 / 撤销）、做的什么；审查没过的说一声", () => {
   const recs = parseLog(JSON.stringify({ version: 1, records: [
-    { id: "a", agent: "laptop/codex", at: ago(4), status: "started", task_type: "只读调查", task: "查一下 CI 超时\n第二行" },
-    { id: "b", agent: "laptop/codex", at: ago(30), status: "done", mode: "ro", task: "登录失败的根因", review: "pass" },
-    { id: "c", agent: "laptop/codex", at: ago(40), status: "done", mode: "rw", task_type: "改代码", task: "抽出重试函数", review: "fail" },
+    { id: "a", agent: "laptop/chatgpt", at: ago(4), status: "started", task_type: "只读调查", task: "查一下 CI 超时\n第二行" },
+    { id: "b", agent: "laptop/chatgpt", at: ago(30), status: "done", mode: "ro", task: "登录失败的根因", review: "pass" },
+    { id: "c", agent: "laptop/chatgpt", at: ago(40), status: "done", mode: "rw", task_type: "改代码", task: "抽出重试函数", review: "fail" },
     { id: "d", agent: "server/antigravity", at: ago(50), status: "done", task_type: "讨论", task: "缓存方案" },
-    { id: "e", agent: "laptop/codex", at: ago(60), status: "failed", task: "对比依赖版本" },
-    { id: "f", agent: "desktop/codex", at: ago(70), status: "queued", task: "统计覆盖率", expires: local(15, 0, 15) },
-    { id: "g", agent: "desktop/codex", at: ago(80), status: "expired", task: "列出没用到的导出" },
-    { id: "h", agent: "laptop/codex", at: ago(90), status: "cancelled", task: "找重复样式" },
-    { id: "i", agent: "laptop/codex", at: ago(95), status: "weird", task: "不认识的状态" },
-    { id: "j", agent: "laptop/codex", at: ago(96), status: "started", mode: "rw", task: "改个配置" },
+    { id: "e", agent: "laptop/chatgpt", at: ago(60), status: "failed", task: "对比依赖版本" },
+    { id: "f", agent: "desktop/chatgpt", at: ago(70), status: "queued", task: "统计覆盖率", expires: local(15, 0, 15) },
+    { id: "g", agent: "desktop/chatgpt", at: ago(80), status: "expired", task: "列出没用到的导出" },
+    { id: "h", agent: "laptop/chatgpt", at: ago(90), status: "cancelled", task: "找重复样式" },
+    { id: "i", agent: "laptop/chatgpt", at: ago(95), status: "weird", task: "不认识的状态" },
+    { id: "j", agent: "laptop/chatgpt", at: ago(96), status: "started", mode: "rw", task: "改个配置" },
     { id: "k", agent: "laptop/grok", at: ago(97), status: "started", task_type: "讨论", task: "选哪个" },
   ] })).value!;
   assert.deepEqual(recs.map((r) => recordSentence(r, NOW)), [
@@ -238,16 +247,16 @@ test("派活记录一行一句：谁、做到哪（在查 / 查完 / 改完 / �
 });
 
 test("认出派活和讨论的命令（和服务器上把关的钩子 dispatch-gate 同一套）：前面带 timeout、环境变量、bash -c 的也认；heredoc 正文不算；讨论对象去掉模型和强度，auto 写“几个智能体”", () => {
-  assert.equal(dispatchText("timeout 600 cc-exec run codex ro t.md"), "要派 ChatGPT 只读调查");
-  assert.equal(dispatchText("FOO=1 cc-exec run codex rw t.md -m gpt-6.1-sol"), "要派 ChatGPT 改代码");
-  assert.equal(dispatchText("bash -c 'cc-exec run codex ro t.md'"), "要派 ChatGPT 只读调查");
-  assert.equal(dispatchText("cc-exec run cursor ro t.md"), null, "12-15 起只派 codex（cursor 去掉了，cc-exec 和钩子都不认）");
+  assert.equal(dispatchText("timeout 600 cc-exec run chatgpt ro t.md"), "要派 ChatGPT 只读调查");
+  assert.equal(dispatchText("FOO=1 cc-exec run chatgpt rw t.md -m gpt-6.1-sol"), "要派 ChatGPT 改代码");
+  assert.equal(dispatchText("bash -c 'cc-exec run chatgpt ro t.md'"), "要派 ChatGPT 只读调查");
+  assert.equal(dispatchText("cc-exec run cursor ro t.md"), null, "12-15 起只派 ChatGPT（cursor 去掉了，cc-exec 和钩子都不认）");
   assert.equal(dispatchText("cd /mnt/laptop/d/app && cc-exec run gemini .cc/t.md"), "要派 Antigravity 改代码", "12-16 的新写法，别名照种类说");
   assert.equal(dispatchText("cc-exec run server/antigravity .cc/t.md --tier read"), "要派服务器的 Antigravity 只读调查");
   assert.equal(dispatchText("cc-exec run auto .cc/t.md"), "要自动挑人派活改代码");
-  assert.equal(dispatchText("cat > .cc/t.md <<'EOF'\ncc-exec run codex rw 任务单里的一行\nEOF\necho 写好了"), null);
+  assert.equal(dispatchText("cat > .cc/t.md <<'EOF'\ncc-exec run chatgpt rw 任务单里的一行\nEOF\necho 写好了"), null);
   assert.equal(dispatchText("cat > q.md <<EOF\n问题\nEOF\ncc-exec ask auto q.md"), "要问几个智能体");
-  assert.equal(dispatchText("cc-exec ask codex:gpt-6.1-sol@high,laptop/grok q.md"), "要问 ChatGPT、laptop 的 Grok");
+  assert.equal(dispatchText("cc-exec ask chatgpt:gpt-6.1-sol@high,laptop/grok q.md"), "要问 ChatGPT、laptop 的 Grok");
   assert.equal(dispatchText("cc-exec ask --follow t-20261214-101500-9f3c2a auto q2.md"), "要问几个智能体");
   assert.equal(dispatchText("cc-exec list"), null);
 });
@@ -255,8 +264,8 @@ test("认出派活和讨论的命令（和服务器上把关的钩子 dispatch-g
 test("读不懂的恢复、作废时间不写进句子；开始了 3 小时没动静的写“很久没动静”", () => {
   assert.deepEqual(quotaOf({ observed: seenQuota([win("每周", 30, "乱写的")]) }), { text: "还剩 70%", tone: "ok" });
   const recs = parseLog(JSON.stringify({ version: 1, records: [
-    { id: "q", agent: "desktop/codex", at: ago(70), status: "queued", task: "统计覆盖率", expires: "乱写的" },
-    { id: "s", agent: "laptop/codex", at: ago(300), updated: ago(200), status: "started", mode: "ro", task: "很久之前开始的" },
+    { id: "q", agent: "desktop/chatgpt", at: ago(70), status: "queued", task: "统计覆盖率", expires: "乱写的" },
+    { id: "s", agent: "laptop/chatgpt", at: ago(300), updated: ago(200), status: "started", mode: "ro", task: "很久之前开始的" },
   ] })).value!;
   assert.equal(recordSentence(recs[0]!, NOW), "排队等 desktop 的 ChatGPT：统计覆盖率");
   assert.equal(recordSentence(recs[1]!, NOW), "laptop 的 ChatGPT 很久没动静：很久之前开始的");

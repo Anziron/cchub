@@ -17,9 +17,9 @@ const text = (id: string, body: string): Item => ({ kind: "text", id, text: body
 
 const TALK_ID = "t-20261216-061502-4c9e1a";
 const talkOut = [
-  `讨论 ${TALK_ID} 第 1 轮：问 laptop/codex、server/antigravity（自动挑的：能讨论的每种一台）`,
+  `讨论 ${TALK_ID} 第 1 轮：问 laptop/chatgpt、server/antigravity（自动挑的：能讨论的每种一台）`,
   "",
-  "==== laptop/codex（gpt-6.1-sol / medium），用时 18 秒 ====",
+  "==== laptop/chatgpt（gpt-6.1-sol / medium），用时 18 秒 ====",
   "按会话分文件。",
   "",
   "==== server/antigravity（默认模型） ✗ 超过 20 分钟没答完 ====",
@@ -94,7 +94,7 @@ test("Claude 那一段前面标 Claude：用户消息、别家的话之后的第
     text("t3", "好。"),
   ];
   assert.deepEqual(shape(entries(items)), [
-    "u1", "Claude> t1", "fold(g-w1,ask)", "answer laptop/codex", "answer server/antigravity", "Claude> t2", "r1", "u2", "n1", "Claude> t3",
+    "u1", "Claude> t1", "fold(g-w1,ask)", "answer laptop/chatgpt", "answer server/antigravity", "Claude> t2", "r1", "u2", "n1", "Claude> t3",
   ]);
 });
 
@@ -110,7 +110,7 @@ test("答完的提问在原位算你说的话：把 Claude 收起的过程分成
     tool("q2", "AskUserQuestion", question),
   ];
   assert.deepEqual(shape(entries(items)), [
-    "u1", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity", "Claude> t1", "fold(w1)", "q1", "Claude> fold(w2)",
+    "u1", "Claude> fold(ask)", "answer laptop/chatgpt", "answer server/antigravity", "Claude> t1", "fold(w1)", "q1", "Claude> fold(w2)",
   ]);
 });
 
@@ -122,7 +122,7 @@ test("讨论：每家一条，带模型、用时；没答出来的写原因", ()
   const got = entries([user("u1", "问问"), bash("ask", "cc-exec ask auto .cc/q.md", talkOut)]);
   const answers = got.filter((e) => e.kind === "answer");
   assert.deepEqual(answers.map((a) => a.kind === "answer" && [a.agent, a.model, a.seconds, a.error, a.text]), [
-    ["laptop/codex", "gpt-6.1-sol / medium", 18, undefined, "按会话分文件。"],
+    ["laptop/chatgpt", "gpt-6.1-sol / medium", 18, undefined, "按会话分文件。"],
     ["server/antigravity", "默认模型", undefined, "超过 20 分钟没答完", ""],
   ]);
   const fold = got.find((e) => e.kind === "process");
@@ -161,7 +161,7 @@ test("没有在跑的：对不上编号、已经定了的请示不显示（旧�
 
 test("被拦下、失败写原因；排队写那一句；输出认不出的留原文（照旧能展开看），都没有别家的条", () => {
   const blocked = bash("b1", "cc-exec run antigravity .cc/t.md", "PreToolUse:Bash hook error: 这个对话的「协同」关着：要派活请用户在消息里点名", true);
-  const queued = bash("b2", "cc-exec run codex ro .cc/t.md", "Exit code 4\nlaptop 离线，这次没跑：已排队，派活编号 20261216-063000-0a9b3c。设备上线后由 botd 派给 laptop/codex", true);
+  const queued = bash("b2", "cc-exec run chatgpt ro .cc/t.md", "Exit code 4\nlaptop 离线，这次没跑：已排队，派活编号 20261216-063000-0a9b3c。设备上线后由 botd 派给 laptop/chatgpt", true);
   const odd = bash("b3", "cc-exec run antigravity .cc/t.md", "Exit code 1\ncc-exec: 登记表挑了 server/antigravity，可它还没在服务器上配好", true);
   const got = entries([user("u1", "派几个活"), blocked, queued, odd]);
   assert.deepEqual(shape(got), ["u1", "Claude> fold(b1,b2,b3)"]);
@@ -184,10 +184,10 @@ test("转到后台跑的：读回输出后才有各家的条；还没读到时�
   const fold = none[1]!;
   assert.ok(fold.kind === "process" && fold.parts[0]!.kind === "call" && fold.parts[0]!.state.outputPath === path);
   const read = groupEntries(groupTools(thread.items), { thread, approvals: [], output: (p) => (p === path ? talkOut : undefined) });
-  assert.deepEqual(shape(read), ["u1", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity"]);
+  assert.deepEqual(shape(read), ["u1", "Claude> fold(ask)", "answer laptop/chatgpt", "answer server/antigravity"]);
 });
 
-test("12-15 的旧派活（设备上的 codex）照样认：结论单独一条，谁做的写那台设备的 codex", () => {
+test("12-15 的旧派活（设备上的 ChatGPT，那时代号是 codex）照样认：结论单独一条，谁做的写那台设备的 ChatGPT", () => {
   const old = [
     "[13:20:05] 在 laptop 上运行 codex（可写，gpt-6.1-sol），派活编号 20261215-132005-7d1f0b，日志 .cc/codex.log",
     "[13:25:17] 结束，用时 312 秒，退出码 0",
@@ -198,7 +198,7 @@ test("12-15 的旧派活（设备上的 codex）照样认：结论单独一条�
     "核对结果：有问题，见上面的 ✗",
   ].join("\n");
   const got = entries([user("u1", "派活"), bash("fix", "cc-exec run codex rw .cc/t.md", `Exit code 3\n${old}`, true)]);
-  assert.deepEqual(shape(got), ["u1", "Claude> fold(fix)", "result laptop/codex"]);
+  assert.deepEqual(shape(got), ["u1", "Claude> fold(fix)", "result laptop/chatgpt"]);
   const fold = got[1]!;
   assert.ok(fold.kind === "process" && fold.parts[0]!.kind === "call" && fold.parts[0]!.state.status === "problems");
 });
@@ -249,7 +249,7 @@ test("Claude 一段里开头的话、最后的话照常显示，中间跑的命�
   const items: Item[] = [
     user("u1", "测试下协同讨论"),
     text("t0", "我先看一下用法。"),
-    bash("d1", "cc-exec detect 2>&1 | head -30", "laptop codex 已登录"),
+    bash("d1", "cc-exec detect 2>&1 | head -30", "laptop ChatGPT 已登录"),
     ask("b1", "cc-exec ask grok,gemini /tmp/q.md 2>&1 | tail -60", "PreToolUse:Bash hook error: grok 没有能用的：laptop/grok 停用", true),
     ask("b2", "cc-exec ask gemini /tmp/q.md 2>&1 | tail -60", "cc-exec: 读不了问题文件 /tmp/q.md"),
     bash("l1", "ls -la /tmp/", "total 0"),
@@ -258,7 +258,7 @@ test("Claude 一段里开头的话、最后的话照常显示，中间跑的命�
     text("t2", "协同讨论能用。"),
   ];
   const got = entries(items);
-  assert.deepEqual(shape(got), ["u1", "Claude> t0", "fold(d1,b1,b2,l1,t1,ok)", "answer laptop/codex", "answer server/antigravity", "Claude> t2"]);
+  assert.deepEqual(shape(got), ["u1", "Claude> t0", "fold(d1,b1,b2,l1,t1,ok)", "answer laptop/chatgpt", "answer server/antigravity", "Claude> t2"]);
   const fold = got[2]!;
   assert.ok(fold.kind === "process");
   assert.equal(fold.summary, "用了 2 个工具，问别家 3 次（1 次被拦下、1 次没成）");
@@ -278,7 +278,7 @@ test("摘要：只问了一家写它的名字；派活写“派某家干活”�
   const oneOut = `讨论 ${TALK_ID} 第 1 轮：问 server/antigravity（按写的）\n\n==== server/antigravity（默认模型），用时 11 秒 ====\n用 ss -tulpn。\n\n讨论编号 ${TALK_ID}。`;
   const one = entries([user("u1", "问问"), tool("w1", "Write", { file_path: "/x/q.md", content: "# 问题" }, "ok"), ask("a1", "cc-exec ask gemini q.md", oneOut)]);
   assert.ok(one[1]!.kind === "process" && one[1].summary === "用了 1 个工具，问 Antigravity");
-  const runs = entries([user("u1", "派"), ask("r1", "cc-exec run gemini .cc/t.md", "PreToolUse:Bash hook error: 这个对话的「协同」关着", true), ask("r2", "cc-exec run codex ro .cc/t.md", "Exit code 4\nlaptop 离线，这次没跑：已排队，派活编号 20261216-063000-0a9b3c。", true)]);
+  const runs = entries([user("u1", "派"), ask("r1", "cc-exec run gemini .cc/t.md", "PreToolUse:Bash hook error: 这个对话的「协同」关着", true), ask("r2", "cc-exec run chatgpt ro .cc/t.md", "Exit code 4\nlaptop 离线，这次没跑：已排队，派活编号 20261216-063000-0a9b3c。", true)]);
   assert.ok(runs[1]!.kind === "process" && runs[1].summary === "派活 2 次（1 次被拦下、1 次排队）", runs[1]!.kind === "process" ? runs[1].summary : "");
   const mine = entries([user("u1", "派"), ask("r1", "cc-exec run gemini .cc/t.md", runOut)]);
   assert.ok(mine[1]!.kind === "process" && mine[1].summary === "派 Antigravity 干活");
@@ -301,7 +301,7 @@ test("等你批准的卡片、Claude 的提醒不收进那一行，放在它后�
     bash("run1", "rg -n foo src", "src/a.ts:1:foo"),
     { kind: "ask", id: "k1", requestId: "q-done" },
     { kind: "remind", id: "rm1", text: "在电脑上点一下确认" },
-    { ...bash("run2", "cc-exec run codex rw .cc/t.md"), result: undefined },
+    { ...bash("run2", "cc-exec run chatgpt rw .cc/t.md"), result: undefined },
     { kind: "ask", id: "k2", requestId: "q-open" },
   );
   thread.phase = "tool";
@@ -331,7 +331,7 @@ test("同一家接连说的几条（同一次派活的请示和结论）只有�
   const decided = approval({ id: "a-20261216-062200-aaaaaa", created: "2026-12-16T06:22:00Z", status: "denied", by: "ui", decided_at: "2026-12-16T06:22:20Z" });
   const got = entries([user("u1", "问问再派"), bash("talk", "cc-exec ask auto .cc/q.md", talkOut), bash("run", "cc-exec run gemini .cc/t.md", runOut)], { approvals: [decided, approval()] });
   assert.deepEqual(got.map((e) => `${shape([e])[0]}${"cont" in e && e.cont ? " +" : ""}`), [
-    "u1", "Claude> fold(talk)", "answer laptop/codex", "answer server/antigravity",
+    "u1", "Claude> fold(talk)", "answer laptop/chatgpt", "answer server/antigravity",
     "Claude> fold(run)", "request a-20261216-062130-0f1e2d", "request a-20261216-062200-aaaaaa +", "result server/antigravity +",
   ]);
 });
@@ -371,8 +371,8 @@ test("还在跑的派活：这台客户端看到过在等你点的请示，定�
 
 test("改智能体的那一步画成“✓”小条：不收进过程、放在它后面；后来又改回去的（撤最近那次）、记了又忘掉的标出来；只回一个“。”的不显示", () => {
   const set = (id: string, tier: string, said: string, verb = "set") =>
-    bash(id, verb === "set" ? `cc-agents set agents.laptop/codex.tier '"${tier}"'` : "cc-agents revert laptop/codex", JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", value: tier, said }));
-  const memory = (id: string, verb: string, said: string) => bash(id, `cc-agents memory laptop/codex ${verb} '改接口要改文档'`, JSON.stringify({ ok: true, key: "laptop/codex", memory: [], said }));
+    bash(id, verb === "set" ? `cc-agents set agents.laptop/chatgpt.tier '"${tier}"'` : "cc-agents revert laptop/chatgpt", JSON.stringify({ ok: true, path: "agents.laptop/chatgpt.tier", value: tier, said }));
+  const memory = (id: string, verb: string, said: string) => bash(id, `cc-agents memory laptop/chatgpt ${verb} '改接口要改文档'`, JSON.stringify({ ok: true, key: "laptop/chatgpt", memory: [], said }));
   const items: Item[] = [
     user("u1", "别让它改代码"),
     bash("b1", "cc-agents list --json", "{}"),
@@ -386,14 +386,14 @@ test("改智能体的那一步画成“✓”小条：不收进过程、放在�
     set("s3", "read", "项目只能看，不能改", "revert"),
     memory("m2", "drop", "忘掉：改接口要改文档"),
     user("u4", "它怎么看？"),
-    bash("ask", "cc-exec ask laptop/codex q.md", talkOut),
+    bash("ask", "cc-exec ask laptop/chatgpt q.md", talkOut),
     text("t2", "。"),
   ];
   assert.deepEqual(shape(entries(items)), [
     "u1", "Claude> fold(b1)", "✓ 项目只能看，不能改", "t1", "r1",
     "u2", "Claude> ✓ 只查资料，不接项目里的活（已改回）", "✓ 记住：改接口要改文档（已改回）",
     "u3", "Claude> ✓ 项目只能看，不能改", "✓ 忘掉：改接口要改文档",
-    "u4", "Claude> fold(ask)", "answer laptop/codex", "answer server/antigravity",
+    "u4", "Claude> fold(ask)", "answer laptop/chatgpt", "answer server/antigravity",
   ]);
 });
 
@@ -401,12 +401,12 @@ test("智能体的专属对话（quiet）：过程不摆出来，标志留给后
   const items: Item[] = [
     user("u1", "别让它改代码"),
     bash("b1", "cc-agents list --json", "{}"),
-    bash("s1", `cc-agents set agents.laptop/codex.tier '"read"'`, JSON.stringify({ ok: true, path: "agents.laptop/codex.tier", value: "read", said: "项目只能看，不能改" })),
+    bash("s1", `cc-agents set agents.laptop/chatgpt.tier '"read"'`, JSON.stringify({ ok: true, path: "agents.laptop/chatgpt.tier", value: "read", said: "项目只能看，不能改" })),
     text("t1", "以后它只看、不动手。"),
     user("u2", "它怎么看？"),
-    bash("ask", "cc-exec ask laptop/codex q.md", talkOut),
+    bash("ask", "cc-exec ask laptop/chatgpt q.md", talkOut),
     text("t2", "。"),
   ];
   const shown = entries(items, { quiet: true }).filter((e) => !(e.kind === "process" && e.quiet));
-  assert.deepEqual(shape(shown), ["u1", "Claude> ✓ 项目只能看，不能改", "t1", "u2", "answer laptop/codex", "answer server/antigravity"]);
+  assert.deepEqual(shape(shown), ["u1", "Claude> ✓ 项目只能看，不能改", "t1", "u2", "answer laptop/chatgpt", "answer server/antigravity"]);
 });

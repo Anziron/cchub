@@ -1,18 +1,18 @@
 // 开发时的假登记表（demo.ts 用）：两台设备和中枢、几个执行器（订阅、按量计费、停用、只接讨论）、托管记录、十来条覆盖各状态的
 // 派活记录（含一场两轮的讨论）、一条排队的活。
-// `?view=agents` 打开配置页（`&agent=laptop/codex|auto|log|changes` 选中一项）；`?scene=agents-old` 旧 hubd 不认识这个请求；
+// `?view=agents` 打开配置页（`&agent=laptop/chatgpt|auto|log|changes` 选中一项）；`?scene=agents-old` 旧 hubd 不认识这个请求；
 // `?scene=agents-empty` 登记表是空的；`?scene=agents-error` 改配置、撤销总是失败；`?scene=agents-broken` 登记表读不出（带提示）；
-// `?scene=agents-paused` laptop 的 codex 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
-// `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 codex，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
-// `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` codex、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model，总览的 rules）。
+// `?scene=agents-paused` laptop 的 ChatGPT 连续失败暂停中（能马上恢复）；`?scene=agents-stale` 额度太旧；`?scene=agents-over` 额度到了 80%；
+// `?scene=agents-todo` 总览里三种要你处理的各一件（暂停的 ChatGPT，加上 demo.ts 里一个等你批准派活的会话、默认就有的离线设备排队）；
+// `?scene=agents-ok` 没有排队的活，总览“都正常”；`?scene=agents-off` ChatGPT、grok 都停用（「协同」选单里变灰）。`&layer=<项>` 打开第二层（智能体的 model，总览的 rules）。
 // `?scene=agents-old-add` 服务器没给 addable_on / adding（没有“添加智能体”）。
 // 添加（12-23）：点左栏的“添加智能体”选 studio，按秒走完整条；`?scene=agents-adding&agent=studio/grok` 停在一步上（`&step=install|login|check`，缺省 login）。
-// 智能体页（12-22）：laptop/codex 记忆 12 条、调整 4 项、说过话；server/antigravity 刚加好；desktop/grok 停用；
+// 智能体页（12-22）：laptop/chatgpt 记忆 12 条、调整 4 项、说过话；server/antigravity 刚加好；desktop/grok 停用；
 // `?scene=agents-problem` 自检没过；`?scene=agents-old-page` 旧服务器没给这几样；`agents-asking` 它正在回答你、`agents-confirm`
 // 等你点确认（这两个的对话在 demo.ts）。
-// 输入框「协同」：`?collab=only|model|none` 每个对话一开始的样子（model 是手动选了 codex 和模型），`?autoassign=off` 新对话
+// 输入框「协同」：`?collab=only|model|none` 每个对话一开始的样子（model 是手动选了 ChatGPT 和模型），`?autoassign=off` 新对话
 // 默认关（默认开，和正式登记表一样）；
-// `?people=1|2|3` 是参与者回复里带几个（3 个时 codex 在跑；选单不再显示）。
+// `?people=1|2|3` 是参与者回复里带几个（3 个时 ChatGPT 在跑；选单不再显示）。
 // 群聊（`?s=group`，12-16）：待批准 `approvals` 和点卡片 `decide`（`?decide=late` 回“已经在「派活」对话里定了”）。
 // 改配置会改这里的数据；回复用 queueMicrotask（无头截图的虚拟时钟跑在定时器前面，延迟回复会一直停在读取中）。
 import type { UiEvent } from "./generated/UiEvent.ts";
@@ -37,19 +37,19 @@ const stats = (total: number, done: number, failed: number, pass = 0, fail = 0) 
 
 const agents: Obj[] = [
   {
-    key: "laptop/codex", device: "laptop", exec: "codex", enabled: true, model: "gpt-6.1-sol", effort: "high", efforts, locked: ["effort", "model"], version: "0.177.4", billing: "subscription", pause: null, talk: true,
+    key: "laptop/chatgpt", device: "laptop", exec: "chatgpt", enabled: true, model: "gpt-6.1-sol", effort: "high", efforts, locked: ["effort", "model"], version: "0.177.4", billing: "subscription", pause: null, talk: true,
     tier: "write", company: true, works: true,
     models: [
       official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择" }),
       official("gpt-6-astra", "Most capable model for hard problems."),
-      official("gpt-6-codex", "Long-running coding tasks.", { notes: "长时间改代码时更稳" }),
+      official("gpt-6-terra", "Long-running coding tasks.", { notes: "长时间改代码时更稳" }),
     ],
     notes: "主力执行器：只读调查和跨文件改动都可以。大任务先拆开再派。", scratch: "D:\\scratch\\public", online: true, login: "已登录",
     observed: seen({ version: "0.177.4", plan: "Plus", install: "npm", device_model: "gpt-6.1-sol", quota: quota([["5 小时", 34, 300, 130], ["每周", 62, 10080, 3 * 1440]], 6, "Plus") }),
     stats: stats(9, 6, 1, 4, 1),
   },
   {
-    key: "desktop/codex", device: "desktop", exec: "codex", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts, locked: ["enabled", "model", "version"], version: "0.169.1", billing: "metered", pause: null, talk: true,
+    key: "desktop/chatgpt", device: "desktop", exec: "chatgpt", enabled: true, model: "gpt-6.1-mini", effort: "medium", efforts, locked: ["enabled", "model", "version"], version: "0.169.1", billing: "metered", pause: null, talk: true,
     tier: "write", company: true, works: true,
     models: [
       official("gpt-6.1-sol", "Fast, go-to model for coding and everyday work.", { notes: "复杂任务的默认选择", relay: true }),
@@ -93,22 +93,22 @@ const CAN_NOTES: Record<string, string> = {
   出主意: "Claude 拿不准时会问它的看法", 装软件: "会动到电脑上项目以外的东西", 往外发东西: "发出去就收不回来", 提交代码: "由 Claude 检查过再提交", 看电脑上的密码: "读密钥、登录文件一律拒",
   公司的项目: "代码会发到它那家公司的服务器上",
 };
-const ABOUT: Record<string, string> = { codex: "改代码、找代码里的问题", grok: "出主意、挑毛病", antigravity: "读很长的资料、讲清楚整个项目" };
+const ABOUT: Record<string, string> = { chatgpt: "改代码、找代码里的问题", grok: "出主意、挑毛病", antigravity: "读很长的资料、讲清楚整个项目" };
 const MEMORY: Record<string, string[]> = {
-  "laptop/codex": [
+  "laptop/chatgpt": [
     "你喜欢先看方案，再让它动手", "demo-api 的测试要先把数据库起起来", "改界面前先截一张现在的图", "提交说明用中文写", "blog 的图片放在 static 目录", "接口改了要同时改文档", "别动自动生成的文件",
     "报错先给原文，再讲原因", "demo-api 的登录有两套，改一套要看另一套", "能用现成的库就不自己写", "一次只改一件事", "跑完测试把失败的列出来",
   ],
 };
 /** 刚装好时和默认不一样的；“调整”拿现在的和它比。 */
-const FIRST: Record<string, Obj> = { "laptop/codex": { tier: "read", company: false } };
+const FIRST: Record<string, Obj> = { "laptop/chatgpt": { tier: "read", company: false } };
 const said = (field: string, value: unknown): string =>
   field === "tier" ? (value === "read" ? "项目只能看，不能改" : "可以改代码") : field === "company" ? (value ? "可以做公司的项目" : "公司的项目你点名才做") : field === "model" ? `模型用 ${String(value)}` : `思考深度 ${String(value)}`;
 
 function pageOf(a: Obj, scene: string | null): Obj {
   if (scene === "agents-old-page") return {};
   const key = String(a.key), write = a.tier === "write";
-  const problem = scene === "agents-problem" && key === "laptop/codex" ? "没拦住它读项目外的文件" : "";
+  const problem = scene === "agents-problem" && key === "laptop/chatgpt" ? "没拦住它读项目外的文件" : "";
   const [go, ask, no] = a.works && !problem
     ? [["看项目", ...(write ? ["改代码", "跑测试"] : []), "上网查资料"], ["装软件", "往外发东西"], [...(write ? [] : ["改代码"]), "提交代码", "看电脑上的密码"]]
     : [["回答问题", "出主意"], [], ["看项目", "改代码", "上网查资料"]];
@@ -166,7 +166,7 @@ const Q1 = `桌面客户端的本机缓存：按会话分文件存，还是全�
 请各说一个最主要的优点，再给出你的选择，不超过 150 字。`;
 const Q2 = "接着上一轮：如果以后要在所有会话里搜索文字，你的选择会变吗？一句话。";
 const answers1 = [
-  { agent: "laptop/codex", record: `${TALK}-1-1`, status: "done", model: "gpt-6.1-sol", effort: "low", duration_s: 14, at: iso(24), error: "",
+  { agent: "laptop/chatgpt", record: `${TALK}-1-1`, status: "done", model: "gpt-6.1-sol", effort: "low", duration_s: 14, at: iso(24), error: "",
     text: "**按会话分文件**。\n\n- 分文件：清理、搬目录就是删文件、挪文件，坏一个不牵连别的。\n- SQLite：跨会话查询快。\n\n单人本机缓存没有复杂查询，简单更重要。" },
   { agent: "laptop/grok", record: `${TALK}-1-2`, status: "done", model: "grok-4.7", effort: "", duration_s: 34, at: iso(23), error: "",
     text: "结论：**选 SQLite**。分文件的优点是会话隔离；SQLite 写入原子、便于列表和搜索。若只整段存取、从不跨会话查，分文件更简单。" },
@@ -174,54 +174,54 @@ const answers1 = [
     text: "选**按会话分文件**：按会话清理和搬目录是硬需求，文件系统天然支持；SQLite 的优势在跨会话检索，这里用不上。" },
 ];
 const answers2 = [
-  { agent: "laptop/codex", record: `${TALK}-2-1`, status: "done", model: "gpt-6.1-sol", effort: "low", duration_s: 9, at: iso(14), error: "",
+  { agent: "laptop/chatgpt", record: `${TALK}-2-1`, status: "done", model: "gpt-6.1-sol", effort: "low", duration_s: 9, at: iso(14), error: "",
     text: "不变：搜索可以另建一个可重建的索引文件，缓存本身仍按会话分文件。" },
 ];
 const talk: Obj = {
   version: 1, id: TALK, session: "rich", created: iso(25), updated: iso(14),
   rounds: [
     { round: 1, at: iso(25), question: Q1, agents: answers1.map((a) => a.agent), answers: answers1 },
-    { round: 2, at: iso(15), question: Q2, agents: ["laptop/codex", "server/antigravity"], answers: answers2 },
+    { round: 2, at: iso(15), question: Q2, agents: ["laptop/chatgpt", "server/antigravity"], answers: answers2 },
   ],
 };
 const talkRecord = (a: Obj, round: number, ago: number, question: string, status = String(a.status)) =>
   record(String(a.record), String(a.agent), ago, { status, mode: "ro", task_type: "讨论", task: round > 1 ? `${Q1.split("\n")[0]}（第 ${round} 轮）` : question.split("\n")[0], talk: TALK, model: a.model, duration_s: a.duration_s, summary: a.text, session: "rich" });
 
 const records: Obj[] = [
-  record("20261212-143012-a1c9e0", "laptop/codex", 4, { status: "started", mode: "ro", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high", session: "rich" }),
+  record("20261212-143012-a1c9e0", "laptop/chatgpt", 4, { status: "started", mode: "ro", task_type: "只读调查", task: "查一下 CI 里为什么偶尔超时", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high", session: "rich" }),
   record(`${TALK}-2-2`, "server/antigravity", 15, { status: "started", mode: "ro", task_type: "讨论", task: `${Q1.split("\n")[0]}（第 2 轮）`, talk: TALK, session: "rich" }),
   talkRecord(answers2[0]!, 2, 15, Q2),
   ...answers1.map((a) => talkRecord(a, 1, 25, Q1)),
-  record("20261212-141500-b7d311", "desktop/codex", 38, { status: "queued", queued: true, mode: "ro", task_type: "只读调查", task: "统计各模块的测试覆盖率", project: "desktop:E:\\billing", expires: iso(-1380) }),
-  record("20261212-091755-8004f1", "laptop/codex", 330, { status: "done", mode: "ro", task_type: "只读调查", task: "登录失败的根因\n（任务单第二行不显示在列表里）", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high", duration_s: 41, cost_usd: 0.12, summary: SUMMARY, review: "pass", review_note: "和我自己查到的一致，已按它改。", session: "rich" }),
-  record("20261212-083000-c10aa2", "laptop/codex", 400, { status: "done", mode: "rw", task_type: "改代码", task: "把重试逻辑抽成一个函数", project: "laptop:D:\\demo-api", model: "gpt-6-codex", effort: "medium", duration_s: 312, cost_usd: 0.86, summary: "改了 `auth/retry.py`，抽出 `with_retry()`，测试全绿。", review: "fail", review_note: "漏改了一处调用，返工后才通过。" }),
-  record("20261211-221000-d2e5f7", "laptop/codex", 960, { status: "failed", mode: "ro", task_type: "只读调查", task: "对比两个依赖版本的差异", project: "laptop:D:\\blog", duration_s: 7, summary: "执行器退出：额度不足。" }),
-  record("20261211-190500-e91b04", "desktop/codex", 1190, { status: "expired", queued: true, mode: "ro", task_type: "只读调查", task: "列出所有没用到的导出", project: "desktop:E:\\billing", expires: iso(-10) }),
-  record("20261211-120000-f0aa31", "laptop/codex", 1560, { status: "cancelled", mode: "ro", task_type: "只读调查", task: "找出重复的样式规则", project: "laptop:D:\\blog" }),
-  record("20261211-093000-0b7c42", "laptop/codex", 1700, { status: "done", mode: "ro", task_type: "只读调查", task: "热门项目 example/awesome-agents 值不值得深挖", origin: "bot:demo-trending/dig", duration_s: 128, cost_usd: 0.31, summary: "不值得：只是链接合集，没有可复用的代码。", review: "pass" }),
-  record("20261210-170000-1c8d53", "desktop/codex", 2400, { status: "done", mode: "ro", task_type: "只读调查", task: "盘点发票模块的接口", project: "desktop:E:\\billing", model: "gpt-6.1-mini", duration_s: 3720, cost_usd: 1.4, summary: "共 14 个接口，其中 3 个没有测试。" }),
-  record("20261210-101500-2d9e64", "desktop/codex", 2950, { status: "failed", mode: "rw", task_type: "改代码", task: "升级构建工具", project: "desktop:E:\\billing", duration_s: 95, summary: "设备中途离线，没有改动。" }),
-  record("20261209-150000-3eaf75", "laptop/codex", 3700, { status: "done", mode: "ro", task_type: "只读调查", task: "读一下新版本的迁移说明", project: "laptop:D:\\demo-api", duration_s: 59, cost_usd: 0.04, summary: "要改三处配置，详见迁移说明第 4 节。", review: "pass" }),
-  record("20261205-110000-4fb086", "laptop/codex", 10000, { status: "done", mode: "ro", task_type: "只读调查", task: "旧的一条（跨周）", duration_s: 20, summary: "略。" }),
+  record("20261212-141500-b7d311", "desktop/chatgpt", 38, { status: "queued", queued: true, mode: "ro", task_type: "只读调查", task: "统计各模块的测试覆盖率", project: "desktop:E:\\billing", expires: iso(-1380) }),
+  record("20261212-091755-8004f1", "laptop/chatgpt", 330, { status: "done", mode: "ro", task_type: "只读调查", task: "登录失败的根因\n（任务单第二行不显示在列表里）", project: "laptop:D:\\demo-api", model: "gpt-6.1-sol", effort: "high", duration_s: 41, cost_usd: 0.12, summary: SUMMARY, review: "pass", review_note: "和我自己查到的一致，已按它改。", session: "rich" }),
+  record("20261212-083000-c10aa2", "laptop/chatgpt", 400, { status: "done", mode: "rw", task_type: "改代码", task: "把重试逻辑抽成一个函数", project: "laptop:D:\\demo-api", model: "gpt-6-terra", effort: "medium", duration_s: 312, cost_usd: 0.86, summary: "改了 `auth/retry.py`，抽出 `with_retry()`，测试全绿。", review: "fail", review_note: "漏改了一处调用，返工后才通过。" }),
+  record("20261211-221000-d2e5f7", "laptop/chatgpt", 960, { status: "failed", mode: "ro", task_type: "只读调查", task: "对比两个依赖版本的差异", project: "laptop:D:\\blog", duration_s: 7, summary: "执行器退出：额度不足。" }),
+  record("20261211-190500-e91b04", "desktop/chatgpt", 1190, { status: "expired", queued: true, mode: "ro", task_type: "只读调查", task: "列出所有没用到的导出", project: "desktop:E:\\billing", expires: iso(-10) }),
+  record("20261211-120000-f0aa31", "laptop/chatgpt", 1560, { status: "cancelled", mode: "ro", task_type: "只读调查", task: "找出重复的样式规则", project: "laptop:D:\\blog" }),
+  record("20261211-093000-0b7c42", "laptop/chatgpt", 1700, { status: "done", mode: "ro", task_type: "只读调查", task: "热门项目 example/awesome-agents 值不值得深挖", origin: "bot:demo-trending/dig", duration_s: 128, cost_usd: 0.31, summary: "不值得：只是链接合集，没有可复用的代码。", review: "pass" }),
+  record("20261210-170000-1c8d53", "desktop/chatgpt", 2400, { status: "done", mode: "ro", task_type: "只读调查", task: "盘点发票模块的接口", project: "desktop:E:\\billing", model: "gpt-6.1-mini", duration_s: 3720, cost_usd: 1.4, summary: "共 14 个接口，其中 3 个没有测试。" }),
+  record("20261210-101500-2d9e64", "desktop/chatgpt", 2950, { status: "failed", mode: "rw", task_type: "改代码", task: "升级构建工具", project: "desktop:E:\\billing", duration_s: 95, summary: "设备中途离线，没有改动。" }),
+  record("20261209-150000-3eaf75", "laptop/chatgpt", 3700, { status: "done", mode: "ro", task_type: "只读调查", task: "读一下新版本的迁移说明", project: "laptop:D:\\demo-api", duration_s: 59, cost_usd: 0.04, summary: "要改三处配置，详见迁移说明第 4 节。", review: "pass" }),
+  record("20261205-110000-4fb086", "laptop/chatgpt", 10000, { status: "done", mode: "ro", task_type: "只读调查", task: "旧的一条（跨周）", duration_s: 20, summary: "略。" }),
 ];
 
 const queue: Obj[] = [
-  { id: "20261212-141500-b7d311", agent: "desktop/codex", device: "desktop", exec: "codex", mode: "ro", title: "统计各模块的测试覆盖率", origin: "cc-exec", session: "rich", at: iso(38), expires: iso(-1380), online: false, expired: false },
+  { id: "20261212-141500-b7d311", agent: "desktop/chatgpt", device: "desktop", exec: "chatgpt", mode: "ro", title: "统计各模块的测试覆盖率", origin: "cc-exec", session: "rich", at: iso(38), expires: iso(-1380), online: false, expired: false },
 ];
 
 const managedChange = (id: string, ago: number, path: string, old: unknown, value: unknown, source: string, reason: string): Obj => ({ id, at: iso(ago), path, old, new: value, by: "managed", source, reason });
 const ids = (list: Obj[]) => list.map((m) => ({ id: m.id }));
 const changes: Obj[] = [
-  { id: "c20261214-08", at: iso(8), path: "agents.laptop/codex.tier", old: "read", new: "write", by: "cli", session: "demo", why: "让它可以改代码" },
-  { id: "c20261214-07", at: iso(9), path: "agents.laptop/codex.memory", old: null, new: "你喜欢先看方案，再让它动手", by: "cli", session: "demo", why: "记住：我喜欢先看方案，再让它动手" },
-  managedChange("c20261214-06", 12, "agents.laptop/codex.model", "gpt-6-codex", "gpt-6.1-sol", "codex model/list", "跟官方推荐的默认模型（原来是 gpt-6-codex）"),
-  managedChange("c20261214-05", 12, "agents.laptop/codex.models", [...ids((agents[0]!.models as Obj[]).slice(1)), { id: "gpt-6-luna" }], agents[0]!.models, "codex model/list", "按官方模型清单同步：新增 gpt-6.1-sol，去掉 gpt-6-luna"),
-  managedChange("c20261214-04", 40, "agents.laptop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
-  { id: "c20261214-03", at: iso(180), path: "agents.desktop/codex.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c20261214-02", reason: "撤销升级：设备空闲时装回 0.169.1（15 分钟内），之后固定在这个版本，交回托管就接着自动升" },
-  managedChange("c20261214-02", 240, "agents.desktop/codex.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 codex 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
+  { id: "c20261214-08", at: iso(8), path: "agents.laptop/chatgpt.tier", old: "read", new: "write", by: "cli", session: "demo", why: "让它可以改代码" },
+  { id: "c20261214-07", at: iso(9), path: "agents.laptop/chatgpt.memory", old: null, new: "你喜欢先看方案，再让它动手", by: "cli", session: "demo", why: "记住：我喜欢先看方案，再让它动手" },
+  managedChange("c20261214-06", 12, "agents.laptop/chatgpt.model", "gpt-6-terra", "gpt-6.1-sol", "chatgpt model/list", "跟官方推荐的默认模型（原来是 gpt-6-terra）"),
+  managedChange("c20261214-05", 12, "agents.laptop/chatgpt.models", [...ids((agents[0]!.models as Obj[]).slice(1)), { id: "gpt-6-luna" }], agents[0]!.models, "chatgpt model/list", "按官方模型清单同步：新增 gpt-6.1-sol，去掉 gpt-6-luna"),
+  managedChange("c20261214-04", 40, "agents.laptop/chatgpt.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 ChatGPT 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
+  { id: "c20261214-03", at: iso(180), path: "agents.desktop/chatgpt.version", old: "0.177.4", new: "0.169.1", by: "ui", undo: "c20261214-02", reason: "撤销升级：设备空闲时装回 0.169.1（15 分钟内），之后固定在这个版本，交回托管就接着自动升" },
+  managedChange("c20261214-02", 240, "agents.desktop/chatgpt.version", "0.169.1", "0.177.4", "npm @openai/codex", "升级 ChatGPT 0.169.1 → 0.177.4（发布满 1 天，设备上没在用；装完自检通过）"),
   { id: "c20261213-01", at: iso(1500), path: "agents.desktop/cursor", old: "registered", new: "removed", by: "cli", reason: "从登记表里删掉" },
   managedChange("c20261213-00", 1510, "agents.laptop/grok", null, "added", "probe", "探测到新的执行器，已登录，自动登记并启用"),
-  { id: "c20261212-09", at: iso(2900), path: "agents.desktop/codex.enabled", old: true, new: false, by: "ui" },
+  { id: "c20261212-09", at: iso(2900), path: "agents.desktop/chatgpt.enabled", old: true, new: false, by: "ui" },
   { at: iso(3000), path: "settings.daily_cap", old: 30, new: 20, by: "ui" },
 ];
 
@@ -230,12 +230,12 @@ const params = () => new URLSearchParams(location.search);
 const settings: Obj = { auto: params().get("autoassign") !== "off", tz: "Asia/Shanghai", gate_model: "haiku" };
 const choices = new Map<string, Obj | null>();
 
-/** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%、codex 和 grok 都停用）。 */
+/** 场景：在登记表的副本上改几处（暂停、额度太旧、额度到 80%、ChatGPT 和 grok 都停用）。 */
 function sceneAgents(scene: string | null): Obj[] {
   if (scene === "agents-empty") return [];
-  if (scene === "agents-off") return agents.map((a) => (a.exec === "codex" || a.exec === "grok" ? { ...a, enabled: false } : a));
+  if (scene === "agents-off") return agents.map((a) => (a.exec === "chatgpt" || a.exec === "grok" ? { ...a, enabled: false } : a));
   return agents.map((a) => {
-    if (a.key !== "laptop/codex") return a;
+    if (a.key !== "laptop/chatgpt") return a;
     const o = a.observed as Obj;
     if ((scene === "agents-paused" || scene === "agents-todo") && !resumed) return { ...a, pause: PAUSED };
     if (scene === "agents-stale") return { ...a, observed: { ...o, quota: { ...(o.quota as Obj), checked_at: iso(170) } } };
@@ -247,7 +247,7 @@ const PAUSED = { kind: "failures", reason: "连续 3 次派活失败，暂停 1 
 /** `?scene=agents-paused` 里点了“马上恢复”。 */
 let resumed = false;
 
-const DEMO_NAMES = {"antigravity": {"shown": "Antigravity", "aliases": ["antigravity", "gemini", "反重力", "agy"]}, "codex": {"shown": "ChatGPT", "aliases": ["codex", "chatgpt"]}, "grok": {"shown": "Grok", "aliases": ["grok"]}};
+const DEMO_NAMES = {"antigravity": {"shown": "Antigravity", "aliases": ["antigravity", "gemini", "反重力", "agy"]}, "chatgpt": {"shown": "ChatGPT", "aliases": ["chatgpt", "codex"]}, "grok": {"shown": "Grok", "aliases": ["grok"]}};
 const DEMO_RULES = [{"key": "read", "title": "只读调查", "text": "自动派。任一额度窗口用到 80% 出审批卡片，恢复后接着派（12-17 起没有每天上限）"}, {"key": "talk", "title": "讨论", "text": "自动问，算只读，一次最多 3 家；对方只看得到发过去的文字，服务器上的能上网、能只读看当前项目"}, {"key": "edit", "title": "改代码", "text": "派给服务器上的：判官看你的原话和任务单，同意就派、不同意不派、拿不准问你，干活时每条命令把关；派给设备上的每次出审批卡片（设备上还没有逐条把关）。派活前后都存快照，改坏了能一条命令退回"}, {"key": "project", "title": "按项目", "text": "每个项目设别家能改 / 只能看 / 不碰；没设过的项目，改代码前先问你一次并记住；你点名的照派，提醒一句"}, {"key": "company", "title": "公司项目", "text": "只给你在设备页放行了「公司项目」的那家；你点名的照派"}, {"key": "send", "title": "往外发、用凭据连别的系统", "text": "别家干活时要做这两类事，一律出卡片问你"}, {"key": "metered", "title": "按量计费、暂停中", "text": "按量计费（API key）的出审批卡片；暂停中的不派，恢复后接着派"}, {"key": "never", "title": "碰钱、账号、对外发消息", "text": "任务单碰到就不自动派（你点名的照常）", "tone": "bad"}, {"key": "named", "title": "你点名或「协同」手动选的", "text": "照常派，只放行点到的那几家，“别用 X”不算点名；「协同」关着的对话，没点名的都不派"}];
 
 // 一个没见过的种类，在普通对话里加的（演示里没有那个对话）；`agents-adding` 时再加一个在它自己的对话里加的。
@@ -255,13 +255,12 @@ const adding: Obj[] = [
   { key: "server/demo-agent", kind: "demo-agent", shown: "Demo Agent", session: "adding-demo", started: iso(12), step: "install" },
   ...(params().get("scene") === "agents-adding" ? [{ key: "studio/grok", kind: "grok", shown: "Grok", session: "ag_studio_grok_demo", started: iso(3), step: params().get("step") ?? "login" }] : []),
 ];
-const shownOf = (kind: string) => ({ codex: "ChatGPT", grok: "Grok", antigravity: "Antigravity" })[kind] ?? kind;
+const shownOf = (kind: string) => ({ chatgpt: "ChatGPT", grok: "Grok", antigravity: "Antigravity" })[kind] ?? kind;
 /** 能装在哪、还能加哪几家（同服务器 lib/cc_agents_adding.py）。 */
 const addableOn = () => devices.map((d) => d.name as string).sort((a, b) => Number(b === "server") - Number(a === "server")).map((device) => ({
   device, online: device !== "desktop",
-  kinds: (device === "server" ? ["grok", "antigravity", "codex"] : ["codex", "grok"]).filter((kind) => ![...agents, ...adding].some((a) => a.key === `${device}/${kind}`)).map((kind) => ({
-    kind, shown: shownOf(kind), ready: device !== "server" || kind !== "codex",
-    note: device === "server" ? (kind === "codex" ? "服务器上还装不了，可以装到电脑上" : "") : kind === "grok" ? "在电脑上只能讨论，不能做项目" : "",
+  kinds: (device === "server" ? ["grok", "antigravity", "chatgpt"] : ["chatgpt", "grok"]).filter((kind) => ![...agents, ...adding].some((a) => a.key === `${device}/${kind}`)).map((kind) => ({
+    kind, shown: shownOf(kind), ready: true, note: device !== "server" && kind === "grok" ? "在电脑上只能讨论，不能做项目" : "",
   })),
 }));
 
@@ -288,8 +287,8 @@ const listJson = (scene: string | null) =>
   });
 
 const changesJson = (scene: string | null) => {
-  const pause = managedChange("c20261214-pause", 20, "agents.laptop/codex.pause", null, PAUSED, "dispatch", `暂停：${PAUSED.reason}`);
-  const undone = { id: "c20261214-resume", at: iso(0), path: "agents.laptop/codex.pause", old: PAUSED, new: null, by: "ui", undo: "c20261214-pause", reason: "撤销托管的暂停，马上恢复" };
+  const pause = managedChange("c20261214-pause", 20, "agents.laptop/chatgpt.pause", null, PAUSED, "dispatch", `暂停：${PAUSED.reason}`);
+  const undone = { id: "c20261214-resume", at: iso(0), path: "agents.laptop/chatgpt.pause", old: PAUSED, new: null, by: "ui", undo: "c20261214-pause", reason: "撤销托管的暂停，马上恢复" };
   const extra = scene === "agents-paused" || scene === "agents-todo" ? (resumed ? [undone, pause] : [pause]) : [];
   return { version: 1, changes: scene === "agents-empty" ? [] : [...extra, ...changes] };
 };
@@ -336,22 +335,22 @@ function unlock(key: string, field: string): string | null {
   return null;
 }
 
-/** `?people=1|2|3`：这个对话里的参与者（3 个时 codex 在跑）。 */
+/** `?people=1|2|3`：这个对话里的参与者（3 个时 ChatGPT 在跑）。 */
 function people(): Obj[] {
   const n = Number(params().get("people") ?? 0);
   const all = [
-    { agent: "laptop/codex", exec: "codex", device: "laptop", status: n >= 3 ? "started" : "done", running: n >= 3, task: n >= 3 ? "查一下 CI 里为什么偶尔超时" : "登录失败的根因", task_type: "只读调查", talk: "", at: iso(n >= 3 ? 4 : 330), updated: iso(n >= 3 ? 1 : 329), count: 3 },
+    { agent: "laptop/chatgpt", exec: "chatgpt", device: "laptop", status: n >= 3 ? "started" : "done", running: n >= 3, task: n >= 3 ? "查一下 CI 里为什么偶尔超时" : "登录失败的根因", task_type: "只读调查", talk: "", at: iso(n >= 3 ? 4 : 330), updated: iso(n >= 3 ? 1 : 329), count: 3 },
     { agent: "laptop/grok", exec: "grok", device: "laptop", status: "done", running: false, task: Q1.split("\n")[0], task_type: "讨论", talk: TALK, at: iso(25), updated: iso(23), count: 1 },
     { agent: "server/antigravity", exec: "antigravity", device: "server", status: "failed", running: false, task: `${Q1.split("\n")[0]}（第 2 轮）`, task_type: "讨论", talk: TALK, at: iso(15), updated: iso(13), count: 2 },
   ];
   return all.slice(0, Math.max(0, Math.min(3, n)));
 }
 
-/** `?collab=only|model|none`（`codex` 是旧参数，同 only）：每个对话一开始的样子。 */
+/** `?collab=only|model|none`：每个对话一开始的样子。 */
 function presetCollab(): Obj | null {
   const c = params().get("collab");
-  if (c === "only" || c === "codex") return { mode: "only", agent: "codex" };
-  if (c === "model") return { mode: "only", agent: "codex", model: "gpt-6-astra" };
+  if (c === "only") return { mode: "only", agent: "chatgpt" };
+  if (c === "model") return { mode: "only", agent: "chatgpt", model: "gpt-6-astra" };
   if (c === "none") return { mode: "none" };
   return null;
 }

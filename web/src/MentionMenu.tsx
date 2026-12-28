@@ -50,7 +50,7 @@ export function useMentionMenu(store: Store, text: string, setText: (text: strin
   useEffect(() => {
     if (open) store.agents.ensureList();
   }, [open, store]);
-  const targets = open ? mentionTargets(store.agents.list.data?.agents ?? null, query.query) : [];
+  const targets = open && !store.agents.absent ? mentionTargets(store.agents.list.data?.agents ?? null, query.query) : [];
   const choosable = targets.filter((t) => !t.disabled);
   const selected = Math.min(index, Math.max(0, choosable.length - 1));
   useEffect(() => setIndex(0), [query?.query]);

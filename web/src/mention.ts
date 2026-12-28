@@ -6,7 +6,7 @@
  * 组件在 `MentionMenu.tsx`。
  */
 import { agentName, kindOfAlias, mentionNames, type AgentInfo } from "./agents.ts";
-import { KIND_ORDER, kindsIn, usable, whyNot } from "./collab.ts";
+import { isKnown, KIND_ORDER, kindsIn, usable, whyNot } from "./collab.ts";
 
 /** 认 @ 的写法，和服务器 lib/cc_names.py 的 `_AT` 同一个意思（Python 的 `\w` 认各国文字，这里用 Unicode 的字母、数字）；
  * 名字是钩子认的那一份（`mentionNames`：读到登记表后是服务器给的，12-17 起叫法只在服务器写一份）。 */
@@ -51,7 +51,7 @@ export function mentionTargets(agents: AgentInfo[] | null, query: string): Menti
   const q = query.toLowerCase();
   const rows: MentionTarget[] = agents === null
     ? KIND_ORDER.map((kind) => ({ kind, name: agentName(kind), reason: "", disabled: false }))
-    : kindsIn(agents).filter((kind) => KIND_ORDER.includes(kind)).map((kind) => {
+    : kindsIn(agents).filter(isKnown).map((kind) => {
       const all = agents.filter((a) => a.exec === kind);
       const ok = all.some(usable);
       return { kind, name: agentName(kind), reason: ok ? "" : whyNot(all[0]!), disabled: !ok };

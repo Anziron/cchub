@@ -325,7 +325,7 @@ export function groupEntries(blocks: readonly RenderBlock[], ctx: GroupContext):
 
 /**
  * 派活结论拆成它的汇报和服务器加在后面的几行（agent-config `cc_runners.run_server`：汇报 + `\n\n---\n` + “状态：…”、
- * 把关统计、没卸掉的挂载等，一行一条）。最后一段不是以“状态：”开头的就整段算汇报（设备上的 codex 没有这几行）。
+ * 把关统计、没卸掉的挂载等，一行一条）。最后一段不是以“状态：”开头的就整段算汇报（设备上的 ChatGPT 没有这几行）。
  */
 export function resultParts(conclusion: string): { report: string; notes: string[] } {
   const at = conclusion.lastIndexOf("\n\n---\n");

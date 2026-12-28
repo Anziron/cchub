@@ -61,7 +61,7 @@ const TRENDING = chat([
   { ago: 25, kind: "card_state", card: "d1a2b3", state: "approved", text: "已批准，还没执行" },
   { ago: 25, kind: "card_state", card: "d1a2b3", state: "running", text: "执行中" },
   { ago: 24.6, kind: "card_state", card: "d1a2b3", state: "done", text: "已完成" },
-  { ago: 24.6, kind: "report", routine: "dig", run: "demo-dig", title: "深挖 example/term-recorder", result: { summary: "值得用：录制格式是纯文本，能直接放进文档；依赖少，装起来快。", meta: ["派给 laptop/codex", "主控把关：批准 1 条"], items: [
+  { ago: 24.6, kind: "report", routine: "dig", run: "demo-dig", title: "深挖 example/term-recorder", result: { summary: "值得用：录制格式是纯文本，能直接放进文档；依赖少，装起来快。", meta: ["派给 laptop/chatgpt", "主控把关：批准 1 条"], items: [
     { title: "接入方式", text: "单个可执行文件，录制结果是 JSON 行，回放和搜索都在本地。" },
     { title: "要注意", text: "录制时会记下环境变量，分享前要先过滤。" },
   ] }, item_actions: ITEM_ACTIONS },

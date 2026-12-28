@@ -7,9 +7,9 @@
  * 选过的都明确存下（开着自动也存 `{"mode":"auto"}`）；没设过的跟“新对话默认开不开”（登记表 `settings.auto`，设备页改）。
  * 每条用户消息前由钩子告诉 Claude（agent-config 的 `collab-context`）。新会话页和还没开始的侧边对话还没有会话 ID：选的先
  * 记在窗口里，开会话时先存到新 ID 上再启动（`store.ts`），没动过的跟默认。
- * 显示名用 `agentName`（codex 叫 ChatGPT），存的、发给服务器的都是种类。
+ * 显示名用 `agentName`，存的、发给服务器的都是种类。
  */
-import { agentName, agentText, COLLAB_AUTO, deviceName, type AgentInfo, type AgentList, type Collab } from "./agents.ts";
+import { agentBrand, agentName, agentText, COLLAB_AUTO, deviceName, type AgentInfo, type AgentList, type Collab } from "./agents.ts";
 
 /** `<设备>/<种类>` 或种类 → 种类。 */
 export const kindOf = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
@@ -50,8 +50,9 @@ export const usable = (a: AgentInfo) => a.enabled && !a.pause && a.login !== "�
 export const whyNot = (a: AgentInfo) => (!a.enabled ? "已停用" : a.pause ? "暂停中" : a.login);
 
 /** 种类的先后：ChatGPT、Grok、Antigravity，别的按名字排在后面。 */
-export const KIND_ORDER = ["codex", "grok", "antigravity"];
-const rank = (kind: string) => (KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length);
+export const KIND_ORDER = ["chatgpt", "grok", "antigravity"];
+export const isKnown = (kind: string) => KIND_ORDER.includes(agentBrand(kind) ?? kind);
+const rank = (kind: string) => (isKnown(kind) ? KIND_ORDER.indexOf(agentBrand(kind) ?? kind) : KIND_ORDER.length);
 export const kindsIn = (agents: AgentInfo[]) => [...new Set(agents.map((a) => a.exec))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 
 /** 开着自动、却一个能用的都没有：选单里说一声，不然不知道为什么没人干活。登记表没读到不算。 */

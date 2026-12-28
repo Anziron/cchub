@@ -2,7 +2,7 @@
  * 智能体页的纯逻辑（用户 12-22 定：一页像一个角色，要调整就在右边它自己的对话里说；设计仓库 `plans/agent-tune.md`）：
  * 专属对话怎么认、状态行、建议句、中间五行。组件在 `AgentPage.tsx`。
  */
-import { agentName, taskTitle, type AgentInfo, type LogRecord } from "./agents.ts";
+import { agentName, refOf, taskTitle, type AgentInfo, type LogRecord } from "./agents.ts";
 import { execContext, execOf, execState } from "./collabSteps.ts";
 import { pauseView } from "./managed.ts";
 import type { Thread } from "./model.ts";
@@ -16,7 +16,7 @@ export const ownChatId = (key: string, now: number = Date.now()): string => `ag_
 /** 这个会话是哪个智能体的专属对话（`<设备>/<种类>`），不是就是 null。 */
 export const ownChatOf = (id: string): string | null => {
   const m = /^ag_([a-z0-9-]+)_([a-z0-9-]+)_[0-9a-z]+$/.exec(id);
-  return m && `${m[1]}/${m[2]}`;
+  return m && refOf(`${m[1]}/${m[2]}`);
 };
 
 /** 每个智能体的专属对话（没关的）；两台设备同时开过就有几个，用最新的。 */

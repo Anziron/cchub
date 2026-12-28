@@ -15,7 +15,7 @@ export interface View {
   y: number;
 }
 
-/** 按钮和 + / - 键一档一档跳的倍数，同 Codex 的图片预览和浏览器的缩放档位；头尾就是缩放范围。 */
+/** 按钮和 + / - 键一档一档跳的倍数，同 ChatGPT 桌面端的图片预览和浏览器的缩放档位；头尾就是缩放范围。 */
 export const STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));

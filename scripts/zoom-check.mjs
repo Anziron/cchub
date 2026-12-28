@@ -185,7 +185,7 @@ const b3 = await read();
 check(b1 === "110%" && b2 === "100%" && near(scaleOf(b3), fit0, 0.005), "缩放条的 + − 和比例按钮", `${b1} → ${b2} → ${b3.pct}`);
 const minusDisabled = await run(`return document.querySelector('.viewer-zoom button[aria-label="缩小"]').disabled`);
 
-// 键盘：= 两次往上两档，- 一次往下一档，0 复原。档位按方案：同 Codex，适应窗口那一档也算。
+// 键盘：= 两次往上两档，- 一次往下一档，0 复原。档位按方案：同 ChatGPT 桌面端，适应窗口那一档也算。
 const ladder = [...new Set([0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, fit0])].sort((a, b) => a - b);
 const at0 = ladder.indexOf(fit0);
 await key("=");

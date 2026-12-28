@@ -759,7 +759,7 @@ test("派活、讨论（cc-exec run / ask）、改智能体设置（cc-agents se
     toolUse("t3", "Bash", { command: "cc-exec ask auto .cc/q.md" }), toolResult("t3", "讨论 …"),
     toolUse("t4", "Read", { file_path: "/w/b" }), toolResult("t4", "ok"),
     toolUse("t5", "Bash", { command: "cc-exec ask --help" }), toolResult("t5", "用法：…"),
-    toolUse("t6", "Bash", { command: "cc-agents set agents.laptop/codex.company false" }), toolResult("t6", '{"ok": true, "path": "agents.laptop/codex.company", "value": false, "said": "公司的项目你点名才做"}'),
+    toolUse("t6", "Bash", { command: "cc-agents set agents.laptop/chatgpt.company false" }), toolResult("t6", '{"ok": true, "path": "agents.laptop/chatgpt.company", "value": false, "said": "公司的项目你点名才做"}'),
   ]) apply(thread, line);
   const blocks = groupTools(thread.items);
   assert.deepEqual(blocks.map((b) => (b.kind === "tools" ? b.tools.map((t) => t.id).join("+") : b.item.id)), ["t1+t2", "t3", "t4+t5", "t6"]);

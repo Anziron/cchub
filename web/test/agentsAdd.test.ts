@@ -23,14 +23,14 @@ test("旧服务器（没有 adding、addable_on、removable）：能读，不显
 test("正在添加的、能加到哪：照服务器给的读；以前的标记没写装在哪、走到哪，当是在服务器上刚开始装", () => {
   const r = parseAgentList(list({
     adding: [{ key: "laptop/grok", device: "laptop", kind: "grok", shown: "Grok", session: "ag_laptop_grok_x1", started: "2026-12-23T10:00:00Z", step: "login" }, { kind: "x" }],
-    addable_on: [{ device: "server", online: true, kinds: [{ kind: "codex", ready: false, note: "服务器上还装不了" }] }, { device: "desktop", online: null, kinds: [] }],
+    addable_on: [{ device: "server", online: true, kinds: [{ kind: "chatgpt", ready: false, note: "服务器上还装不了" }] }, { device: "desktop", online: null, kinds: [] }],
   }, [agent({ removable: true })]));
   assert.equal(r.error, null);
   assert.deepEqual(r.value!.adding, [
     { key: "laptop/grok", shown: "Grok", session: "ag_laptop_grok_x1", started: "2026-12-23T10:00:00Z", step: "login" },
     { key: "server/x", shown: "x", session: "", started: "", step: "install" },
   ]);
-  assert.deepEqual(r.value!.places, [{ device: "server", online: true, kinds: [{ kind: "codex", shown: "codex", ready: false, note: "服务器上还装不了" }] }, { device: "desktop", online: null, kinds: [] }]);
+  assert.deepEqual(r.value!.places, [{ device: "server", online: true, kinds: [{ kind: "chatgpt", shown: "chatgpt", ready: false, note: "服务器上还装不了" }] }, { device: "desktop", online: null, kinds: [] }]);
   assert.equal(r.value!.agents[0]!.removable, true);
 });
 
@@ -46,7 +46,7 @@ test("名字表带界面没见过的种类：读得进来", () => {
 });
 
 test("添加菜单第一层，装在哪：服务器总能选；电脑写还能装哪几家；离线的、都装好了的灰着", () => {
-  const kinds = [{ kind: "codex", shown: "ChatGPT", ready: true, note: "" }, { kind: "grok", shown: "Grok", ready: true, note: "只能讨论" }];
+  const kinds = [{ kind: "chatgpt", shown: "ChatGPT", ready: true, note: "" }, { kind: "grok", shown: "Grok", ready: true, note: "只能讨论" }];
   assert.deepEqual(placeRow({ device: "server", online: true, kinds: [] }), { label: "服务器", hint: "装这里，哪台电脑的项目都能做", disabled: false });
   assert.deepEqual(placeRow({ device: "laptop", online: true, kinds }), { label: "laptop", hint: "ChatGPT、Grok", disabled: false });
   assert.deepEqual(placeRow({ device: "laptop", online: null, kinds }), { label: "laptop", hint: "ChatGPT、Grok", disabled: false }, "在不在线查不到，不当离线");
@@ -65,7 +65,7 @@ test("左栏“添加中”那行写走到哪一步；停了超过一天的说�
 
 test("正在添加的放进它那台设备的组里；那台上一家都还没有也有一组，在不在线不乱说", () => {
   const item = (key: string) => ({ key, shown: key, session: "", started: "", step: "install" });
-  const laptop = agent({ key: "laptop/codex", device: "laptop", exec: "codex" }) as never;
+  const laptop = agent({ key: "laptop/chatgpt", device: "laptop", exec: "chatgpt" }) as never;
   const groups = groupByDevice([laptop], [item("server/a"), item("laptop/grok"), item("desktop/grok")]);
   assert.deepEqual(groups.map((g) => [g.device, g.online, g.agents.length, g.adding.map((x) => x.key)]),
     [["desktop", null, 0, ["desktop/grok"]], ["laptop", true, 1, ["laptop/grok"]], ["server", null, 0, ["server/a"]]]);

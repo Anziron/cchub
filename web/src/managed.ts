@@ -5,7 +5,7 @@
  * 规矩在服务器上（agent-config 的 `cc_agents_managed.py`：`quota_verdict`、暂停的种类；`cc-agents` 的 `gate`、`undo`），
  * 这里照着写成给人看的话；真正放不放行、撤不撤得了仍由服务器定，写不准只会说错，不会多派。
  */
-import { agentText, agoText, companyText, defaultChoice, isTime, tierName, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
+import { agentBrand, agentText, agoText, companyText, defaultChoice, isTime, tierName, whenText, zh, type AgentInfo, type Change, type Pause, type Talk, type TalkRound, type Tone } from "./agents.ts";
 
 /** 自动派最多用到任一额度窗口的这么多（用户 12-12 定）；额度超过这么久没更新就当读不到。 */
 export const QUOTA_LIMIT = 80;
@@ -102,10 +102,13 @@ const MANAGED_HINT: Record<ManagedField, [string, string]> = {
   version: ["新版本发布满 1 天、设备上没在用时自动升级", "托管不再升级；交回托管后接着自动升"],
 };
 
-/** 可用模型、版本是托管着还是手动改过（锁定，能交回托管）；版本只管 npm 装的 codex。 */
+/** 托管自动升级的只有 npm 装的 ChatGPT。 */
+export const autoUpgrades = (a: Pick<AgentInfo, "exec" | "observed">): boolean => agentBrand(a.exec) === "chatgpt" && a.observed?.install === "npm";
+
+/** 可用模型、版本是托管着还是手动改过（锁定，能交回托管）；版本只管自动升级的。 */
 export function managedMark(a: Pick<AgentInfo, "locked" | "exec" | "observed" | "version">, field: ManagedField): { managed: boolean; label: string; hint: string; unlock: boolean } | null {
   const locked = a.locked.includes(field);
-  if (field === "version" && !locked && !(a.exec === "codex" && a.observed?.install === "npm")) return null;
+  if (field === "version" && !locked && !autoUpgrades(a)) return null;
   const [managedHint, lockedHint] = MANAGED_HINT[field];
   if (!locked) return { managed: true, label: "托管", hint: managedHint, unlock: false };
   return { managed: false, label: field === "version" ? `固定在 ${a.version || "现在的版本"}` : "手动改过", hint: lockedHint, unlock: true };
@@ -152,7 +155,7 @@ function modelsDiff(old: unknown, value: unknown): string {
   return parts.length ? parts.join("，") : "说明有更新";
 }
 
-/** 智能体某一项的改动写成一句：`it` 是“laptop 的 codex”或“它”，`its` 是“laptop 的 codex 的”或空。 */
+/** 智能体某一项的改动写成一句：`it` 是“laptop 的 ChatGPT”或“它”，`its` 是“laptop 的 ChatGPT 的”或空。 */
 function fieldSentence(who: string, c: Change, field: string, it: string, its: string): string {
   const label = FIELDS[field] ?? field;
   switch (field) {

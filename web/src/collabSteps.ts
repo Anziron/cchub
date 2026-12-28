@@ -5,6 +5,7 @@
  * `server/bin/cc-exec`（`dispatch`、`cmd_ask`）。组件在 `CollabStep.tsx`。
  */
 
+import { agentBrand, refOf } from "./agents.ts";
 import { REPLY_PREFIX } from "./answers.ts";
 import type { Item, Task, Thread, ToolItem } from "./model.ts";
 
@@ -33,7 +34,7 @@ export function withoutHeredocs(command: string): string {
 export interface ExecCall {
   kind: "dispatch" | "talk";
   /**
-   * 派活是写的智能体（旧写法 `codex`；12-16 的新写法是种类、别名（gemini）、`<设备>/<种类>` 或 `auto`）；讨论是写的对象
+   * 派活是写的智能体（种类、别名（gemini）、`<设备>/<种类>` 或 `auto`）；讨论是写的对象
    * （`auto`、种类、`<设备>/<种类>`，可带 `:模型`、`@强度`）。
    */
   targets: string[];
@@ -113,9 +114,9 @@ export function execCall(command: string): ExecCall | null {
     const tier = values.get("--tier");
     const written = tier ? { tier } : {};
     if (positional.length === 3) {
-      // 旧写法：设备上的 codex，`cc-exec run codex ro|rw <任务单>`。
+      // 设备上的 ChatGPT 还有一种写法：`cc-exec run chatgpt ro|rw <任务单>`（12-24 前的旧对话里写的是 codex）。
       const [exec, mode, file] = positional;
-      if (exec !== "codex" || (mode !== "ro" && mode !== "rw") || !file) return null;
+      if (!exec || agentBrand(exec) !== "chatgpt" || (mode !== "ro" && mode !== "rw") || !file) return null;
       return { kind: "dispatch", targets: [exec], mode, file, ...written };
     }
     // 新写法（12-16）：`cc-exec run <智能体|auto> <任务单>`，第二个不能是 ro / rw（那是旧写法缺了任务单）。
@@ -132,7 +133,7 @@ export function execCall(command: string): ExecCall | null {
 
 /** 讨论里一家的回答：答了是原话和用时，没答出来是原因。 */
 export interface TalkAnswer {
-  /** `<设备>/<种类>`，照输出写的。 */
+  /** `<设备>/<种类>`。 */
   agent: string;
   /** 括号里的模型和强度（“gpt-6.1-sol / low”“默认模型”）。 */
   model: string;
@@ -171,7 +172,7 @@ export function parseTalk(output: string): TalkOutput | null {
     const section = TALK_SECTION.exec(line);
     if (section) {
       close();
-      current = { agent: section[1]!, model: section[2]!, ...(section[3] ? { seconds: Number(section[3]) } : { error: section[4] || "没答出来" }), text: "" };
+      current = { agent: refOf(section[1]!), model: section[2]!, ...(section[3] ? { seconds: Number(section[3]) } : { error: section[4] || "没答出来" }), text: "" };
     } else if (TALK_FOOT.test(line)) close();
     else if (current) body.push(line);
   }
@@ -181,7 +182,7 @@ export function parseTalk(output: string): TalkOutput | null {
   return {
     ...(id ? { id } : {}),
     ...(head ? { round: Number(head[2]) } : {}),
-    asked: head ? head[3]!.split("、").filter(Boolean) : [],
+    asked: head ? head[3]!.split("、").filter(Boolean).map(refOf) : [],
     answers,
   };
 }
@@ -244,10 +245,11 @@ export function parseDispatch(output: string): DispatchOutput | null {
   const check = parts.get("==== 自动核对 ====")?.join("\n").trim();
   if (!start && conclusion === undefined && !verdict) return null;
   // 服务器上的智能体：括号里以“在服务器的沙箱里”开头（cc-exec 的 `dispatch`）。
-  const agent = start ? `${start[3]!.startsWith(SERVER_HOW) ? "server" : start[1]!}/${start[2]!}` : undefined;
+  const exec = start && refOf(start[2]!);
+  const agent = start ? `${start[3]!.startsWith(SERVER_HOW) ? "server" : start[1]!}/${exec}` : undefined;
   return {
     ...(id ? { id } : {}),
-    ...(start ? { agent, device: start[1]!, exec: start[2]!, how: start[3]! } : {}),
+    ...(start && exec ? { agent, device: start[1]!, exec, how: start[3]! } : {}),
     ...(end ? { seconds: Number(end[1]), code: Number(end[2]) } : {}),
     ...(conclusion !== undefined ? { conclusion } : {}),
     ...(check !== undefined ? { check } : {}),

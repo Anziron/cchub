@@ -392,7 +392,7 @@ export function Composer({ store, session, start, hint, tips, onTasks }: { store
             }}
           />
           <div className="tools">
-            {own ? null : <CollabMenu key={draftKey} store={store} draftKey={draftKey} cwd={session.cwd} />}
+            {own || store.agents.absent ? null : <CollabMenu key={draftKey} store={store} draftKey={draftKey} cwd={session.cwd} />}
             <span className="grow" />
             {own ? null : (
               <ModelMenu
@@ -574,7 +574,7 @@ export function Welcome({ store }: { store: Store }) {
             }}
           />
           <div className="tools">
-            <CollabMenu store={store} draftKey={NEW_DRAFT} cwd={store.cwd} />
+            {store.agents.absent ? null : <CollabMenu store={store} draftKey={NEW_DRAFT} cwd={store.cwd} />}
             <span className="grow" />
             <ModelMenu
               models={store.models}
